@@ -1064,8 +1064,8 @@ impl App {
         match Self::tool_of(g) {
             Some(t) => self.tool_open(t) && self.can_dock_here(),
             // A web lesson has the Outline (in the Slide List's place), Properties and AI; the rest belong to slides. The Table of Contents has the
-            // Project settings and AI, and Properties for a chosen card.
-            None if self.is_web_lesson() && self.toc_showing() => ((g == 0 && self.toc_pick == web_tabs::TocPick::Card) || g == 2) && self.panel_shown(g),
+            // Outline, Project settings and AI, and Properties for a chosen card.
+            None if self.is_web_lesson() && self.toc_showing() => ((g == 0 && self.toc_pick == web_tabs::TocPick::Card) || g == 2 || g == P_SLIDES) && self.panel_shown(g),
             None if self.is_web_lesson() => (g == 0 || g == 2 || g == P_SLIDES) && self.panel_shown(g),
             // The Scene View has the Project settings and AI, and nothing about a slide.
             None => (!self.scene_view || g == 2) && self.panel_shown(g) && !(g == dock::LAYERS && self.in_master_view()),
@@ -12963,7 +12963,7 @@ mod tests {
         // A lesson opens on its Table of Contents, alone in the strip, with nothing chosen.
         assert_eq!(h.state().web_tabs, vec![WebTab::Toc]);
         assert!(h.state().toc_showing());
-        assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES));
+        assert!(!h.state().tab_visible(0) && h.state().tab_visible(P_SLIDES), "the Outline is there from the start, Properties only for a chosen card");
         h.state_mut().web_open_section(0);
         h.run_steps(3);
         assert!(!h.state().toc_showing(), "opening a section shows it beside the Table of Contents");
@@ -12975,7 +12975,7 @@ mod tests {
         h.run_steps(4);
         h.run_steps(8);
         assert!(h.state().toc_showing());
-        assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES) && h.state().tab_visible(2), "the Table of Contents has AI, not the Outline or Properties");
+        assert!(!h.state().tab_visible(0) && h.state().tab_visible(P_SLIDES) && h.state().tab_visible(2), "the Table of Contents has the Outline and AI, and Properties only for a chosen card");
         // Its side panel holds the Project settings, and the chosen card's Properties too.
         assert!(h.query_by_label("Project Settings").is_some(), "the Project Settings tab is there");
         assert!(h.query_by_label("Properties").is_none());
