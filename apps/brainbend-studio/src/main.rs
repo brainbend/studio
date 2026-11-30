@@ -47,6 +47,7 @@ mod mcp_design;
 mod mcp_images;
 mod mcp_player;
 mod svg;
+mod svg_shapes;
 mod mcp;
 mod assistant;
 mod terminal;
@@ -231,6 +232,8 @@ struct App {
     web_tabs: Vec<web_tabs::WebTab>,
     web_active: usize,
     toc_pick: web_tabs::TocPick,
+    /// An SVG that can become shapes, waiting for the choice between shapes and a picture.
+    svg_choice: Option<svg_shapes::Pending>,
     active_tab: Option<usize>,
     /// Open a project into the Scene View (the app turns this on; tests keep the slide view).
     open_to_scene_view: bool,
@@ -549,7 +552,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false,
@@ -3302,6 +3305,12 @@ impl App {
     }
 
     fn insert_image_file(&mut self, path: &std::path::Path) -> bool {
+        // An SVG that can become shapes asks which it should be.
+        if self.offer_svg_shapes(path) { return true; }
+        self.insert_picture_file(path)
+    }
+
+    fn insert_picture_file(&mut self, path: &std::path::Path) -> bool {
         let Some((key, name, w, h)) = self.load_image_file(path) else { return false };
         let fit = (900.0 / w).min(700.0 / h).min(1.0);
         let mut o = blank_object(self.new_id("obj"), &name, Kind::Image, 0.0, 0.0, (w * fit).round(), (h * fit).round());
@@ -7996,6 +8005,7 @@ impl App {
 
         self.chrome(root, ctx);
         self.equation_window(ctx);
+        self.svg_choice_window(ctx);
         self.tool_windows(ctx);
         if std::mem::take(&mut self.open_requested) { do_open = true; }
         if do_open { self.guard(Pending::Open); }
@@ -10980,6 +10990,9 @@ mod tests {
         let mut a = App::default();
         a.new_project();
         assert!(a.insert_image_file(&file), "an SVG can be inserted: {}", a.status);
+        // A simple SVG asks whether it should be shapes or a picture; this one is answered "Picture".
+        let asked = a.svg_choice.take().expect("a simple SVG asks");
+        assert!(a.insert_picture_file(&asked.path));
         let o = a.selected_object().unwrap().clone();
         assert!(matches!(o.kind, Kind::Image) && (o.w / o.h - 2.0).abs() < 0.01, "a picture in the SVG's proportions: {} x {}", o.w, o.h);
         let asset = a.project.as_ref().unwrap().assets.get(o.asset.as_ref().unwrap()).unwrap();
@@ -10988,6 +11001,8 @@ mod tests {
         // Dropping it on the window adds it too.
         let before = a.project.as_ref().unwrap().slides[0].layers[0].objects.len();
         a.handle_dropped(vec![file.clone()]);
+        let asked = a.svg_choice.take().expect("dropping a simple SVG asks too");
+        assert!(a.insert_picture_file(&asked.path));
         assert_eq!(a.project.as_ref().unwrap().slides[0].layers[0].objects.len(), before + 1, "{}", a.status);
         // As a logo (or banner, or any place that asks for a picture) it is the same stored picture.
         let (key, name, w, h) = a.load_image_file(&file).unwrap();
@@ -13127,6 +13142,50 @@ mod tests {
         h.state_mut().new_lesson_project(ProjectKind::WebLesson);
         h.run_steps(3);
         assert_eq!((h.state().area_of(P_SLIDES), h.state().area_of(P_PROJECT)), (Area::Bottom, Area::Window), "and the web lesson kept its own");
+    }
+
+    #[test]
+    fn gui_an_svg_can_be_added_as_one_group_of_editable_shapes() {
+        let dir = std::env::temp_dir().join(format!("bb-svg-shapes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let logo = dir.join("logo.svg");
+        std::fs::write(&logo, r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs><rect x="10" y="10" width="80" height="80" fill="url(#g)"/><circle cx="150" cy="50" r="30" fill="#00aa00" stroke="#000000" stroke-width="4"/></svg>"##).unwrap();
+        let blurred = dir.join("blur.svg");
+        std::fs::write(&blurred, r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><defs><filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs><rect width="10" height="10" fill="#f00" filter="url(#f)"/></svg>"##).unwrap();
+        let mut a = app();
+        let objects = |a: &App| a.project.as_ref().unwrap().slides[0].layers[0].objects.len();
+        let before = objects(&a);
+        // A simple SVG asks first, and nothing is added until the answer.
+        assert!(a.offer_svg_shapes(&logo) && a.svg_choice.is_some());
+        assert_eq!(objects(&a), before);
+        let pending = a.svg_choice.take().unwrap();
+        let undo = a.undo.len();
+        a.insert_svg_shapes(&pending.conv, "logo.svg");
+        assert_eq!(objects(&a), before + 2, "one shape for each part");
+        assert_eq!(a.undo.len(), undo + 1, "one undo step");
+        let objs = &a.project.as_ref().unwrap().slides[0].layers[0].objects;
+        let (r, c) = (&objs[before], &objs[before + 1]);
+        assert!(matches!(r.kind, Kind::Path(_)) && r.gradient.is_some() && r.fill.is_none());
+        assert!(c.fill.is_some() && c.stroke.is_some());
+        assert!(r.group.is_some() && r.group == c.group, "the parts are one group");
+        assert_eq!(a.project.as_ref().unwrap().slides[0].layers[0].group_names.get(r.group.as_ref().unwrap()).map(|s| s.as_str()), Some("logo"));
+        assert!(r.alt == "logo" && !r.decorative && c.decorative, "the drawing is described once");
+        assert!(r.x >= 0.0 && r.x + r.w <= 1920.0 && (c.x + c.w) > r.x + r.w, "placed on the slide, in the SVG's order");
+        assert_eq!(a.view.multi.len(), 2);
+        // It draws.
+        let mut h = harness(a);
+        h.run_steps(3);
+        if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(d).join("8-svg-shapes.png")).unwrap(); }
+        // One that cannot be shapes says why and is left to be a picture.
+        let mut a = app();
+        assert!(!a.offer_svg_shapes(&blurred) && a.svg_choice.is_none());
+        assert!(a.status.contains("filters") && a.status.contains("picture"), "{}", a.status);
+        // The picture answer adds a picture.
+        let before = a.project.as_ref().unwrap().slides[0].layers[0].objects.len();
+        assert!(a.insert_picture_file(&logo));
+        assert!(matches!(a.project.as_ref().unwrap().slides[0].layers[0].objects.last().unwrap().kind, Kind::Image));
+        assert_eq!(a.project.as_ref().unwrap().slides[0].layers[0].objects.len(), before + 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

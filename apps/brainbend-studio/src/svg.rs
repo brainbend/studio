@@ -65,8 +65,8 @@ fn refuse_entity_bombs(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Draws an SVG to a PNG with its transparency kept.
-pub fn render(bytes: &[u8]) -> Result<Rendered, String> {
+/// Reads an SVG into usvg's tree, with the safety checks: no entity bombs, nothing outside the file loaded, a size limit.
+pub(crate) fn parse(bytes: &[u8]) -> Result<usvg::Tree, String> {
     refuse_entity_bombs(bytes)?;
     if bytes.len() > MAX_SVG_BYTES { return Err(format!("That SVG is over {} MB, which is more than a lesson should carry.", MAX_SVG_BYTES / 1024 / 1024)); }
     let has_text = String::from_utf8_lossy(bytes).contains("<text");
@@ -76,7 +76,12 @@ pub fn render(bytes: &[u8]) -> Result<Rendered, String> {
     opt.resources_dir = None;
     opt.fontdb = fonts(has_text);
     opt.font_family = "Open Sans".into();
-    let tree = usvg::Tree::from_data(bytes, &opt).map_err(|e| format!("That SVG could not be read ({e}). It needs to be a valid SVG file."))?;
+    usvg::Tree::from_data(bytes, &opt).map_err(|e| format!("That SVG could not be read ({e}). It needs to be a valid SVG file."))
+}
+
+/// Draws an SVG to a PNG with its transparency kept.
+pub fn render(bytes: &[u8]) -> Result<Rendered, String> {
+    let tree = parse(bytes)?;
     let size = tree.size();
     let (w, h) = (size.width(), size.height());
     if !(w >= 1.0 && h >= 1.0) || !w.is_finite() || !h.is_finite() { return Err("That SVG has no size (no width, height or viewBox).".into()); }
