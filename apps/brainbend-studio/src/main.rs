@@ -238,6 +238,8 @@ struct App {
     svg_choice: Option<svg_shapes::Pending>,
     /// The command search box (⌘K), while it is open.
     palette: Option<palette::State>,
+    /// The objects the author left off the insert bar, by name (the Insert menu and command search still have them).
+    insert_hidden: Vec<String>,
     active_tab: Option<usize>,
     /// Open a project into the Scene View (the app turns this on; tests keep the slide view).
     open_to_scene_view: bool,
@@ -556,7 +558,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false,
@@ -13329,6 +13331,62 @@ mod tests {
         h.run_steps(2);
         assert_eq!(h.state().palette.as_ref().map(|p| p.selected), Some(1));
         if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(d).join("10-command-search.png")).unwrap(); }
+    }
+
+    #[test]
+    fn gui_the_insert_bar_shows_only_the_objects_chosen_and_the_rest_stay_in_the_menu_and_search() {
+        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
+        let hidden = ["Hyperlink", "Slider", "Dial", "Video", "Audio"];
+        let count = |show: bool, left_off: &[&str]| {
+            let mut a = app();
+            a.show_insert_bar = show;
+            a.view.selected = None;
+            a.set_insert_hidden(left_off.iter().map(|s| s.to_string()).collect());
+            let mut h = harness(a);
+            h.run_steps(4);
+            use egui_kittest::kittest::Queryable;
+            names.iter().map(|n| h.query_all_by_label_contains(n).count()).collect::<Vec<_>>()
+        };
+        let (without, all, some) = (count(false, &[]), count(true, &[]), count(true, &hidden));
+        for (i, n) in names.iter().enumerate() {
+            assert_eq!(all[i], without[i] + 1, "{n} is on the bar when nothing is left off");
+            let on_bar = some[i] - without[i];
+            assert_eq!(on_bar, if hidden.contains(n) { 0 } else { 1 }, "{n}: {}", if hidden.contains(n) { "left off the bar" } else { "still on the bar" });
+        }
+        // What was left off is still in the menu's list and in command search.
+        let mut a = app();
+        a.set_insert_hidden(hidden.iter().map(|s| s.to_string()).collect());
+        assert!(a.palette_matches("insert slider").iter().any(|e| e.label == "Insert Slider" && e.enabled));
+        assert!(ribbon::insert_labels(false).iter().any(|(l, _)| *l == "Slider"));
+        // The same choice is made in Studio Settings, through the draft.
+        let mut d = a.settings_draft();
+        assert_eq!(d.hidden.len(), hidden.len());
+        d.hidden.retain(|h| h != "Slider");
+        a.apply_settings(d);
+        assert!(!a.insert_hidden.contains(&"Slider".to_string()) && a.insert_hidden.contains(&"Dial".to_string()));
+        // Leaving a whole group off leaves no stray divider or gap: the bar still draws.
+        let all_names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        a.set_insert_hidden(all_names);
+        a.show_insert_bar = true;
+        let mut h = harness(a);
+        h.run_steps(4);
+        {
+            // A right-click on a button that opens a menu of its own (Shapes) still gets the menu of what the bar shows.
+            use egui_kittest::kittest::Queryable;
+            let mut b = app();
+            b.show_insert_bar = true;
+            b.view.selected = None;
+            let mut h = harness(b);
+            h.run_steps(4);
+            let at = h.get_by_label("Shapes").rect().center();
+            h.event(egui::Event::PointerMoved(at));
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
+            h.run_steps(3);
+            assert!(h.query_by_label("Show on the insert bar").is_some(), "right-click on Shapes");
+        }
     }
 
     #[test]
