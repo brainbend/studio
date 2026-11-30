@@ -187,6 +187,45 @@ fn table() -> Vec<(Access, ToolDef)> {
             schema(json!({ "slide": slide_prop(), "object": object_prop(), "set": { "type": "object", "description": "The properties to change." } }), &["slide", "object", "set"]), false),
         tool(Access::Edit, "update_slide", "Changes any properties of a slide, the same way as update_object: its name, notes, size, background, transition (transition and fade_ms), whether it moves on by itself (auto_advance), navigation rules, its triggers, and so on. A list such as triggers or layers is replaced whole; to change one item in it, use patch. Returns the slide's number. Use describe_model with Slide.",
             schema(json!({ "slide": slide_prop(), "set": { "type": "object", "description": "The properties to change." } }), &["slide", "set"]), false),
+        tool(Access::Read, "get_lesson", "For a Web Lesson: everything in it. Its title, whether it opens on the table of contents, the section menu, the banner, how it counts as complete, and every section (number, id, title, summary) with every block (number, id, type and its content as JSON), and the files the author has added.", schema(json!({}), &[]), true),
+        tool(Access::Read, "block_kinds", "For a Web Lesson: every kind of block, each with an example of its JSON to copy and edit, and how text blocks are written. Call this before add_block.", schema(json!({}), &[]), true),
+        tool(Access::Edit, "set_lesson", "For a Web Lesson: sets the lesson's title, whether it opens on the table of contents (`show_toc`), the section menu (`show_menu`), the banner's `subtitle` and `description`, the `primary_color` (buttons, progress) and `secondary_color`, the `pass_mark` for knowledge checks, and `completion` (all_viewed, checks_passed or both). Give only what to change.",
+            schema(json!({
+                "title": { "type": "string" }, "show_toc": { "type": "boolean", "description": "Open on the table of contents (the title page with a card for each section). Off, learners start in the first section." },
+                "show_menu": { "type": "boolean" }, "subtitle": { "type": "string" }, "description": { "type": "string", "description": "A short paragraph under the title on the title page." },
+                "primary_color": color_prop("The color of buttons and progress"), "secondary_color": color_prop("The highlight color"),
+                "pass_mark": { "type": "number", "minimum": 0, "maximum": 100 }, "completion": { "type": "string", "enum": ["all_viewed", "checks_passed", "both"] },
+            }), &[]), false),
+        tool(Access::Edit, "add_section", "For a Web Lesson: adds a section (a module, with a card on the table of contents). `title` is its name in the menu; `summary` is one or two sentences on its card. It goes at the end unless `after` (a section number) says where. Then fill it with add_block.",
+            schema(json!({ "title": { "type": "string" }, "summary": { "type": "string" }, "after": { "type": "integer", "minimum": 1, "description": "Put it after this section." } }), &["title"]), false),
+        tool(Access::Edit, "update_section", "For a Web Lesson: changes a section's `title` or `summary`.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1, "description": "The section's number, counting from 1." }, "title": { "type": "string" }, "summary": { "type": "string" } }), &["section"]), false),
+        tool(Access::Edit, "move_section", "For a Web Lesson: moves a section to another position (`to`, counting from 1).",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "to": { "type": "integer", "minimum": 1 } }), &["section", "to"]), false),
+        tool(Access::Edit, "delete_section", "For a Web Lesson: deletes a section and its blocks. The last section cannot be deleted.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 } }), &["section"]), false),
+        tool(Access::Edit, "add_block", "For a Web Lesson: adds a block to a section, at its end unless `after` says where (a block number; 0 puts it first). `kind` is the block as JSON, such as {\"Heading\": {\"text\": \"Why it matters\", \"level\": 2}} or {\"Text\": {\"text\": \"A paragraph.\"}}; block_kinds has an example of every kind.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1, "description": "The section's number, counting from 1." }, "kind": { "type": "object", "description": "The block, as JSON (see block_kinds)." }, "after": { "type": "integer", "minimum": 0 } }), &["section", "kind"]), false),
+        tool(Access::Edit, "update_block", "For a Web Lesson: replaces a block's content with `kind` (the whole block, as JSON, as in add_block). `block` is its number in the section or its id from get_lesson.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "block": { "description": "The block's number in the section (from 1) or its id." }, "kind": { "type": "object" } }), &["section", "block", "kind"]), false),
+        tool(Access::Edit, "move_block", "For a Web Lesson: moves a block to a position in its section (`to`, counting from 1), or to another section with `to_section`.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "block": { "description": "The block's number in the section (from 1) or its id." }, "to": { "type": "integer", "minimum": 1 }, "to_section": { "type": "integer", "minimum": 1 } }), &["section", "block"]), false),
+        tool(Access::Edit, "delete_block", "For a Web Lesson: deletes a block.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "block": { "description": "The block's number in the section (from 1) or its id." } }), &["section", "block"]), false),
+        tool(Access::Edit, "add_picture", "For a Web Lesson: adds a picture block to a section (at its end unless `after` says where), or puts the picture in an existing picture block (`block`). The picture is one of: `url` (a web address, such as one from find_images), `path` (a picture file on this computer that you saved or generated; PNG, JPEG, WebP, GIF or SVG, and a diagram or chart is easiest to write as an SVG file), or `placeholder` (some words saying what belongs there: it makes a labelled stand-in picture the author can replace). Always give `alt` (what it shows) unless `decorative`. `caption` goes under it; `width` is full, medium or small. Give `text` to put words beside the picture instead (`image_right` puts it on the right). Pass `credit` for a picture that needs one and it is added to the caption.",
+            schema(json!({
+                "section": { "type": "integer", "minimum": 1 }, "after": { "type": "integer", "minimum": 0 }, "block": { "description": "An existing picture block (its number or id) to put the picture in, instead of adding a block." },
+                "url": { "type": "string" }, "path": { "type": "string", "description": "An absolute path." }, "placeholder": { "type": "string", "description": "Words saying what the picture should show." },
+                "shape": { "type": "string", "enum": ["wide", "square", "tall"], "description": "The shape of a placeholder." },
+                "alt": { "type": "string" }, "decorative": { "type": "boolean" }, "caption": { "type": "string" }, "width": { "type": "string", "enum": ["full", "medium", "small"] },
+                "text": { "type": "string", "description": "Words to put beside the picture (makes it a picture-and-text block)." }, "image_right": { "type": "boolean" }, "credit": { "type": "string" },
+            }), &["section"]), false),
+        tool(Access::Edit, "add_video", "For a Web Lesson: adds a video block to a section from a web address (`url`) or a file on this computer (`path`, an absolute path to an mp4, m4v or webm), with a `caption`. With neither it adds an empty video block with the caption, a placeholder the author fills in the editor. `block` puts the file in an existing video block instead.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "after": { "type": "integer", "minimum": 0 }, "block": { "description": "An existing video block (its number or id)." }, "url": { "type": "string" }, "path": { "type": "string" }, "caption": { "type": "string" } }), &["section"]), false),
+        tool(Access::Edit, "add_audio", "For a Web Lesson: adds an audio block to a section from a web address (`url`) or a file on this computer (`path`, an absolute path to an mp3, wav, ogg or m4a, such as narration you generated), with a `caption`. With neither it adds an empty audio block with the caption, a placeholder. `block` puts the file in an existing audio block instead.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "after": { "type": "integer", "minimum": 0 }, "block": { "description": "An existing audio block (its number or id)." }, "url": { "type": "string" }, "path": { "type": "string" }, "caption": { "type": "string" } }), &["section"]), false),
+        tool(Access::Edit, "set_banner_picture", "For a Web Lesson: sets the picture on the title page's banner, from `url`, `path` or `placeholder`, as add_picture takes them.",
+            schema(json!({ "url": { "type": "string" }, "path": { "type": "string" }, "placeholder": { "type": "string" }, "shape": { "type": "string", "enum": ["wide", "square", "tall"] }, "credit": { "type": "string" } }), &[]), false),
         tool(Access::Edit, "undo", "Undoes the last change made to the project, whoever made it.", schema(json!({}), &[]), false),
         tool(Access::Edit, "redo", "Redoes the change that was just undone.", schema(json!({}), &[]), false),
     ]
@@ -332,7 +371,9 @@ impl App {
     /// author allows this kind of tool.
     pub(super) fn mcp_run(&mut self, name: &str, a: &Value) -> Result<String, String> {
         let Some(p) = self.project.as_ref() else { return Err("No project is open. Ask the author to open or create one in BrainBend Studio.".into()) };
-        if p.is_web() { return Err("This is a Web Lesson, and the controller works on Media Lessons (projects of slides) for now.".into()); }
+        // A Web Lesson has tools of its own (see mcp_lesson.rs); read, patch and undo work on any project.
+        if p.is_web() && !matches!(name, "read" | "patch" | "undo" | "redo" | "find_images") { return self.mcp_run_lesson(name, a); }
+        if !p.is_web() && crate::mcp_lesson::is_lesson_tool(name) && name != "get_project" { return Err(format!("{name} is for Web Lessons, and this project is made of slides. Use the slide tools (list_slides, get_slide, add_slide and the rest).")); }
         let editing = access(name) == Some(Access::Edit);
         if editing {
             // The author is typing into a text box right now; changing the project under their cursor would lose their words.
@@ -683,7 +724,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_schema_a_description_and_an_access_level() {
         let t = tools();
-        assert_eq!(t.len(), 32);
+        assert_eq!(t.len(), 47);
         let mut names: Vec<_> = t.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();
@@ -708,6 +749,122 @@ mod tests {
         let mut w = App::default();
         w.new_lesson_project(ProjectKind::WebLesson);
         assert!(run(&mut w, "list_slides", json!({})).unwrap_err().contains("Web Lesson"));
+        let mut m = App::default();
+        m.new_project();
+        assert!(run(&mut m, "add_section", json!({ "title": "x" })).unwrap_err().contains("made of slides"));
+    }
+
+    #[test]
+    fn a_web_lesson_is_built_and_changed_with_its_own_tools() {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let p = run(&mut a, "get_project", json!({})).unwrap();
+        assert_eq!((p["kind"].as_str(), p["sections"].as_u64()), (Some("Web Lesson"), Some(1)));
+        // The kinds of block, with examples to copy.
+        let kinds = run(&mut a, "block_kinds", json!({})).unwrap();
+        assert!(kinds["kinds"].as_array().unwrap().iter().any(|k| k["type"] == "Heading" && k["block"]["Heading"]["level"] == 2));
+        // A section with blocks, written as the AI would.
+        let s = run(&mut a, "add_section", json!({ "title": "Why HTML", "summary": "What the web is made of." })).unwrap();
+        assert_eq!(s["number"], 2);
+        let b = run(&mut a, "add_block", json!({ "section": 2, "kind": { "Heading": { "text": "What is HTML?", "level": 2 } } })).unwrap();
+        assert_eq!((b["number"].as_u64(), b["type"].as_str()), (Some(1), Some("Heading")));
+        run(&mut a, "add_block", json!({ "section": 2, "kind": { "Text": { "text": "HTML gives a page its **structure**." } } })).unwrap();
+        run(&mut a, "add_block", json!({ "section": 2, "after": 0, "kind": { "Statement": { "text": "Structure first." } } })).unwrap();
+        let l = run(&mut a, "get_lesson", json!({})).unwrap();
+        let blocks = l["sections"][1]["blocks"].as_array().unwrap();
+        assert_eq!(blocks.iter().map(|b| b["type"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Statement", "Heading", "Text"], "after 0 puts a block first");
+        assert_eq!(l["sections"][1]["summary"], "What the web is made of.");
+        // Changed by number and by id, moved and deleted.
+        let id = blocks[2]["id"].as_str().unwrap().to_string();
+        run(&mut a, "update_block", json!({ "section": 2, "block": id, "kind": { "Text": { "text": "HTML is the **skeleton**." } } })).unwrap();
+        run(&mut a, "move_block", json!({ "section": 2, "block": 3, "to": 1 })).unwrap();
+        assert_eq!(a.lesson_ref().sections[1].blocks[0].kind.texts()[0], "HTML is the **skeleton**.");
+        run(&mut a, "delete_block", json!({ "section": 2, "block": 1 })).unwrap();
+        assert_eq!(a.lesson_ref().sections[1].blocks.len(), 2);
+        run(&mut a, "update_section", json!({ "section": 2, "title": "HTML basics" })).unwrap();
+        run(&mut a, "move_section", json!({ "section": 2, "to": 1 })).unwrap();
+        assert_eq!(a.lesson_ref().sections[0].title, "HTML basics");
+        // The lesson's settings.
+        run(&mut a, "set_lesson", json!({ "title": "HTML and CSS", "show_toc": false, "subtitle": "A first course", "completion": "all_viewed" })).unwrap();
+        assert_eq!((a.project.as_ref().unwrap().name.as_str(), a.lesson_ref().show_toc, a.lesson_ref().cover.as_ref().unwrap().subtitle.as_str()), ("HTML and CSS", false, "A first course"));
+        // Every change is one undo step.
+        let before = a.lesson_ref().sections.len();
+        run(&mut a, "delete_section", json!({ "section": 1 })).unwrap();
+        assert_eq!(a.lesson_ref().sections.len(), before - 1);
+        run(&mut a, "undo", json!({})).unwrap();
+        assert_eq!(a.lesson_ref().sections.len(), before);
+        // Mistakes are refused with a way forward.
+        let e = run(&mut a, "add_block", json!({ "section": 1, "kind": { "Nonsense": {} } })).unwrap_err();
+        assert!(e.contains("block_kinds"), "{e}");
+        assert!(run(&mut a, "add_block", json!({ "section": 9, "kind": "Divider" })).unwrap_err().contains("no section 9"));
+        assert!(run(&mut a, "add_block", json!({ "section": 1, "kind": { "Image": { "asset": "nope", "alt": "", "caption": "", "width": "Full", "decorative": false } } })).unwrap_err().contains("no file"));
+        assert!(run(&mut a, "add_block", json!({ "section": 1, "kind": { "Heading": { "text": "x", "level": 7 } } })).unwrap_err().contains("level"));
+        let w = run(&mut a, "add_block", json!({ "section": 1, "kind": { "Text": { "text": "Done \u{2705}" } } })).unwrap();
+        assert!(w["warning"].is_string(), "symbols are warned about");
+        // Slide tools say what to use, and read works on any part.
+        assert!(run(&mut a, "add_slide", json!({})).unwrap_err().contains("add_section"));
+        assert!(run(&mut a, "read", json!({ "path": "/lesson/sections/0" })).is_ok());
+        a.dirty = false;
+    }
+
+    #[test]
+    fn a_web_lesson_gets_pictures_video_and_audio_from_files_stand_ins_or_nothing_yet() {
+        let dir = std::env::temp_dir().join(format!("bb-ai-media-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("chart.png");
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 30, 30, 255])).save(&png).unwrap();
+        let svg = dir.join("diagram.svg");
+        std::fs::write(&svg, r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#0B2545"/></svg>"##).unwrap();
+        let mp4 = dir.join("clip.mp4");
+        std::fs::write(&mp4, b"not really a video").unwrap();
+        let mp3 = dir.join("narration.mp3");
+        std::fs::write(&mp3, b"not really audio").unwrap();
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let kinds = |a: &App| a.lesson_ref().sections[0].blocks.iter().map(|b| b.kind.label()).collect::<Vec<_>>();
+        let start = a.lesson_ref().sections[0].blocks.len();
+        // A picture from a file the AI made, a drawn diagram, and a stand-in.
+        let b = run(&mut a, "add_picture", json!({ "section": 1, "path": png.to_str().unwrap(), "alt": "A red bar", "caption": "Sales", "width": "medium" })).unwrap();
+        assert_eq!(b["type"], "Image");
+        assert_eq!(a.project.as_ref().unwrap().assets.len(), 1);
+        run(&mut a, "add_picture", json!({ "section": 1, "path": svg.to_str().unwrap(), "alt": "A diagram", "text": "How it fits together." })).unwrap();
+        let ph = run(&mut a, "add_picture", json!({ "section": 1, "placeholder": "Photo of a forklift in a warehouse", "shape": "square", "alt": "A forklift in a warehouse" })).unwrap();
+        assert_eq!(ph["picture_pixels"][0], ph["picture_pixels"][1], "a square stand-in");
+        assert_eq!(a.lesson_ref().sections[0].blocks.len(), start + 3);
+        assert!(kinds(&a).contains(&"Image and text"));
+        if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { if let Some(asset) = a.project.as_ref().unwrap().assets.values().find(|x| x.name == "placeholder.png") { std::fs::write(std::path::Path::new(&d).join("placeholder.png"), &asset.bytes).unwrap(); } }
+        // A credit goes in the caption; alt is required; one source only.
+        let c = run(&mut a, "add_picture", json!({ "section": 1, "placeholder": "x", "alt": "x", "credit": "Ann (CC BY 4.0)" })).unwrap();
+        assert_eq!(c["credit_in_caption"], true);
+        assert!(a.lesson_ref().sections[0].blocks.last().unwrap().kind.texts().iter().any(|t| t.contains("Ann")));
+        assert!(run(&mut a, "add_picture", json!({ "section": 1, "placeholder": "x" })).unwrap_err().contains("alt"));
+        assert!(run(&mut a, "add_picture", json!({ "section": 1, "alt": "x" })).unwrap_err().contains("one of"));
+        assert!(run(&mut a, "add_picture", json!({ "section": 1, "alt": "x", "path": png.to_str().unwrap(), "placeholder": "x" })).unwrap_err().contains("one of"));
+        // A picture goes into an existing empty picture block.
+        run(&mut a, "add_block", json!({ "section": 1, "kind": { "Image": { "asset": null, "alt": "", "caption": "", "width": "Full", "decorative": false } } })).unwrap();
+        let last = a.lesson_ref().sections[0].blocks.len();
+        run(&mut a, "add_picture", json!({ "section": 1, "block": last, "placeholder": "The finished product", "alt": "The product" })).unwrap();
+        assert!(matches!(&a.lesson_ref().sections[0].blocks[last - 1].kind, brainbend_doc::lesson::BlockKind::Image { asset: Some(_), .. }));
+        assert_eq!(a.lesson_ref().sections[0].blocks.len(), last, "no block was added");
+        // Video and audio from files, and empty ones to fill later.
+        let v = run(&mut a, "add_video", json!({ "section": 1, "path": mp4.to_str().unwrap(), "caption": "A demo" })).unwrap();
+        assert!(v["block"]["Video"]["asset"].is_string());
+        let au = run(&mut a, "add_audio", json!({ "section": 1, "path": mp3.to_str().unwrap(), "caption": "Narration" })).unwrap();
+        assert!(au["block"]["Audio"]["asset"].is_string());
+        let empty = run(&mut a, "add_video", json!({ "section": 1, "caption": "Walk-through of the machine" })).unwrap();
+        assert!(empty["block"]["Video"]["asset"].is_null() && empty["note"].is_string(), "an empty placeholder block");
+        assert!(run(&mut a, "add_audio", json!({ "section": 1, "path": mp4.to_str().unwrap() })).unwrap_err().contains("audio file must be"));
+        assert!(run(&mut a, "add_video", json!({ "section": 1, "path": "relative.mp4" })).unwrap_err().contains("full path"));
+        // The banner picture, and the picture search is open to a web lesson.
+        run(&mut a, "set_banner_picture", json!({ "placeholder": "A team in hard hats", "shape": "wide" })).unwrap();
+        assert!(a.lesson_ref().cover.as_ref().unwrap().image.is_some());
+        assert!(run(&mut a, "find_images", json!({})).unwrap_err().contains("query"), "the search itself answers, not the web lesson guard");
+        // Undo takes back one addition at a time.
+        let n = a.lesson_ref().sections[0].blocks.len();
+        run(&mut a, "undo", json!({})).unwrap();
+        run(&mut a, "undo", json!({})).unwrap();
+        assert!(a.lesson_ref().sections[0].blocks.len() < n);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

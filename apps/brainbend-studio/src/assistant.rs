@@ -127,7 +127,19 @@ impl Usage {
 fn what(name: &str, input: &serde_json::Value) -> String {
     let slide = input.get("slide").and_then(|s| s.as_u64()).map(|n| format!(" on slide {n}")).unwrap_or_default();
     match name {
-        "get_project" | "list_slides" => "Looking at the lesson".into(),
+        "get_project" | "list_slides" | "get_lesson" => "Looking at the lesson".into(),
+        "block_kinds" => "Checking the kinds of block".into(),
+        "set_lesson" => "Changing the lesson's settings".into(),
+        "add_section" => "Adding a section".into(),
+        "update_section" | "move_section" => format!("Changing section {}", input.get("section").and_then(|s| s.as_u64()).unwrap_or(0)),
+        "delete_section" => "Deleting a section".into(),
+        "add_block" => format!("Adding a block to section {}", input.get("section").and_then(|s| s.as_u64()).unwrap_or(0)),
+        "update_block" | "move_block" => format!("Changing a block of section {}", input.get("section").and_then(|s| s.as_u64()).unwrap_or(0)),
+        "delete_block" => "Deleting a block".into(),
+        "add_picture" => format!("Adding a picture to section {}", input.get("section").and_then(|s| s.as_u64()).unwrap_or(0)),
+        "add_video" => "Adding a video".into(),
+        "add_audio" => "Adding audio".into(),
+        "set_banner_picture" => "Setting the banner picture".into(),
         "get_slide" => format!("Looking at slide {}", input.get("slide").and_then(|s| s.as_u64()).unwrap_or(0)),
         "read" => format!("Reading {}", input.get("path").and_then(|p| p.as_str()).filter(|p| !p.is_empty()).unwrap_or("the lesson")),
         "describe_model" => format!("Checking what {} can have", input.get("type").and_then(|t| t.as_str()).unwrap_or("the lesson")),
@@ -291,7 +303,7 @@ impl Assistant {
         let Some(key) = self.settings.key() else { self.chat.push(Line::Error("There is no API key. Add one first.".into())); return };
         self.chat.push(Line::You(text.to_string()));
         self.stick = true;
-        let mut cfg = ai::Config::new(self.settings.provider, &key, &self.settings.model(), &format!("{SYSTEM}{}", mcp_tools::INSTRUCTIONS));
+        let mut cfg = ai::Config::new(self.settings.provider, &key, &self.settings.model(), &format!("{SYSTEM}{}{}", mcp_tools::INSTRUCTIONS, mcp_lesson::LESSON_INSTRUCTIONS));
         if let Some(u) = &self.settings.base_url { cfg.base_url = u.clone(); cfg.retry_ms = 0; }
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));

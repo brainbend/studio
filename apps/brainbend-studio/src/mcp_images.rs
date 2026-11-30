@@ -16,18 +16,18 @@ const MAX_BYTES: u64 = 15 * 1024 * 1024;
 /// Pictures bigger than this on their longest side are made smaller, so a lesson does not carry a 6000 pixel photo.
 const MAX_SIDE: u32 = 2400;
 
-fn agent(secs: u64) -> ureq::Agent {
+pub(super) fn agent(secs: u64) -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(secs))).build().into()
 }
 
-const USER_AGENT: &str = concat!("BrainBend-Studio/", env!("CARGO_PKG_VERSION"));
+pub(super) const USER_AGENT: &str = concat!("BrainBend-Studio/", env!("CARGO_PKG_VERSION"));
 
 /// A picture ready to store: PNG or JPEG bytes, and its size.
-struct Picture { bytes: Vec<u8>, mime: &'static str, w: u32, h: u32, from_svg: bool }
+pub(super) struct Picture { pub(super) bytes: Vec<u8>, pub(super) mime: &'static str, pub(super) w: u32, pub(super) h: u32, pub(super) from_svg: bool }
 
 /// Reads `bytes` as a picture. An SVG is drawn to a PNG. PNG and JPEG are kept as they are (made smaller if very large); WebP and GIF, which
 /// some picture hosts send whatever was asked for, are converted: to PNG when they have see-through parts, else JPEG.
-fn prepare(bytes: Vec<u8>) -> Result<Picture, String> {
+pub(super) fn prepare(bytes: Vec<u8>) -> Result<Picture, String> {
     // An SVG is drawn to a sharp PNG (see svg.rs).
     if crate::svg::looks_like_svg(&bytes) {
         let r = crate::svg::render(&bytes)?;
@@ -50,13 +50,13 @@ fn prepare(bytes: Vec<u8>) -> Result<Picture, String> {
     Ok(Picture { bytes: out.into_inner(), mime: if as_png { "image/png" } else { "image/jpeg" }, w: img.width(), h: img.height(), from_svg: false })
 }
 
-fn download(url: &str) -> Result<Vec<u8>, String> {
+pub(super) fn download(url: &str) -> Result<Vec<u8>, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) { return Err("`url` must be a web address starting with https://.".into()); }
     let mut reply = agent(25).get(url).header("User-Agent", USER_AGENT).header("Accept", "image/jpeg,image/png,image/svg+xml,image/*;q=0.8").call().map_err(|e| format!("The picture could not be downloaded from {url}: {e}"))?;
     reply.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| format!("The picture at {url} could not be read (is it over {} MB?): {e}", MAX_BYTES / 1024 / 1024))
 }
 
-fn read_file(path: &str) -> Result<(Vec<u8>, String), String> {
+pub(super) fn read_file(path: &str) -> Result<(Vec<u8>, String), String> {
     let p = std::path::Path::new(path);
     if !p.is_absolute() { return Err("`path` must be the full path of a picture file, starting from the root of the disk.".into()); }
     let len = std::fs::metadata(p).map_err(|e| format!("`path`: {path} could not be found ({e})."))?.len();

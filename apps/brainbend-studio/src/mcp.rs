@@ -147,7 +147,7 @@ impl Mcp {
         let (tx, rx) = channel();
         let c = ctx.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || c.request_repaint());
-        let config = |port| mcp::Config { token: self.settings.token.clone(), port, version: env!("CARGO_PKG_VERSION").into(), instructions: mcp_tools::INSTRUCTIONS.into(), pickup_ms: mcp::PICKUP_MS };
+        let config = |port| mcp::Config { token: self.settings.token.clone(), port, version: env!("CARGO_PKG_VERSION").into(), instructions: format!("{}{}", mcp_tools::INSTRUCTIONS, mcp_lesson::LESSON_INSTRUCTIONS), pickup_ms: mcp::PICKUP_MS };
         let wanted = self.settings.port;
         let handle = mcp::start(config(wanted), mcp_tools::tools(), tx.clone(), wake.clone()).or_else(|first| {
             mcp::start(config(0), mcp_tools::tools(), tx, wake).inspect(|_| {
