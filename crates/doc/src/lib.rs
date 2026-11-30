@@ -535,6 +535,15 @@ pub enum PathCmd {
     Close,
 }
 
+/// Where a live icon's path comes from: its character in the icon font, and the frame and weight the path was last made for.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IconSrc {
+    pub ch: char,
+    /// Width, height and line weight (slide px) the path now in the object was made for.
+    pub made: [f32; 3],
+}
+
 /// How a vector icon is colored: its lines and, behind them, what is inside. See `Object::icon_look`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IconLook {
@@ -913,6 +922,10 @@ pub struct Object {
     /// path is the band the lines make, so its outline color colors those lines, and its fill color fills the inside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<Vec<PathCmd>>,
+    /// An icon whose lines keep the weight in its outline size however big it is made, like a stroke in a drawing program: the path is made
+    /// again from the library's drawing whenever its size or weight changes. Icons without this (older files) keep their drawn weight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_src: Option<IconSrc>,
     /// The object is a check box.
     #[serde(default)]
     pub check: Option<Check>,
@@ -993,7 +1006,9 @@ impl Object {
     pub fn icon_look(&self) -> Option<IconLook> {
         self.icon.as_ref()?;
         let lines = self.stroke.map(|s| s.color).or(self.fill)?;
-        Some(IconLook { lines, inside: if self.stroke.is_some() { self.fill } else { None }, bold: self.stroke.map(|s| s.width.max(0.0)).unwrap_or(0.0) })
+        // A live icon's weight is already in its path; an older icon's outline size is added on top of the weight it was drawn with.
+        let bold = if self.icon_src.is_some() { 0.0 } else { self.stroke.map(|s| s.width.max(0.0)).unwrap_or(0.0) };
+        Some(IconLook { lines, inside: if self.stroke.is_some() { self.fill } else { None }, bold })
     }
 
     /// What the Alt text control means for this object, so Properties shows it only where it does something.
@@ -1036,7 +1051,7 @@ impl Object {
             rotation: 0.0,
             line_spacing: 0.0,
             group: None,
-            table: None, table_span: None, table_borders: None, emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None,
+            table: None, table_span: None, table_borders: None, emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, icon_src: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None,
             stroke: None,
             shadow: None,
             hidden: false,

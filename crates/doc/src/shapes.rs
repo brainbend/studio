@@ -309,9 +309,23 @@ pub const GALLERY: [(&str, &str); 28] = [
     ("wedgeRectCallout", "Callout"), ("heart", "Heart"), ("lightningBolt", "Lightning bolt"), ("flowChartTerminator", "Pill"),
 ];
 
+/// The Shapes menu's headings, and which gallery shapes sit under each. The last, Callouts, also holds the speech and thought bubbles (`CAPTIONS`).
+pub const SHAPE_GROUPS: &[(&str, &[&str])] = &[
+    ("Basic shapes", &["rect", "roundRect", "ellipse", "triangle", "rtTriangle", "diamond", "parallelogram", "trapezoid", "pentagon", "hexagon", "octagon", "flowChartTerminator", "heart", "plus"]),
+    ("Lines and arrows", &["line", "rightArrow", "leftArrow", "upArrow", "downArrow", "leftRightArrow", "chevron", "homePlate"]),
+    ("Stars", &["star4", "star5", "star6", "star8", "lightningBolt"]),
+    ("Callouts", &["wedgeRectCallout"]),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_gallery_shape_is_under_exactly_one_heading() {
+        for (name, _) in GALLERY { assert_eq!(SHAPE_GROUPS.iter().filter(|(_, names)| names.contains(&name)).count(), 1, "{name}"); }
+        for (_, names) in SHAPE_GROUPS { for n in names.iter() { assert!(GALLERY.iter().any(|g| g.0 == *n), "{n} is not in the gallery"); } }
+    }
 
     #[test]
     fn every_gallery_shape_is_drawable_and_stays_in_the_unit_square() {

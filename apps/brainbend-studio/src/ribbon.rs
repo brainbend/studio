@@ -903,35 +903,6 @@ fn table_picker(ui: &mut egui::Ui) -> Option<(u16, u16)> {
     match (hover, resp.clicked()) { (Some((r, c)), true) => Some((r as u16 + 1, c as u16 + 1)), _ => None }
 }
 
-/// A grid of the preset shapes, each drawn small. Returns the one clicked.
-fn shape_gallery(ui: &mut egui::Ui) -> Option<&'static str> {
-    use brainbend_doc::shapes::{preset, Preset, GALLERY};
-    let mut picked = None;
-    ui.set_min_width(190.0);
-    egui::Grid::new("shape-gallery").spacing([4.0, 4.0]).show(ui, |ui| {
-        for (i, (name, label)) in GALLERY.iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 36.0), egui::Sense::click());
-            if resp.hovered() { ui.painter().rect_filled(rect, 4.0, ui.visuals().text_color().gamma_multiply(0.1)); }
-            let inner = rect.shrink2(egui::vec2(8.0, 7.0));
-            let col = ui.visuals().text_color().gamma_multiply(0.85);
-            let stroke = egui::Stroke::new(1.6, col);
-            match preset(name, inner.width(), inner.height(), &|_, d| d) {
-                Preset::Rect | Preset::Unknown => { ui.painter().rect_stroke(inner, 0.0, stroke, egui::StrokeKind::Inside); }
-                Preset::Round(r) => { ui.painter().rect_stroke(inner, r * inner.height(), stroke, egui::StrokeKind::Inside); }
-                Preset::Ellipse => { ui.painter().add(egui::epaint::EllipseShape::stroke(inner.center(), inner.size() / 2.0, stroke)); }
-                Preset::Line => { ui.painter().line_segment([inner.left_bottom(), inner.right_top()], stroke); }
-                Preset::Path(cmds) => {
-                    for poly in path_polygons(&cmds, inner) { ui.painter().add(egui::Shape::closed_line(poly, stroke)); }
-                }
-            }
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, *label));
-            if resp.on_hover_text(*label).clicked() { picked = Some(*name); }
-            if (i + 1) % 4 == 0 { ui.end_row(); }
-        }
-    });
-    picked
-}
-
 /// Copy the fields that differ between `a` (before) and `b` (after) onto `t`.
 fn apply_diff(a: &Object, b: &Object, t: &mut Object) {
     macro_rules! field { ($($f:ident),*) => { $( if a.$f != b.$f { t.$f = b.$f.clone(); } )* } }
@@ -1155,13 +1126,12 @@ fn insert_sections(layouts: bool) -> [(&'static str, Vec<InsertEntry>); 3] {
         ]),
         ("Media", vec![
             L((IMAGE, "Picture", "A picture from a file", |a| a.insert_image())),
-            S((SHAPES, "Shape", "Rectangles, arrows, stars and more", |a, ui| { if let Some(name) = shape_gallery(ui) { a.insert_shape(name); ui.close(); } })),
+            S((SHAPES, "Shapes", "Shapes, arrows and callouts, drawn as an outline you fill and write in", |a, ui| a.shapes_menu(ui))),
+            S((STAR, "Icons", "A vector icon you can recolor and resize", |a, ui| a.icon_gallery(ui))),
             L((VIDEO, "Video", "A video from a file", |a| a.insert_video())),
             L((SPEAKER, "Audio", "A sound from a file", |a| a.insert_audio())),
-            S((CHAT, "Caption", "A speech or thought bubble with text", |a, ui| a.caption_menu(ui))),
             L((PANORAMA, "360° Image", "A panoramic picture to look around, with annotations", |a| a.insert_pano())),
             L((FUNCTION, "Equation", "Type an equation in LaTeX", |a| a.open_equation_dialog(None))),
-            S((STAR, "Icons", "A vector icon you can recolor and resize", |a, ui| a.icon_gallery(ui))),
             L((GLOBE, "Web Object", "A web page inside the slide", |a| a.insert_web_object())),
         ]),
         ("Interactive", vec![
@@ -2012,8 +1982,8 @@ impl App {
     }
 
     /// Whether the selection can hold a symbol or a link: with nothing selected they start a new text box; only a picture-like object has no text.
-    fn can_take_text(&self) -> bool {
-        self.selected_object().is_none_or(|o| !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_) | Kind::Unsupported(_)))
+    pub(crate) fn can_take_text(&self) -> bool {
+        self.selected_object().is_none_or(|o| o.icon.is_none() && !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_) | Kind::Unsupported(_)))
     }
 
     /// The Hyperlink form as a menu shows it: the address (and, with no text to link, the words to show) and Apply or Insert.
@@ -2143,37 +2113,60 @@ impl App {
         });
     }
 
-    /// The Caption menu: the eight bubbles two to a row, each drawn with "Abc" in it.
-    fn caption_menu(&mut self, ui: &mut egui::Ui) {
-        use brainbend_doc::shapes::{caption, CAPTIONS, Preset};
-        ui.set_min_width(0.0);
-        let accent = self.project.as_ref().map(|p| p.theme.color(4)).unwrap_or(Rgba(3, 83, 158, 255));
-        let mut pick = None;
-        egui::Grid::new("caption-menu").spacing([8.0, 8.0]).show(ui, |ui| {
-            for i in 0..CAPTIONS.len() {
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(132.0, 84.0), egui::Sense::click());
-                if resp.hovered() { ui.painter().rect_filled(rect, 5.0, egui::Color32::from_rgb(210, 226, 245)); }
-                let r = rect.shrink2(egui::vec2(10.0, 6.0));
-                let (preset, _) = caption(i, r.width(), r.height());
-                let edge = egui::Stroke::new(1.2, color(Rgba(accent.0 / 2, accent.1 / 2, accent.2 / 2, 255)));
-                match preset {
-                    Preset::Path(cmds) => {
-                        let figs = path_polygons(&cmds, r);
-                        fill_figures(ui.painter(), &figs, &|p| p, &|_| color(accent));
-                        for f in figs { ui.painter().add(egui::Shape::closed_line(f, edge)); }
-                    }
-                    Preset::Round(k) => { ui.painter().rect(r, k * r.height().min(r.width()), color(accent), edge, egui::StrokeKind::Inside); }
-                    Preset::Ellipse => { ui.painter().add(egui::epaint::EllipseShape { center: r.center(), radius: r.size() / 2.0, fill: color(accent), stroke: edge, angle: 0.0 }); }
-                    _ => { ui.painter().rect(r, 0.0, color(accent), edge, egui::StrokeKind::Inside); }
-                }
-                let body = if CAPTIONS[i].1 { 0.74 } else { 1.0 };
-                ui.painter().text(egui::pos2(r.center().x, r.top() + r.height() * body / 2.0), egui::Align2::CENTER_CENTER, "Abc", egui::FontId::proportional(14.0), egui::Color32::WHITE);
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, CAPTIONS[i].0));
-                if resp.on_hover_text(CAPTIONS[i].0).clicked() { pick = Some(i); }
-                if i % 2 == 1 { ui.end_row(); }
-            }
+    /// The Shapes menu: shapes, arrows, stars and callouts (the speech and thought bubbles), under headings, with a search box. Every one is added as
+    /// an outline to fill, restyle and write in. Icons are artwork and have their own button.
+    fn shapes_menu(&mut self, ui: &mut egui::Ui) {
+        use brainbend_doc::shapes::{caption, preset, Preset, CAPTIONS, GALLERY, SHAPE_GROUPS};
+        const COLS: f32 = 8.0;
+        const CELL: egui::Vec2 = egui::vec2(40.0, 36.0);
+        ui.set_width(COLS * (CELL.x + 4.0) + 8.0);
+        let id = egui::Id::new("shapes-search");
+        let mut query: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(SEARCH.to_string()).family(icons()));
+            let field = ui.add(egui::TextEdit::singleline(&mut query).hint_text("Search shapes: arrow, star, callout…").desired_width(f32::INFINITY));
+            if !field.has_focus() && ui.memory(|m| m.focused().is_none()) { field.request_focus(); }
         });
-        if let Some(i) = pick { self.insert_caption(i); ui.close(); }
+        ui.data_mut(|d| d.insert_temp(id, query.clone()));
+        let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+        let wanted = |label: &str| words.iter().all(|w| label.to_lowercase().contains(w.as_str()));
+        // One cell: the outline drawn small, its name on hover.
+        let cell = |ui: &mut egui::Ui, preset: Preset, label: &str| -> bool {
+            let (rect, resp) = ui.allocate_exact_size(CELL, egui::Sense::click());
+            if resp.hovered() { ui.painter().rect_filled(rect, 4.0, ui.visuals().text_color().gamma_multiply(0.1)); }
+            let inner = rect.shrink2(egui::vec2(8.0, 7.0));
+            let stroke = egui::Stroke::new(1.6, ui.visuals().text_color().gamma_multiply(0.85));
+            match preset {
+                Preset::Rect | Preset::Unknown => { ui.painter().rect_stroke(inner, 0.0, stroke, egui::StrokeKind::Inside); }
+                Preset::Round(r) => { ui.painter().rect_stroke(inner, r * inner.width().min(inner.height()), stroke, egui::StrokeKind::Inside); }
+                Preset::Ellipse => { ui.painter().add(egui::epaint::EllipseShape::stroke(inner.center(), inner.size() / 2.0, stroke)); }
+                Preset::Line => { ui.painter().line_segment([inner.left_bottom(), inner.right_top()], stroke); }
+                Preset::Path(cmds) => { for poly in path_polygons(&cmds, inner) { ui.painter().add(egui::Shape::closed_line(poly, stroke)); } }
+            }
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+            resp.on_hover_text(label).clicked()
+        };
+        let heading = |ui: &mut egui::Ui, text: &str| { ui.add_space(4.0); ui.label(egui::RichText::new(text).strong().size(12.5)); };
+        let (mut shape, mut callout): (Option<&'static str>, Option<usize>) = (None, None);
+        let room = (ui.ctx().content_rect().height() - 190.0).clamp(200.0, 480.0);
+        let mut found = false;
+        egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            for (group, names) in SHAPE_GROUPS {
+                let list: Vec<(&'static str, &'static str)> = names.iter().filter_map(|n| GALLERY.iter().find(|g| g.0 == *n).copied()).filter(|(_, l)| wanted(l)).collect();
+                let callouts: Vec<usize> = if *group == "Callouts" { (0..CAPTIONS.len()).filter(|i| wanted(CAPTIONS[*i].0)).collect() } else { vec![] };
+                if list.is_empty() && callouts.is_empty() { continue; }
+                found = true;
+                heading(ui, group);
+                ui.horizontal_wrapped(|ui| {
+                    for (name, label) in &list { if cell(ui, preset(name, CELL.x - 16.0, CELL.y - 14.0, &|_, d| d), label) { shape = Some(*name); } }
+                    for i in callouts { if cell(ui, caption(i, CELL.x - 16.0, CELL.y - 14.0).0, CAPTIONS[i].0) { callout = Some(i); } }
+                });
+            }
+            if !found { ui.weak("Nothing matches"); }
+        });
+        if let Some(name) = shape { self.insert_shape(name); ui.close(); }
+        else if let Some(i) = callout { self.insert_caption(i); ui.close(); }
     }
 
     /// The Input menu: check boxes and radio buttons in four looks each, and the two data-entry fields, drawn small.

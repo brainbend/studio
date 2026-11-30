@@ -1074,6 +1074,12 @@ impl App {
         Area::of(self.dock.edge_of(g))
     }
 
+    /// An icon keeps the weight of its lines whatever its size (see `IconSrc`): any whose size or weight changed gets its path drawn again.
+    fn refresh_icons(&mut self) {
+        let Some(p) = self.project.as_mut() else { return };
+        for s in p.slides.iter_mut() { for l in s.layers.iter_mut() { for o in l.objects.iter_mut() { if o.icon_src.is_some() { icons::refresh(o); } } } }
+    }
+
     /// Remember the layout of the kind of lesson that is open.
     fn save_dock(&self) { crate::prefs::set_str(dock_key(self.dock_web), &self.dock.to_json()); }
 
@@ -2641,6 +2647,14 @@ fn plain_style(size: f32, color: Rgba, bold: bool, align: Align) -> TextStyle {
     TextStyle { font_family: "Open Sans".into(), size, bold, italic: false, underline: false, color, align, valign: VAlign::Middle }
 }
 
+/// What a shape starts as: a black outline and nothing inside, with words (when it has any) black and centered both ways. Shapes, callouts and
+/// icons all begin like this, and fill, outline and text are then set in Properties.
+fn outlined(o: &mut Object) {
+    o.fill = None;
+    o.stroke = Some(Stroke { color: Rgba(0, 0, 0, 255), width: 4.0 });
+    o.style = plain_style(40.0, Rgba(0, 0, 0, 255), false, Align::Center);
+}
+
 fn blank_object(id: String, name: &str, kind: Kind, x: f32, y: f32, w: f32, h: f32) -> Object {
     Object::new(&id, name, kind, x, y, w, h)
 }
@@ -3116,7 +3130,7 @@ impl App {
 
     fn insert_ellipse(&mut self) {
         let mut o = blank_object(self.new_id("obj"), "Ellipse", Kind::Ellipse, 0.0, 0.0, 360.0, 360.0);
-        o.fill = Some(Rgba(3, 83, 158, 255));
+        outlined(&mut o);
         self.insert(o);
     }
 
@@ -3186,7 +3200,6 @@ impl App {
             "line" => return self.insert_line(),
             _ => {}
         }
-        let accent = self.project.as_ref().map(|p| p.theme.color(4)).unwrap_or(Rgba(3, 83, 158, 255));
         let (w, h) = match name { "rightArrow" | "leftArrow" | "leftRightArrow" | "chevron" | "homePlate" | "trapezoid" | "parallelogram" | "wedgeRectCallout" | "roundRect" | "flowChartTerminator" => (480.0, 280.0), _ => (320.0, 320.0) };
         let (kind, radius) = match preset(name, w, h, &|_, d| d) {
             Preset::Path(cmds) => (Kind::Path(cmds), 0.0),
@@ -3197,13 +3210,13 @@ impl App {
         let label = brainbend_doc::shapes::GALLERY.iter().find(|g| g.0 == name).map(|g| g.1).unwrap_or("Shape");
         let mut o = blank_object(self.new_id("obj"), label, kind, 0.0, 0.0, w, h);
         o.radius = radius;
-        o.fill = Some(accent);
+        outlined(&mut o);
         self.insert(o);
     }
 
     fn insert_rect(&mut self) {
         let mut o = blank_object(self.new_id("obj"), "Rectangle", Kind::Rect, 0.0, 0.0, 480.0, 280.0);
-        o.fill = Some(Rgba(3, 83, 158, 255));
+        outlined(&mut o);
         self.insert(o);
     }
 
@@ -4341,10 +4354,12 @@ impl App {
         let (w, h) = if aspect >= 1.0 { (200.0, 200.0 / aspect) } else { (200.0 * aspect, 200.0) };
         let silhouette = brainbend_doc::shapes::silhouette(&cmds);
         let mut o = blank_object(self.new_id("obj"), &icon.title(), Kind::Path(cmds), 0.0, 0.0, w, h);
-        // Lines in the outline color, and no fill until the author gives the inside one.
-        o.stroke = Some(Stroke { color: self.project.as_ref().and_then(|p| p.theme.colors.first().copied()).unwrap_or(Rgba(34, 34, 34, 255)), width: 0.0 });
+        // Artwork: its lines in black, as thick as the library designed them (so it looks as drawn), and no fill until the author gives the inside one. The
+        // outline size is then the thickness of the lines, and it stays that when the icon is made bigger or smaller. (It holds no text.)
+        o.stroke = Some(Stroke { color: Rgba(0, 0, 0, 255), width: (icons::designed_weight(icon.ch, w, h) * 2.0).round() / 2.0 });
         o.icon = Some(silhouette);
         o.alt = icon.title();
+        icons::make_live(&mut o, icon.ch);
         self.insert(o);
     }
 
@@ -4502,8 +4517,6 @@ impl App {
     /// color with readable text, the text kept clear of the pointer.
     fn insert_caption(&mut self, i: usize) {
         use brainbend_doc::shapes::{caption, CAPTIONS, Preset};
-        let accent = self.project.as_ref().map(|p| p.theme.color(4)).unwrap_or(Rgba(3, 83, 158, 255));
-        let ink = self.project.as_ref().and_then(|p| p.theme.colors.first().copied()).unwrap_or(Rgba(34, 34, 34, 255));
         let (w, h) = (520.0, 300.0);
         let (preset, clear) = caption(i, w, h);
         let (kind, radius) = match preset {
@@ -4514,12 +4527,9 @@ impl App {
         };
         let mut o = blank_object(self.new_id("obj"), CAPTIONS[i].0, kind, 0.0, 0.0, w, h);
         o.radius = radius;
-        o.fill = Some(accent);
-        o.stroke = Some(Stroke { color: Rgba(accent.0 / 2, accent.1 / 2, accent.2 / 2, 255), width: 2.0 });
+        outlined(&mut o);
         o.text = "Type your caption".into();
-        let white = Rgba(255, 255, 255, 255);
-        let contrast = |c: Rgba| brainbend_doc::check::contrast_ratio(c, accent);
-        o.style = plain_style(36.0, if contrast(white) >= contrast(ink) { white } else { ink }, false, Align::Center);
+        // The words sit in the bubble, clear of its pointer.
         o.margins = [24.0, 12.0, 24.0, 12.0 + clear * h];
         self.insert(o);
     }
@@ -7993,6 +8003,7 @@ impl App {
             )
         });
         if self.project.is_some() { let web = self.is_web_lesson(); self.use_dock_for(web); }
+        self.refresh_icons();
         if let Some(e) = self.view.start_edit.take() { self.view.editing = Some(e); }
         if let Some(t) = self.clip_out.take() { ctx.copy_text(t.clone()); self.clip_text = t; }
         if self.project.is_some() && ctx.input(|i| i.key_pressed(egui::Key::F7)) { self.open_spelling(); }
@@ -8782,7 +8793,7 @@ impl App {
                         self.open_pano_dialog((li, oi));
                     } else if matches!(o.kind, Kind::Hotspot) {
                         if !outlining && !drawing { self.begin_outline(); }
-                    } else if !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_)) {
+                    } else if o.icon.is_none() && !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_)) {
                         self.view.editing = Some((li, oi));
                         self.view.editing_old = o.text.clone();
                         self.snapshot();
@@ -10743,7 +10754,8 @@ mod tests {
             let o = a.selected_object().unwrap();
             assert_eq!(o.name, brainbend_doc::shapes::CAPTIONS[i].0);
             assert_eq!(o.text, "Type your caption");
-            assert!(o.fill.is_some() && o.style.align == Align::Center);
+            assert!(o.fill.is_none() && o.stroke == Some(Stroke { color: Rgba(0, 0, 0, 255), width: 4.0 }), "an outline only, in black");
+            assert!(o.style.align == Align::Center && o.style.valign == VAlign::Middle && o.style.color == Rgba(0, 0, 0, 255), "the words are black and centered both ways");
             assert_eq!(o.margins[3] > 14.0, brainbend_doc::shapes::CAPTIONS[i].1, "only pointer captions keep the text clear of the bottom");
         }
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
@@ -10755,7 +10767,7 @@ mod tests {
             let mut h = harness(a);
             h.run_steps(4);
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("captions-on-slide.png")).unwrap();
-            { use egui_kittest::kittest::Queryable; h.get_by_label("Caption").click(); }
+            { use egui_kittest::kittest::Queryable; h.get_by_label("Shapes").click(); }
             h.run_steps(4);
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("caption-menu.png")).unwrap();
         }
@@ -13208,6 +13220,54 @@ mod tests {
     }
 
     #[test]
+    fn gui_shapes_and_callouts_start_as_black_outlines_that_can_be_clicked_inside_and_hold_centered_text_and_icons_are_artwork_without_text() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.view.selected = None;
+        a.insert_shape("star5");
+        a.insert_caption(2);
+        a.insert_icon(&icons::all()[10]);
+        let objs = a.project.as_ref().unwrap().slides[0].layers[0].objects.clone();
+        let n = objs.len();
+        let (star, bubble, icon) = (&objs[n - 3], &objs[n - 2], &objs[n - 1]);
+        for o in [star, bubble] {
+            assert!(o.fill.is_none(), "{}: nothing inside", o.name);
+            assert_eq!(o.stroke.map(|s| s.color), Some(Rgba(0, 0, 0, 255)), "{}: a black outline", o.name);
+            assert!(o.style.align == Align::Center && o.style.valign == VAlign::Middle, "{}: text is centered both ways", o.name);
+            assert!(matches!(o.kind, Kind::Path(_)), "{}: a vector shape", o.name);
+        }
+        assert_eq!(star.stroke.map(|s| s.width), Some(4.0));
+        // An icon is artwork: black lines as designed (its outline size is their thickness, and stays so at any size), nothing inside, and no text.
+        assert!(icon.fill.is_none() && icon.stroke.is_some_and(|s| s.color == Rgba(0, 0, 0, 255) && s.width > 2.0) && icon.icon.is_some() && icon.icon_src.is_some());
+        let mut b = app();
+        b.insert_icon(&icons::all()[10]);
+        assert!(!b.can_take_text(), "an icon takes no text");
+        b.insert_rect();
+        assert!(b.can_take_text(), "a shape does");
+        // Pressing inside an unfilled shape still picks it.
+        let mut a = app();
+        a.insert_rect();
+        a.view.selected = None;
+        a.show_insert_bar = true;
+        let mut h = harness(a);
+        h.run_steps(4);
+        let canvas = h.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("canvas-rect"))).expect("canvas");
+        h.event(egui::Event::PointerMoved(canvas.center()));
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: canvas.center(), button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: canvas.center(), button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.run_steps(2);
+        assert!(h.state().selected_object().is_some(), "the unfilled rectangle is picked from inside");
+        // The menu lists the headings, with the callouts and icons in it.
+        h.state_mut().view.selected = None;
+        h.get_by_label("Shapes").click();
+        h.run_steps(3);
+        for label in ["Rounded Rectangular Caption", "Right arrow", "5-point star"] { assert!(h.query_by_label(label).is_some(), "{label} is in the menu"); }
+        if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(d).join("9-shapes-menu.png")).unwrap(); }
+    }
+
+    #[test]
     fn shot_list_modes() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
         let mk = |a: App| {
@@ -13583,7 +13643,7 @@ mod tests {
     #[test]
     fn the_insert_bar_has_a_button_for_every_object_and_one_click_adds_it() {
         use egui_kittest::kittest::Queryable;
-        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shape", "Video", "Audio", "Caption", "360° Image", "Equation", "Icons", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
+        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
         let count = |show: bool| {
             let mut a = app();
             a.show_insert_bar = show;
