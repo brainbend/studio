@@ -25,6 +25,7 @@ mod word_export;
 mod controls;
 mod doc_tabs;
 mod web_tabs;
+mod palette;
 mod font_store;
 mod crop;
 mod outline;
@@ -235,6 +236,8 @@ struct App {
     toc_pick: web_tabs::TocPick,
     /// An SVG that can become shapes, waiting for the choice between shapes and a picture.
     svg_choice: Option<svg_shapes::Pending>,
+    /// The command search box (⌘K), while it is open.
+    palette: Option<palette::State>,
     active_tab: Option<usize>,
     /// Open a project into the Scene View (the app turns this on; tests keep the slide view).
     open_to_scene_view: bool,
@@ -553,7 +556,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false,
@@ -8008,6 +8011,7 @@ impl App {
         if let Some(e) = self.view.start_edit.take() { self.view.editing = Some(e); }
         if let Some(t) = self.clip_out.take() { ctx.copy_text(t.clone()); self.clip_text = t; }
         if self.project.is_some() && ctx.input(|i| i.key_pressed(egui::Key::F7)) { self.open_spelling(); }
+        if ctx.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::K)) { self.palette = if self.palette.is_some() { None } else { Some(palette::State::open()) }; }
         if self.project.is_some() && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) { self.run_cmd(commands::Cmd::Find); }
         self.edit_keys(ctx);
         if undo_k { self.run_cmd(commands::Cmd::Undo); }
@@ -8018,6 +8022,7 @@ impl App {
         self.chrome(root, ctx);
         self.equation_window(ctx);
         self.svg_choice_window(ctx);
+        self.command_palette(ctx);
         self.tool_windows(ctx);
         if std::mem::take(&mut self.open_requested) { do_open = true; }
         if do_open { self.guard(Pending::Open); }
@@ -13266,6 +13271,64 @@ mod tests {
         h.run_steps(3);
         for label in ["Rounded Rectangular Caption", "Right arrow", "5-point star"] { assert!(h.query_by_label(label).is_some(), "{label} is in the menu"); }
         if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(d).join("9-shapes-menu.png")).unwrap(); }
+    }
+
+    #[test]
+    fn gui_command_search_finds_a_command_by_its_words_and_runs_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.view.selected = None;
+        // The matching: words anywhere in the name or the menu's, what can run now first.
+        let m = a.palette_matches("dark");
+        assert!(m.first().is_some_and(|e| e.label.starts_with("Dark Mode") && e.group == "View" && e.enabled), "{m:?}");
+        assert!(a.palette_matches("show timeline").iter().any(|e| e.label == "Hide Timeline" || e.label == "Show Timeline"));
+        assert!(a.palette_matches("layout wide").iter().any(|e| e.label == "Layout: Wide screen"));
+        assert!(a.palette_matches("insert text").iter().any(|e| e.label == "Insert Text Box" && e.enabled));
+        assert!(a.palette_matches("1280").iter().any(|e| e.label.contains("1280")), "slide sizes are in it");
+        assert!(a.palette_matches("zzzz-nothing").is_empty());
+        // Undo cannot run with nothing to undo: it is listed after what can.
+        let u = a.palette_matches("undo");
+        assert!(u.iter().all(|e| !e.enabled) || u[0].enabled);
+        let all = a.palette_matches("");
+        let first_off = all.iter().position(|e| !e.enabled).unwrap_or(all.len());
+        assert!(all[first_off..].iter().all(|e| !e.enabled), "the ones that cannot run come last");
+        // The keys.
+        let mut h = harness(a);
+        h.run_steps(3);
+        assert!(h.state().palette.is_none());
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(3);
+        assert!(h.state().palette.is_some(), "Cmd+K opens the search");
+        assert!(h.query_by_label("Search commands").is_some());
+        h.event(egui::Event::Text("show insert".into()));
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("Show Insert Bar").is_some(), "typing narrows the list");
+        let was = h.state().show_insert_bar;
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(h.state().palette.is_none(), "running a command closes the search");
+        assert_ne!(h.state().show_insert_bar, was, "Enter ran the command");
+        // Escape closes it, and Cmd+K again opens then closes it.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(2);
+        assert!(h.state().palette.is_some());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().palette.is_none());
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(2);
+        assert!(h.state().palette.is_none());
+        // Down moves to the next one that can run, and Enter runs that one.
+        h.state_mut().palette = Some(palette::State::open());
+        h.run_steps(2);
+        h.event(egui::Event::Text("zoom".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+        assert_eq!(h.state().palette.as_ref().map(|p| p.selected), Some(1));
+        if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(d).join("10-command-search.png")).unwrap(); }
     }
 
     #[test]

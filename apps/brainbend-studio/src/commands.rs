@@ -39,6 +39,8 @@ pub(crate) enum Cmd {
     DarkMode,
     ShowMenuBar,
     ShowInsertBar,
+    /// The command search box (⌘K).
+    CommandSearch,
     Docs,
     SubmitIssue,
     Community,
@@ -69,7 +71,7 @@ pub(crate) fn menus() -> Vec<(&'static str, Vec<Item>)> {
         ("Insert", vec![Item::Gallery]),
         ("Tools", vec![Do(Cmd::LayoutBuilder), Sub("Slide Size", SLIDE_SIZES.iter().map(|&(w, h)| Cmd::SlideSize(w, h)).collect()), Do(Cmd::Tool(crate::Tool::Colors)), Do(Cmd::PlayerSettings), Gap, Do(Cmd::Tool(crate::Tool::Variables)), Do(Cmd::Tool(crate::Tool::FocusOrder)), Gap, Do(Cmd::Tool(crate::Tool::Spelling)), Do(Cmd::Tool(crate::Tool::Check))]),
         ("Window", PANELS.iter().map(|&g| Do(Cmd::TogglePanel(g))).chain([Gap]).chain(dock::Preset::ALL.iter().map(|&p| Do(Cmd::Preset(p)))).collect()),
-        ("Help", vec![Do(Cmd::Docs), Do(Cmd::SubmitIssue), Do(Cmd::Community), Gap, Do(Cmd::CheckForUpdates), Do(Cmd::About)]),
+        ("Help", vec![Do(Cmd::CommandSearch), Gap, Do(Cmd::Docs), Do(Cmd::SubmitIssue), Do(Cmd::Community), Gap, Do(Cmd::CheckForUpdates), Do(Cmd::About)]),
     ]
 }
 
@@ -114,6 +116,7 @@ impl Cmd {
             Cmd::DarkMode => "Dark Mode".into(),
             Cmd::ShowMenuBar => "Show Menu Bar".into(),
             Cmd::ShowInsertBar => "Show Insert Bar".into(),
+            Cmd::CommandSearch => "Search Commands…".into(),
             Cmd::Docs => "Documentation".into(),
             Cmd::SubmitIssue => "Submit an Issue…".into(),
             Cmd::Community => "BrainBend Community…".into(),
@@ -136,6 +139,7 @@ impl Cmd {
             Cmd::Duplicate => "D",
             Cmd::SelectAll => "A",
             Cmd::Find => "F",
+            Cmd::CommandSearch => "K",
             Cmd::Delete => return Some(if cfg!(target_os = "macos") { "⌫".into() } else { "Del".into() }),
             Cmd::New => "N",
             Cmd::Open => "O",
@@ -181,7 +185,7 @@ impl App {
         let has = self.project.is_some();
         let slides = self.editing_slides();
         match c {
-            Cmd::New | Cmd::Open | Cmd::Settings | Cmd::About | Cmd::Quit | Cmd::DarkMode | Cmd::ShowMenuBar | Cmd::ShowInsertBar | Cmd::SubmitIssue | Cmd::Community | Cmd::TogglePanel(_) | Cmd::Preset(_) => true,
+            Cmd::CommandSearch | Cmd::New | Cmd::Open | Cmd::Settings | Cmd::About | Cmd::Quit | Cmd::DarkMode | Cmd::ShowMenuBar | Cmd::ShowInsertBar | Cmd::SubmitIssue | Cmd::Community | Cmd::TogglePanel(_) | Cmd::Preset(_) => true,
             Cmd::Docs => false,
             Cmd::Tool(crate::Tool::Find) => true,
             Cmd::PlayerSettings | Cmd::Tool(_) | Cmd::LayoutBuilder | Cmd::SlideSize(..) if !has => false,
@@ -256,6 +260,7 @@ impl App {
                 let dark = ctx.theme() == egui::Theme::Dark;
                 ctx.set_theme(if dark { egui::ThemePreference::Light } else { egui::ThemePreference::Dark });
             },
+            Cmd::CommandSearch => self.palette = Some(crate::palette::State::open()),
             Cmd::Docs => {}
             Cmd::Tool(t) => match t {
                 crate::Tool::Variables => self.variables_open = true,
