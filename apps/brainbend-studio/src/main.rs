@@ -252,6 +252,10 @@ struct App {
     app_icon: Option<egui::TextureHandle>,
     /// Where the tabs are: groups in the side and bottom panels, and which are windows. Remembered per person.
     dock: dock::Layout,
+    /// The other kind of lesson's layout: a web lesson has its own panels (the Outline, no timeline), so it keeps its own arrangement.
+    /// `dock` is the one in use; `dock_web` says which kind it is, and they swap when the project changes kind.
+    dock_alt: dock::Layout,
+    dock_web: bool,
     /// The Scene View tabs, as their keys in the strip ("scene:0", ...). None until the strip is first drawn, which makes the first one.
     scene_tabs: Option<Vec<String>>,
     /// The Scene View tab that is showing, or that was showing last.
@@ -545,7 +549,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(), bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false,
@@ -805,8 +809,11 @@ struct SideWants {
 
 /// The layout of the panels from the settings, with every tab the layout has not heard of put where it starts: a tool that was docked
 /// docks at the right, anything else is a window.
-fn load_dock() -> dock::Layout {
-    let mut l = prefs::get_str("dock_layout").and_then(|s| dock::Layout::from_json(&s)).unwrap_or_default();
+/// Where the layout of a kind of lesson is kept: the media lessons' keeps the name it always had.
+fn dock_key(web: bool) -> &'static str { if web { "dock_layout_web" } else { "dock_layout" } }
+
+fn load_dock(web: bool) -> dock::Layout {
+    let mut l = prefs::get_str(dock_key(web)).and_then(|s| dock::Layout::from_json(&s)).unwrap_or_default();
     let mut start = HashMap::new();
     for t in TOOLS { if prefs::get_bool(t.key()).unwrap_or(false) { start.insert(TOOL_TAB + t.index(), dock::Edge::Right); } }
     for g in PANEL_IDS { start.insert(g, if g == P_SLIDES { dock::Edge::Left } else if g == P_PROJECT { dock::Edge::Left } else if g >= P_TIMELINE { dock::Edge::Bottom } else { dock::Edge::Right }); }
@@ -1064,6 +1071,24 @@ impl App {
         Area::of(self.dock.edge_of(g))
     }
 
+    /// Remember the layout of the kind of lesson that is open.
+    fn save_dock(&self) { crate::prefs::set_str(dock_key(self.dock_web), &self.dock.to_json()); }
+
+    /// Use the layout of this kind of lesson: when a web lesson opens after a media lesson, or the other way round, the two layouts swap places.
+    fn use_dock_for(&mut self, web: bool) {
+        if self.dock_web == web { return; }
+        std::mem::swap(&mut self.dock, &mut self.dock_alt);
+        self.dock_web = web;
+        // The tab showing in a group that is not in this layout means nothing here.
+        self.right_tab = 0;
+        self.bottom_tab = P_TIMELINE;
+        for t in TOOLS {
+            let docked = self.dock.edge_of(TOOL_TAB + t.index()).is_some();
+            if docked && !self.docked.contains(&t) { self.docked.push(t); }
+            if !docked { self.docked.retain(|x| *x != t); }
+        }
+    }
+
     /// Remember the layout, and keep the list of docked tools (the setting that says a tool opens docked) in step with it.
     fn layout_changed(&mut self) {
         for t in TOOLS {
@@ -1072,7 +1097,7 @@ impl App {
             if !docked { self.docked.retain(|x| *x != t); }
             crate::prefs::set_bool(t.key(), docked);
         }
-        crate::prefs::set_str("dock_layout", &self.dock.to_json());
+        self.save_dock();
         self.sync_current_out();
     }
 
@@ -1522,7 +1547,7 @@ impl App {
                         let salt = format!("g{gid}");
                         let mut cur = *current;
                         if let Some((f, t)) = doc_tabs::panel_tabs_movable(ui, &labels, &mut cur, &salt) { self.move_in_group(*gid, f, t); }
-                        if cur != *current { self.dock.group_mut(*gid).map(|g| g.current = cur); self.sync_current_out_to(cur); crate::prefs::set_str("dock_layout", &self.dock.to_json()); }
+                        if cur != *current { self.dock.group_mut(*gid).map(|g| g.current = cur); self.sync_current_out_to(cur); self.save_dock(); }
                         // The buttons on the tab, and the tab let go somewhere else.
                         if let Some(g) = ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(("tab-closed", salt.as_str())))) { self.close_panel_tab(g); }
                         if let Some(k) = ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(("tab-tear", salt.as_str())))) { if let Some(&(g, _)) = labels.get(k) { self.begin_tear(ctx, g); } }
@@ -1583,7 +1608,7 @@ impl App {
                     }
                 }
             }
-            crate::prefs::set_str("dock_layout", &self.dock.to_json());
+            self.save_dock();
         }
     }
 
@@ -7958,6 +7983,7 @@ impl App {
                 cmd && i.key_pressed(egui::Key::O),
             )
         });
+        if self.project.is_some() { let web = self.is_web_lesson(); self.use_dock_for(web); }
         if let Some(e) = self.view.start_edit.take() { self.view.editing = Some(e); }
         if let Some(t) = self.clip_out.take() { ctx.copy_text(t.clone()); self.clip_text = t; }
         if self.project.is_some() && ctx.input(|i| i.key_pressed(egui::Key::F7)) { self.open_spelling(); }
@@ -13071,6 +13097,36 @@ mod tests {
         h.state_mut().web_open_section(0);
         h.run_steps(4);
         assert!(!h.state().tab_visible(P_PROJECT), "a section has no Project panel");
+    }
+
+    #[test]
+    fn gui_media_and_web_lessons_keep_their_own_panel_layouts() {
+        let mut a = App::default();
+        a.new_project();
+        let mut h = harness(a);
+        h.run_steps(3);
+        assert!(!h.state().dock_web);
+        // Move a panel in the media lesson.
+        h.state_mut().set_area(P_TIMELINE, Area::Window);
+        h.state_mut().set_area(0, Area::Bottom);
+        h.run_steps(3);
+        assert_eq!((h.state().area_of(P_TIMELINE), h.state().area_of(0)), (Area::Window, Area::Bottom));
+        // A web lesson has a layout of its own, which starts as the standard one.
+        h.state_mut().new_lesson_project(ProjectKind::WebLesson);
+        h.run_steps(3);
+        assert!(h.state().dock_web);
+        assert_eq!((h.state().area_of(P_TIMELINE), h.state().area_of(0)), (Area::Bottom, Area::Side), "the media lesson's moves did not follow");
+        h.state_mut().set_area(P_SLIDES, Area::Bottom);
+        h.state_mut().set_area(P_PROJECT, Area::Window);
+        h.run_steps(3);
+        // Back in a media lesson: its own arrangement, not the web lesson's.
+        h.state_mut().new_project();
+        h.run_steps(3);
+        assert!(!h.state().dock_web);
+        assert_eq!((h.state().area_of(P_TIMELINE), h.state().area_of(0), h.state().area_of(P_SLIDES), h.state().area_of(P_PROJECT)), (Area::Window, Area::Bottom, Area::Left, Area::Left));
+        h.state_mut().new_lesson_project(ProjectKind::WebLesson);
+        h.run_steps(3);
+        assert_eq!((h.state().area_of(P_SLIDES), h.state().area_of(P_PROJECT)), (Area::Bottom, Area::Window), "and the web lesson kept its own");
     }
 
     #[test]
