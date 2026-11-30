@@ -41,6 +41,10 @@ pub const RECT: char = '\u{e3f0}';
 pub const CIRCLE: char = '\u{e18a}';
 pub const LINE: char = '\u{e6d2}';
 pub const CLICK: char = '\u{e7c8}';
+/// Phosphor's "placeholder": an area set aside to be filled in.
+pub const PLACEHOLDER: char = '\u{e650}';
+/// A dashed rectangle: an area that is there but not seen (a hotspot).
+pub const RECT_DASHED: char = '\u{e3f2}';
 pub const IMAGE: char = '\u{e2ca}';
 pub const CROP: char = '\u{e1d4}';
 pub const NODES: char = '\u{e6ce}';
@@ -155,8 +159,8 @@ pub const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(52, 140, 250);
 pub fn tint(icon: char) -> egui::Color32 {
     let c = |r, g, b| egui::Color32::from_rgb(r, g, b);
     match icon {
-        PASTE | FILE_PLUS | FRAME | MAGNIFY | ACCESS | FOLDER | SAVE | CLICK => ACCENT,
-        TEXTBOX | TEXT_T => c(40, 60, 120),
+        PASTE | FILE_PLUS | FRAME | MAGNIFY | ACCESS | FOLDER | SAVE | CLICK | RECT_DASHED => ACCENT,
+        TEXTBOX | TEXT_T | PLACEHOLDER => c(40, 60, 120),
         IMAGE | PLAY | CHECK => c(48, 160, 100),
         VIDEO | TRASH => c(214, 74, 84),
         SPEAKER | STACK | FILM | SHAPES => c(135, 92, 205),
@@ -1134,9 +1138,11 @@ pub(crate) fn overflow_row(ui: &mut egui::Ui, dividers: &[bool], draw: &mut dyn 
     });
 }
 
-fn insert_sections() -> [(&'static str, Vec<InsertEntry>); 3] {
+/// `layouts` is for the Layout Builder: a placeholder is the one thing only a layout needs (a slide just has a text box).
+fn insert_sections(layouts: bool) -> [(&'static str, Vec<InsertEntry>); 3] {
     use InsertEntry::{Leaf as L, Sub as S};
-    [
+    let placeholder = S((PLACEHOLDER, "Placeholder", "An empty box that asks for text", |a, ui| { for k in PlaceholderKind::CHOICES { if menu_item(ui, TEXT_T, k.label()).clicked() { a.insert_placeholder(k); ui.close(); } } }));
+    let mut sections = [
         ("Text", vec![
             L((TEXTBOX, "Text Box", "A box to type in", |a| a.insert_text())),
             S((TABLE, "Table", "Rows and columns", |a, ui| { ui.set_min_width(0.0); if let Some((r, c)) = table_picker(ui) { a.insert_table(r, c); ui.close(); } })),
@@ -1144,7 +1150,6 @@ fn insert_sections() -> [(&'static str, Vec<InsertEntry>); 3] {
                 if menu_item(ui, HASH, "Slide number").clicked() { a.insert_slide_number(false); ui.close(); }
                 if menu_item(ui, HASH, "Slide number of total").clicked() { a.insert_slide_number(true); ui.close(); }
             })),
-            S((TEXTBOX, "Placeholder", "An empty box that asks for text", |a, ui| { for k in PlaceholderKind::CHOICES { if menu_item(ui, TEXT_T, k.label()).clicked() { a.insert_placeholder(k); ui.close(); } } })),
             S((SIGMA, "Symbol", "Greek letters, math, arrows and more", |a, ui| { if a.can_take_text() { if let Some(s) = App::symbol_grid(ui) { a.insert_symbol(&s); ui.close(); } } else { ui.weak("This object has no text"); } })),
             S((LINK, "Hyperlink", "Link text to a web address", |a, ui| { if a.can_take_text() { a.link_form_menu(ui); } else { ui.weak("This object has no text"); } })),
         ]),
@@ -1162,7 +1167,7 @@ fn insert_sections() -> [(&'static str, Vec<InsertEntry>); 3] {
         ("Interactive", vec![
             L((CLICK, "Button", "A button with hover and click looks", |a| a.insert_button())),
             L((SLIDERS, "Slider", "A slider the learner drags to set a number", |a| a.insert_slider())),
-            S((CLICK, "Hotspot", "An invisible area the learner clicks", |a, ui| {
+            S((RECT_DASHED, "Hotspot", "An invisible area the learner clicks", |a, ui| {
                 if menu_item(ui, RECT, "Rectangle").clicked() { a.insert_hotspot(false); ui.close(); }
                 if menu_item(ui, CIRCLE, "Oval").clicked() { a.insert_hotspot(true); ui.close(); }
                 if menu_item(ui, POLYLINE, "Freeform (click its corners)").clicked() {
@@ -1178,9 +1183,16 @@ fn insert_sections() -> [(&'static str, Vec<InsertEntry>); 3] {
             S((CHECK, "Input", "Check boxes, radio buttons and entry fields", |a, ui| a.input_menu(ui))),
             S((PIN, "Marker", "A round button with an icon or a number in it", |a, ui| a.marker_gallery(ui))),
         ]),
-    ]
+    ];
+    if layouts { sections[0].1.insert(3, placeholder); }
+    sections
 }
 
+
+/// Every entry of the insert bar, in order, as its name and icon (`layouts`: in the Layout Builder).
+pub(crate) fn insert_labels(layouts: bool) -> Vec<(&'static str, char)> {
+    insert_sections(layouts).into_iter().flat_map(|(_, e)| e).map(|e| (e.label(), e.icon())).collect()
+}
 
 /// What the Studio Settings controls change: copies of the settings, applied by `App::apply_settings` after the controls are drawn.
 pub(crate) struct SettingsDraft {
@@ -2056,7 +2068,7 @@ impl App {
     /// The buttons of the insert bar, centered in the room there is. What does not fit goes in the menu at its end, so the bar is one row.
     fn insert_bar_row(&mut self, ui: &mut egui::Ui) {
         let mut items: Vec<Option<InsertEntry>> = vec![];
-        for (n, (_, entries)) in insert_sections().into_iter().enumerate() {
+        for (n, (_, entries)) in insert_sections(self.in_master_view() || self.on_layout()).into_iter().enumerate() {
             if n > 0 { items.push(None); }
             items.extend(entries.into_iter().map(Some));
         }
@@ -2085,12 +2097,12 @@ impl App {
 
     /// The names of the things that are added by one click (the ones with no choices to make), in the order `insert_leaf_act` takes.
     pub(crate) fn insert_leaf_labels() -> Vec<&'static str> {
-        insert_sections().into_iter().flat_map(|(_, entries)| entries).filter_map(|e| match e { InsertEntry::Leaf(l) => Some(l.1), InsertEntry::Sub(_) => None }).collect()
+        insert_sections(false).into_iter().flat_map(|(_, entries)| entries).filter_map(|e| match e { InsertEntry::Leaf(l) => Some(l.1), InsertEntry::Sub(_) => None }).collect()
     }
 
     /// Add the thing at place `n` of `insert_leaf_labels`.
     pub(crate) fn insert_leaf_act(&mut self, n: usize) {
-        let act = insert_sections().into_iter().flat_map(|(_, entries)| entries).filter_map(|e| match e { InsertEntry::Leaf(l) => Some(l.3), InsertEntry::Sub(_) => None }).nth(n);
+        let act = insert_sections(false).into_iter().flat_map(|(_, entries)| entries).filter_map(|e| match e { InsertEntry::Leaf(l) => Some(l.3), InsertEntry::Sub(_) => None }).nth(n);
         if self.view.state_editing && self.swap.is_some() && Self::insert_leaf_labels().get(n).is_some_and(|l| blocked_in_state(l)) { return; }
         if let Some(act) = act { act(self); }
     }
@@ -2098,7 +2110,7 @@ impl App {
     /// Everything that can be added to a slide, as a menu with a search box on top: the gallery behind the + button and the Insert menu.
     /// Typing narrows the list to the objects whose names match; an object with choices (a table size, a shape) opens them beside it.
     pub(crate) fn insert_menu(&mut self, ui: &mut egui::Ui) {
-        let sections = insert_sections();
+        let sections = insert_sections(self.in_master_view() || self.on_layout());
         ui.set_min_width(240.0);
         let id = egui::Id::new("insert-search");
         let mut query: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();

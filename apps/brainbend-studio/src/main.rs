@@ -13189,6 +13189,25 @@ mod tests {
     }
 
     #[test]
+    fn the_insert_bar_has_placeholders_only_in_the_layout_builder_and_no_two_entries_share_an_icon() {
+        let slide = ribbon::insert_labels(false);
+        let layouts = ribbon::insert_labels(true);
+        assert!(!slide.iter().any(|(l, _)| *l == "Placeholder"), "a slide has a text box, not a placeholder");
+        assert!(layouts.iter().any(|(l, _)| *l == "Placeholder"), "a layout has placeholders");
+        assert_eq!(layouts.len(), slide.len() + 1);
+        let icon = |list: &Vec<(&str, char)>, name: &str| list.iter().find(|(l, _)| *l == name).unwrap().1;
+        assert_ne!(icon(&slide, "Button"), icon(&slide, "Hotspot"), "a button and a hotspot look different");
+        for list in [&slide, &layouts] {
+            let mut seen: Vec<(char, &str)> = vec![];
+            for (label, ch) in list.iter() {
+                // (Input shares the check mark with the answers' own check; the insert entries must each be told apart at a glance.)
+                if let Some((_, other)) = seen.iter().find(|(c, _)| c == ch) { panic!("{label} and {other} share an icon"); }
+                seen.push((*ch, label));
+            }
+        }
+    }
+
+    #[test]
     fn shot_list_modes() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
         let mk = |a: App| {
@@ -13564,7 +13583,7 @@ mod tests {
     #[test]
     fn the_insert_bar_has_a_button_for_every_object_and_one_click_adds_it() {
         use egui_kittest::kittest::Queryable;
-        let names = ["Text Box", "Table", "Slide Number", "Placeholder", "Symbol", "Hyperlink", "Picture", "Shape", "Video", "Audio", "Caption", "360° Image", "Equation", "Icons", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
+        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shape", "Video", "Audio", "Caption", "360° Image", "Equation", "Icons", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
         let count = |show: bool| {
             let mut a = app();
             a.show_insert_bar = show;
