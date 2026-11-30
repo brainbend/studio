@@ -240,6 +240,8 @@ struct App {
     palette: Option<palette::State>,
     /// The objects the author left off the insert bar, by name (the Insert menu and command search still have them).
     insert_hidden: Vec<String>,
+    /// The buttons the author left off a web lesson's bar, by name.
+    lesson_hidden: Vec<String>,
     active_tab: Option<usize>,
     /// Open a project into the Scene View (the app turns this on; tests keep the slide view).
     open_to_scene_view: bool,
@@ -558,7 +560,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false,
@@ -13385,8 +13387,88 @@ mod tests {
             h.run_steps(1);
             h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
             h.run_steps(3);
-            assert!(h.query_by_label("Show on the insert bar").is_some(), "right-click on Shapes");
+            assert!(h.query_by_label("Show everything").is_some(), "right-click on Shapes");
         }
+    }
+
+    #[test]
+    fn gui_the_web_lessons_bar_shows_only_the_buttons_chosen_and_the_menu_has_no_heading() {
+        use egui_kittest::kittest::Queryable;
+        let build = |left_off: &[&str]| {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.web_open_section(0);
+            a.show_insert_bar = true;
+            a.set_lesson_hidden(left_off.iter().map(|s| s.to_string()).collect());
+            let mut h = harness(a);
+            h.run_steps(4);
+            h
+        };
+        let h = build(&[]);
+        for n in ["Quote", "Statement"] { assert!(h.query_by_label(n).is_some(), "{n} is on the bar"); }
+        let h = build(&["Quote"]);
+        assert!(h.query_by_label("Quote").is_none(), "Quote is left off");
+        assert!(h.query_by_label("Statement").is_some(), "Statement is still on the bar");
+        // Right-click a button for the menu: the groups and their buttons, no title of its own, and a way back.
+        let mut h = build(&["Quote"]);
+        let at = h.get_by_label("Statement").rect().center();
+        h.event(egui::Event::PointerMoved(at));
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
+        h.run_steps(3);
+        assert!(h.query_by_label("Show everything").is_some(), "the menu has a way back");
+        assert!(h.query_by_label("Quote").is_some(), "and lists what is left off, to bring it back");
+        assert!(h.query_by_label("Show on the insert bar").is_none() && h.query_by_label("Show on the bar").is_none(), "and has no title above them");
+        // Studio Settings has the same choice, for each bar.
+        let mut a = App::default();
+        a.set_lesson_hidden(vec!["Quote".into()]);
+        let mut d = a.settings_draft();
+        assert_eq!(d.hidden_blocks, vec!["Quote".to_string()]);
+        d.hidden_blocks.clear();
+        d.hidden.push("Slider".into());
+        a.apply_settings(d);
+        assert!(a.lesson_hidden.is_empty() && a.insert_hidden == vec!["Slider".to_string()], "each bar keeps its own list");
+    }
+
+    #[test]
+    fn gui_a_block_is_moved_copied_and_deleted_from_the_preview_and_the_outline_not_the_bar() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.add_block(brainbend_doc::lesson::BlockKind::Quote { text: "A quotation worth remembering.".into(), by: "Someone".into() });
+        a.add_block(brainbend_doc::lesson::BlockKind::Statement { text: "The one thing to remember.".into() });
+        let mut h = harness(a);
+        h.run_steps(4);
+        let blocks = |h: &egui_kittest::Harness<'_, App>| h.state().lesson_ref().sections[0].blocks.iter().map(|b| b.kind.label()).collect::<Vec<_>>();
+        let start = blocks(&h);
+        let right_click = |h: &mut egui_kittest::Harness<'static, App>, at: egui::Pos2| {
+            h.event(egui::Event::PointerMoved(at));
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
+            h.run_steps(3);
+        };
+        // The quotation, in the middle of the page.
+        let at = h.query_all_by_label_contains("A quotation worth remembering").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
+        right_click(&mut h, at);
+        assert_eq!(h.state().blk, Some(start.len() - 2), "the right-click chooses the block");
+        h.get_by_label("Duplicate").click();
+        h.run_steps(3);
+        assert_eq!(blocks(&h).len(), start.len() + 1, "Duplicate copies it");
+        let at = h.query_all_by_label_contains("A quotation worth remembering").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
+        right_click(&mut h, at);
+        h.get_by_label("Move up").click();
+        h.run_steps(3);
+        assert_eq!(h.state().blk, Some(start.len() - 3), "Move up moves the chosen block one place");
+        let at = h.query_all_by_label_contains("A quotation worth remembering").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
+        right_click(&mut h, at);
+        h.get_by_label_contains("Delete").click();
+        h.run_steps(3);
+        assert_eq!(blocks(&h).len(), start.len(), "Delete removes it");
     }
 
     #[test]
@@ -13502,44 +13584,37 @@ mod tests {
         assert!(h.query_by_label("More").is_none(), "everything fits");
         let count = |h: &egui_kittest::Harness<'_, App>| h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks.len();
         let start = count(&h);
-        assert!(h.query_by_label("Move up").is_some() && h.query_by_label("Lesson settings").is_some(), "the bar has its buttons");
+        assert!(h.query_by_label("Quote").is_some() && h.query_by_label("Spacer").is_some(), "the bar has the kinds of block");
+        for gone in ["+ Section", "Find", "Spelling", "Check", "Lesson settings", "Move up", "Move down", "Duplicate", "Delete"] { assert!(h.query_by_label(gone).is_none(), "{gone} is not something to add, so it is not on the bar"); }
         h.get_by_label("Quote").click();
         h.run_steps(3);
         assert_eq!(count(&h), start + 1, "a block kind's button adds it");
         assert_eq!(h.state().blk, Some(start), "and chooses it");
-        h.get_by_label("Duplicate").click();
-        h.run_steps(3);
-        assert_eq!(count(&h), start + 2);
-        h.get_by_label("Delete").click();
-        h.run_steps(3);
-        assert_eq!(count(&h), start + 1);
-        h.get_by_label("Lesson settings").click();
-        h.run_steps(3);
-        assert!(h.state().lesson_settings);
         // Turned off in Studio Settings, the bar is gone.
         h.state_mut().show_insert_bar = false;
         h.run_steps(3);
-        assert!(h.query_by_label("Move up").is_none());
+        assert!(h.query_by_label("Quote").is_none());
     }
 
     #[test]
     fn gui_an_insert_bar_that_is_too_narrow_keeps_one_row_and_puts_the_rest_in_a_menu() {
         use egui_kittest::kittest::Queryable;
-        // A web lesson between its two panels.
+        // A web lesson in a narrow window.
         let mut a = App::default();
         a.new_lesson_project(ProjectKind::WebLesson);
         a.web_open_section(0);
         a.show_insert_bar = true;
-        let mut h = harness(a);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(700.0, 800.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
         h.run_steps(4);
         assert!(h.query_by_label("More").is_some(), "what does not fit goes in a menu");
-        assert!(h.query_by_label("Lesson settings").is_none(), "the last button is in the menu, not the row");
+        assert!(h.query_by_label("Spacer").is_none(), "the last button is in the menu, not the row");
         h.get_by_label("More").click();
         h.run_steps(3);
-        assert!(h.query_by_label_contains("Lesson settings").is_some(), "the menu holds it");
-        h.get_by_label_contains("Lesson settings").click();
-        h.run_steps(3);
-        assert!(h.state().lesson_settings, "and it works from there");
+        assert!(h.query_by_label_contains("Spacer").is_some(), "the menu holds it");
         // A media lesson's bar too, in a narrow window.
         let mut a = app();
         a.show_insert_bar = true;

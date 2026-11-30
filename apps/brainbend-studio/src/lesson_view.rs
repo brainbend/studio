@@ -200,64 +200,47 @@ impl App {
     pub(super) fn lesson_toolbar(&mut self, root: &mut egui::Ui, _ctx: &egui::Context) {
         if !self.show_insert_bar { return; }
         let band = if root.visuals().dark_mode { egui::Color32::from_gray(40) } else { egui::Color32::from_gray(246) };
-        let has = self.blk.is_some();
-        let n_sections = self.project.as_ref().and_then(|p| p.lesson.as_ref()).map(|l| l.sections.len()).unwrap_or(1);
-        // (icon, name, tip, enabled, what it does) with None for a divider. An action is 0 move up, 1 move down, 2 duplicate, 3 delete,
-        // 4 section, 5 find, 6 spelling, 7 check, 8 settings.
-        enum Do { Add(BlockKind), Act(u8) }
-        let mut items: Vec<Option<(char, &str, String, bool, Do)>> = vec![];
-        for (n, (group, kinds)) in BlockKind::catalog().into_iter().enumerate() {
-            if n > 0 { items.push(None); }
-            for k in kinds { items.push(Some((block_icon(&k), k.label(), group.to_string(), true, Do::Add(k)))); }
+        // What the author left off stays in the Add block menu and command search; a group with nothing left has no divider.
+        let mut items: Vec<Option<BarItem>> = vec![];
+        let mut first = true;
+        for (_, group) in lesson_bar_groups() {
+            let shown: Vec<BarItem> = group.into_iter().filter(|b| !self.lesson_hidden.iter().any(|h| h == b.label)).collect();
+            if shown.is_empty() { continue; }
+            if !first { items.push(None); }
+            first = false;
+            items.extend(shown.into_iter().map(Some));
         }
-        items.push(None);
-        for (i, icon, label, tip, enabled) in [
-            (0u8, ribbon::ARROW_UP, "Move up", "Move the chosen block up", has),
-            (1, ribbon::ARROW_DOWN, "Move down", "Move the chosen block down", has),
-            (2, ribbon::COPY, "Duplicate", "Copy the chosen block below itself", has),
-            (3, ribbon::TRASH, "Delete", "Delete the chosen block", has),
-            (4, ribbon::FILE_PLUS, "+ Section", "Add a section after this one", n_sections > 0),
-        ] { items.push(Some((icon, label, tip.to_string(), enabled, Do::Act(i)))); }
-        items.push(None);
-        for (i, icon, label, tip) in [
-            (5u8, ribbon::MAGNIFY, "Find", "Find and replace"),
-            (6, ribbon::TEXT_AA, "Spelling", "Check spelling (F7)"),
-            (7, ribbon::CHECK, "Check", "Check the lesson for problems"),
-            (8, ribbon::GEAR, "Lesson settings", "The lesson's title, theme and options"),
-        ] { items.push(Some((icon, label, tip.to_string(), true, Do::Act(i)))); }
         let dividers: Vec<bool> = items.iter().map(|e| e.is_none()).collect();
         let mut chosen: Option<usize> = None;
+        // Right-click the bar, or any button on it, to choose what it shows.
+        let mut menu_hidden = self.lesson_hidden.clone();
         egui::Panel::top("lessonbar").frame(egui::Frame::new().fill(band).inner_margin(egui::Margin::symmetric(8, 3))).show_separator_line(false).show(root, |ui| {
+            let bg = ui.interact(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), ribbon::BAR_H)), ui.id().with("lesson-bar-bg"), egui::Sense::click());
+            bg.context_menu(|ui| ribbon::bar_menu(ui, &lesson_bar_choices, &mut menu_hidden));
             ribbon::overflow_row(ui, &dividers, &mut |ui, i, in_menu| {
-                let Some((icon, label, tip, enabled, _)) = items[i].as_ref() else { return };
+                let Some(BarItem { icon, label, tip, .. }) = items[i].as_ref() else { return };
                 if in_menu {
-                    let r = ui.add_enabled_ui(*enabled, |ui| ribbon::menu_item(ui, *icon, label)).inner;
+                    let r = ribbon::menu_item(ui, *icon, label);
                     if r.on_hover_text(tip).clicked() { chosen = Some(i); ui.close(); }
                     return;
                 }
                 let b = egui::Button::new(egui::RichText::new(icon.to_string()).font(egui::FontId::new(18.0, ribbon::icons())).color(ui.visuals().text_color())).frame(false);
-                let r = ui.add_enabled(*enabled, b.min_size(egui::vec2(ribbon::BAR_BTN, ribbon::BAR_H)));
-                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, *enabled, *label));
+                let r = ui.add(b.min_size(egui::vec2(ribbon::BAR_BTN, ribbon::BAR_H)));
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, *label));
                 let r = r.on_hover_ui(|ui| { ui.strong(*label); if !tip.is_empty() { ui.weak(tip); } });
                 if r.clicked() { chosen = Some(i); }
+                ribbon::bar_context(&r, &lesson_bar_choices, &mut menu_hidden);
             });
         });
+        if menu_hidden != self.lesson_hidden { self.set_lesson_hidden(menu_hidden); }
         let Some(i) = chosen else { return };
-        match items.swap_remove(i) {
-            Some((_, _, _, _, Do::Add(k))) => self.add_block(k),
-            Some((_, _, _, _, Do::Act(a))) => match a {
-                0 => self.move_block(-1),
-                1 => self.move_block(1),
-                2 => self.duplicate_block(),
-                3 => self.delete_block(),
-                4 => self.add_section(),
-                5 => { self.find.get_or_insert_with(Default::default).focus = true; }
-                6 => self.open_spelling(),
-                7 => { self.check_results = self.project.as_ref().map(|p| p.check()); }
-                _ => self.lesson_settings = true,
-            },
-            None => {}
-        }
+        if let Some(BarItem { kind, .. }) = items.swap_remove(i) { self.add_block(kind); }
+    }
+
+    /// Chooses the buttons left off a web lesson's bar, and remembers it (the person's choice, like the slide bar's).
+    pub(crate) fn set_lesson_hidden(&mut self, hidden: Vec<String>) {
+        self.lesson_hidden = hidden;
+        if !cfg!(test) { crate::prefs::set_str("lesson_bar_hidden", &self.lesson_hidden.join("|")); }
     }
 
     /// Move a block to a place in the lesson: before or after another block, or to the start of a section.
@@ -563,6 +546,8 @@ impl App {
         let (name, theme) = { let p = self.project.as_ref().unwrap(); (p.name.clone(), p.theme.clone()) };
         let accent = { let c = theme.color(4); egui::Color32::from_rgb(c.0, c.1, c.2) };
         let mut pick: Option<(usize, Option<usize>)> = None;
+        // What a block's right-click menu asked for: (section, block, 0 move up, 1 move down, 2 duplicate, 3 delete).
+        let mut act: Option<(usize, usize, u8)> = None;
         let shown = self.sec;
         egui::ScrollArea::vertical().id_salt("lesson-preview").auto_shrink([false, false]).show(ui, |ui| {
             let w = ui.available_width().min(760.0);
@@ -586,7 +571,15 @@ impl App {
                                 self.block_preview(ui, ctx, &b.kind, accent);
                             });
                             let resp = ui.interact(frame.response.rect, egui::Id::new(("block-click", si, bi)), egui::Sense::click());
-                            if resp.clicked() { pick = Some((si, Some(bi))); }
+                            if resp.clicked() || resp.secondary_clicked() { pick = Some((si, Some(bi))); }
+                            let count = s.blocks.len();
+                            resp.context_menu(|ui| {
+                                if ui.add_enabled(bi > 0, egui::Button::new("Move up")).clicked() { act = Some((si, bi, 0)); ui.close(); }
+                                if ui.add_enabled(bi + 1 < count, egui::Button::new("Move down")).clicked() { act = Some((si, bi, 1)); ui.close(); }
+                                if ui.button("Duplicate").clicked() { act = Some((si, bi, 2)); ui.close(); }
+                                ui.separator();
+                                if ui.add(egui::Button::new("Delete").shortcut_text("Del")).clicked() { act = Some((si, bi, 3)); ui.close(); }
+                            });
                             ui.add_space(8.0);
                         }
                         if s.blocks.is_empty() { ui.weak("This section has no blocks. Use + Add block."); }
@@ -596,6 +589,11 @@ impl App {
             });
         });
         if let Some((s, b)) = pick { self.sec = s; self.blk = b; }
+        if let Some((s, b, what)) = act {
+            self.sec = s;
+            self.blk = Some(b);
+            match what { 0 => self.move_block(-1), 1 => self.move_block(1), 2 => self.duplicate_block(), _ => self.delete_block() }
+        }
     }
 
     fn block_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, kind: &BlockKind, accent: egui::Color32) {
@@ -745,6 +743,21 @@ fn single(ui: &mut egui::Ui, label: &str, text: &mut String) -> bool {
 }
 
 /// One group of a block's properties: a bar that opens and closes, the same as the groups of a media lesson's Properties panel.
+/// One button of a web lesson's bar: a kind of block to add.
+pub(crate) struct BarItem { icon: char, label: &'static str, tip: String, kind: BlockKind }
+
+/// A web lesson's bar in groups: each kind of block, in the groups of the Add block menu. It holds only what can be added. Moving, copying and
+/// deleting a block are in the Outline's menu and the block's own right-click menu; Add section, Find, Spelling, the check and the lesson's settings
+/// are in the Outline, the menus and Project Settings.
+pub(crate) fn lesson_bar_groups() -> Vec<(String, Vec<BarItem>)> {
+    BlockKind::catalog().into_iter().map(|(group, kinds)| (group.to_string(), kinds.into_iter().map(|k| BarItem { icon: block_icon(&k), label: k.label(), tip: group.to_string(), kind: k }).collect())).collect()
+}
+
+/// The same groups as names and hints, for the choices of what the bar shows (the right-click menu and Studio Settings).
+pub(crate) fn lesson_bar_choices() -> ribbon::BarGroups {
+    lesson_bar_groups().into_iter().map(|(g, items)| (g, items.into_iter().map(|b| (b.label.to_string(), b.tip)).collect())).collect()
+}
+
 fn sec(ui: &mut egui::Ui, id: &str, title: &str, open: bool, body: impl FnOnce(&mut egui::Ui)) {
     crate::ribbon::format_panel::section(ui, id, title, open, |ui| {
         ui.add_space(4.0);

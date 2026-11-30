@@ -1164,31 +1164,40 @@ pub(crate) fn insert_labels(layouts: bool) -> Vec<(&'static str, char)> {
     insert_sections(layouts).into_iter().flat_map(|(_, e)| e).map(|e| (e.label(), e.icon())).collect()
 }
 
-/// A check box for each object the insert bar can show, under its group's name: ticked is shown, unticked is left off the bar.
-pub(crate) fn insert_choices(ui: &mut egui::Ui, hidden: &mut Vec<String>) {
-    for (heading, entries) in insert_sections(false) {
+/// The groups of what a bar can show, each as its name and its entries (name, hint).
+pub(crate) type BarGroups = Vec<(String, Vec<(String, String)>)>;
+
+/// The objects of the slide insert bar, in its groups.
+pub(crate) fn insert_groups() -> BarGroups {
+    insert_sections(false).into_iter().map(|(h, entries)| (h.to_string(), entries.iter().map(|e| (e.label().to_string(), e.tip().to_string())).collect())).collect()
+}
+
+/// A check box for each thing a bar can show, under its group's name: ticked is shown, unticked is left off the bar.
+pub(crate) fn bar_choices(ui: &mut egui::Ui, groups: &BarGroups, hidden: &mut Vec<String>) {
+    for (heading, entries) in groups {
         ui.label(egui::RichText::new(heading).weak().size(12.0));
-        for e in entries {
-            let label = e.label();
+        for (label, tip) in entries {
             let mut on = !hidden.iter().any(|h| h == label);
-            if ui.checkbox(&mut on, label).on_hover_text(e.tip()).changed() {
-                if on { hidden.retain(|h| h != label); } else { hidden.push(label.to_string()); }
+            if ui.checkbox(&mut on, label).on_hover_text(tip).changed() {
+                if on { hidden.retain(|h| h != label); } else { hidden.push(label.clone()); }
             }
         }
     }
 }
 
-/// A right-click on a button of the bar opens the menu of what the bar shows. (A popup of its own, so a button that opens a menu on a click keeps it.)
-fn bar_context(r: &egui::Response, hidden: &mut Vec<String>) {
-    egui::Popup::context_menu(r).id(r.id.with("bar-choices")).show(|ui| insert_bar_menu(ui, hidden));
-}
+/// The list for the slide insert bar (Studio Settings).
+pub(crate) fn insert_choices(ui: &mut egui::Ui, hidden: &mut Vec<String>) { bar_choices(ui, &insert_groups(), hidden); }
 
-/// The menu of the insert bar: what to show on it.
-fn insert_bar_menu(ui: &mut egui::Ui, hidden: &mut Vec<String>) {
-    ui.label(egui::RichText::new("Show on the insert bar").strong());
-    insert_choices(ui, hidden);
+/// The menu of a bar: the check boxes, and a way back to everything.
+pub(crate) fn bar_menu(ui: &mut egui::Ui, groups: &dyn Fn() -> BarGroups, hidden: &mut Vec<String>) {
+    bar_choices(ui, &groups(), hidden);
     ui.separator();
     if ui.add_enabled(!hidden.is_empty(), egui::Button::new("Show everything")).clicked() { hidden.clear(); }
+}
+
+/// A right-click on a button of a bar opens the menu of what the bar shows. (A popup of its own, so a button that opens a menu on a click keeps it.)
+pub(crate) fn bar_context(r: &egui::Response, groups: &dyn Fn() -> BarGroups, hidden: &mut Vec<String>) {
+    egui::Popup::context_menu(r).id(r.id.with("bar-choices")).show(|ui| bar_menu(ui, groups, hidden));
 }
 
 /// What the Studio Settings controls change: copies of the settings, applied by `App::apply_settings` after the controls are drawn.
@@ -1200,6 +1209,8 @@ pub(crate) struct SettingsDraft {
     insert_bar: bool,
     /// The objects left off the insert bar (by name).
     pub(crate) hidden: Vec<String>,
+    /// The buttons left off a web lesson's bar (by name).
+    pub(crate) hidden_blocks: Vec<String>,
     panels: crate::prefs::Panels,
 }
 
@@ -1210,6 +1221,7 @@ pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
         ui.checkbox(&mut d.each_tab, "Open every slide in a new tab").on_hover_text("Otherwise a slide chosen in the slide list replaces the one in the tab. Double-click or middle-click a slide, or use its menu, to open it in a tab of its own.");
     ui.checkbox(&mut d.insert_bar, "Show the insert bar").on_hover_text("The row above the slide with + Add and the objects you add most");
         ui.collapsing("Objects on the insert bar", |ui| { ui.weak("Right-click the bar to do the same. Everything stays in the Insert menu and in command search."); insert_choices(ui, &mut d.hidden); });
+        ui.collapsing("Buttons on a web lesson's bar", |ui| { ui.weak("Right-click the bar to do the same."); bar_choices(ui, &crate::lesson_view::lesson_bar_choices(), &mut d.hidden_blocks); });
         ui.checkbox(&mut d.menu_bar, "Show the menu bar").on_hover_text("File, Edit, View, Window and Help along the top of the window");
         ui.add_space(10.0);
         ui.label(egui::RichText::new("Where things are").strong());
@@ -1608,15 +1620,16 @@ impl App {
 
     /// The settings as they are now, for the controls to change; `apply_settings` puts what they changed back.
     pub(crate) fn settings_draft(&self) -> SettingsDraft {
-        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, hidden: self.insert_hidden.clone(), panels: self.panels }
+        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, hidden: self.insert_hidden.clone(), hidden_blocks: self.lesson_hidden.clone(), panels: self.panels }
     }
 
     pub(crate) fn apply_settings(&mut self, d: SettingsDraft) {
-        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, hidden, panels } = d;
+        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, hidden, hidden_blocks, panels } = d;
         if let Some(pr) = preset { self.apply_preset(pr); }
         if menu_bar != self.show_menu_bar { self.run_cmd(crate::commands::Cmd::ShowMenuBar); }
         if insert_bar != self.show_insert_bar { self.run_cmd(crate::commands::Cmd::ShowInsertBar); }
         if hidden != self.insert_hidden { self.set_insert_hidden(hidden); }
+        if hidden_blocks != self.lesson_hidden { self.set_lesson_hidden(hidden_blocks); }
         if one != self.one_section { self.one_section = one; crate::prefs::set_bool("one_section_open", one); }
         if each_tab != self.new_tab_each { self.new_tab_each = each_tab; crate::prefs::set_bool("slides_in_new_tabs", each_tab); }
         for (key, was, now) in [("show_properties", self.panels.properties, panels.properties), ("show_timeline", self.panels.timeline, panels.timeline), ("show_notes", self.panels.notes, panels.notes), ("show_states", self.panels.states, panels.states), ("show_triggers", self.panels.triggers, panels.triggers), ("show_ai", self.panels.ai, panels.ai), ("show_layers", self.panels.layers, panels.layers), ("show_slides", self.panels.slides, panels.slides), ("show_project", self.panels.project, panels.project)] {
@@ -2082,7 +2095,7 @@ impl App {
         // Right-click the bar, or any button on it, to choose what it shows.
         let mut menu_hidden = self.insert_hidden.clone();
         let bg = ui.interact(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), BAR_H)), ui.id().with("insert-bar-bg"), egui::Sense::click());
-        bg.context_menu(|ui| insert_bar_menu(ui, &mut menu_hidden));
+        bg.context_menu(|ui| bar_menu(ui, &insert_groups, &mut menu_hidden));
         overflow_row(ui, &dividers, &mut |ui, i, in_menu| {
             let Some(entry) = items[i].as_ref() else { return };
             let (label, tip) = (entry.label(), entry.tip());
@@ -2099,8 +2112,8 @@ impl App {
             let named = |r: egui::Response| { r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)); r.on_hover_ui(|ui| { ui.strong(label); ui.weak(tip); }) };
             if blocked { ui.add_enabled(false, egui::Button::new(egui::RichText::new(entry.icon().to_string()).font(egui::FontId::new(18.0, icons()))).frame(false).min_size(egui::vec2(BAR_BTN, BAR_H))).on_disabled_hover_text(BLOCKED_TIP); return; }
             match entry {
-                InsertEntry::Leaf((_, _, _, act)) => { let r = named(ui.add_sized([BAR_BTN, BAR_H], button)); if r.clicked() { act(self); } bar_context(&r, &mut menu_hidden); }
-                InsertEntry::Sub((_, _, _, content)) => { let r = named(egui::containers::menu::MenuButton::from_button(button.min_size(egui::vec2(BAR_BTN, BAR_H))).ui(ui, |ui| content(self, ui)).0); bar_context(&r, &mut menu_hidden); }
+                InsertEntry::Leaf((_, _, _, act)) => { let r = named(ui.add_sized([BAR_BTN, BAR_H], button)); if r.clicked() { act(self); } bar_context(&r, &insert_groups, &mut menu_hidden); }
+                InsertEntry::Sub((_, _, _, content)) => { let r = named(egui::containers::menu::MenuButton::from_button(button.min_size(egui::vec2(BAR_BTN, BAR_H))).ui(ui, |ui| content(self, ui)).0); bar_context(&r, &insert_groups, &mut menu_hidden); }
             }
         });
         if menu_hidden != self.insert_hidden { self.set_insert_hidden(menu_hidden); }
