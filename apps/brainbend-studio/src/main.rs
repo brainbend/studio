@@ -13535,6 +13535,16 @@ mod tests {
         a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": "picture", "animate_blocks": true })).unwrap();
         assert!(a.lesson_ref().animate_blocks);
         assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": "zigzag" })).is_err());
+        assert_eq!(a.lesson_ref().sections[0].header(a.lesson_ref()), brainbend_doc::lesson::HeaderStyle::Picture, "set_lesson sets every section");
+        a.mcp_run_lesson("add_section", &serde_json::json!({ "title": "Two" })).unwrap();
+        assert_eq!(a.lesson_ref().sections[1].header_style, Some(brainbend_doc::lesson::HeaderStyle::Picture), "a new section looks like the one before it");
+        a.mcp_run_lesson("update_section", &serde_json::json!({ "section": 2, "header_style": "minimal" })).unwrap();
+        assert_eq!(a.lesson_ref().sections[1].header_style, Some(brainbend_doc::lesson::HeaderStyle::Minimal));
+        assert_eq!(a.lesson_ref().sections[0].header_style, Some(brainbend_doc::lesson::HeaderStyle::Picture), "the first is not changed");
+        a.sec = 1;
+        a.add_section();
+        assert_eq!(a.lesson_ref().sections[2].header_style, Some(brainbend_doc::lesson::HeaderStyle::Minimal), "Add section in the editor copies the section it follows");
+        a.sec = 0;
         a.mcp_run_lesson("set_section_picture", &serde_json::json!({ "section": 1, "placeholder": "A team in hard hats" })).unwrap();
         let key = a.lesson_ref().sections[0].image.clone().expect("the section has a header picture");
         assert!(a.project.as_ref().unwrap().referenced_assets().contains(key.as_str()), "the picture is kept when saving");
@@ -13542,7 +13552,8 @@ mod tests {
         fresh.new_lesson_project(ProjectKind::WebLesson);
         let mut hf = harness(fresh);
         hf.run_steps(4);
-        assert!(hf.query_by_label("Sections").is_some(), "the group is in Project Settings");
+        assert!(hf.query_by_label("Animation").is_some(), "the group is in Project Settings");
+        assert!(hf.query_by_label("Header style").is_none(), "the header style is chosen on each header, not in Project Settings");
         let mut h = harness(a);
         h.run_steps(2);
         h.state_mut().undo();

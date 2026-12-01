@@ -207,6 +207,14 @@ pub struct Section {
     /// A picture for the section's header, used by the Picture header style.
     #[serde(default)]
     pub image: Option<String>,
+    /// The look of this section's header. None: the lesson's `header_style`, which is what a file from before each section had its own holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_style: Option<HeaderStyle>,
+}
+
+impl Section {
+    /// How this section's header looks, given the lesson it is in.
+    pub fn header(&self, lesson: &WebLesson) -> HeaderStyle { self.header_style.unwrap_or(lesson.header_style) }
 }
 
 /// How each section's header (its title, summary and progress) looks.
@@ -322,7 +330,7 @@ pub struct WebLesson {
     /// How learners move between sections and how their progress shows.
     #[serde(default)]
     pub nav: Navigation,
-    /// The look of each section's header.
+    /// The look of the header of a section that has none of its own (see `Section::header_style`).
     #[serde(default)]
     pub header_style: HeaderStyle,
     /// Blocks fade in as they scroll into view. Off for a learner who prefers reduced motion, whatever this says.
@@ -412,6 +420,7 @@ impl WebLesson {
                     Block { id: "block-2".into(), kind: BlockKind::Text { text: "Tell learners what this lesson covers and why it matters.".into() } },
                 ],
                 image: None,
+                header_style: None,
             }],
             completion: Completion::default(),
             show_menu: true,
@@ -606,6 +615,14 @@ mod tests {
         v["sections"][0].as_object_mut().unwrap().remove("image");
         let back: WebLesson = serde_json::from_value(v).unwrap();
         assert_eq!((back.header_style, back.sections[0].image.clone(), back.animate_blocks), (HeaderStyle::Band, None, false));
+        // A section with no style of its own takes the lesson's, which is how a file from before each section had its own looks.
+        let mut old = WebLesson::starter();
+        old.header_style = HeaderStyle::Bold;
+        assert_eq!(old.sections[0].header(&old), HeaderStyle::Bold);
+        old.sections[0].header_style = Some(HeaderStyle::Minimal);
+        assert_eq!(old.sections[0].header(&old), HeaderStyle::Minimal);
+        let json = serde_json::to_string(&WebLesson::starter()).unwrap();
+        assert!(!json.contains("\"header_style\":null"), "an unset style is not written");
         for st in HeaderStyle::ALL { assert_eq!(HeaderStyle::from_key(st.key()), Some(st)); assert_eq!(HeaderStyle::from_key(st.label()), Some(st)); }
     }
 

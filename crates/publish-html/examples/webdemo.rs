@@ -39,7 +39,7 @@ fn main() {
         style: std::env::var("BB_COVER").ok().and_then(|k| CoverStyle::from_key(&k)).unwrap_or_default(),
         ..Default::default()
     });
-    let sec = |id: &str, title: &str, summary: &str, blocks| Section { id: id.into(), title: title.into(), summary: summary.into(), blocks, image: None };
+    let sec = |id: &str, title: &str, summary: &str, blocks| Section { id: id.into(), title: title.into(), summary: summary.into(), blocks, image: None, header_style: None };
     l.sections = vec![
         sec("s1", "Why accidents happen", "Active failures, latent conditions and why blaming one person misses the point.", vec![
             b("h1", BlockKind::Heading { text: "Rarely one cause".into(), level: 2 }),

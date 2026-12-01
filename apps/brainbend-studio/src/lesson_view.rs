@@ -172,7 +172,9 @@ impl App {
         let l = self.lesson_mut();
         let n = l.sections.len() + 1;
         let at = (sec + 1).min(l.sections.len());
-        l.sections.insert(at, Section { id, title: format!("Section {n}"), summary: String::new(), blocks: vec![], image: None });
+        // A new section looks like the one before it, so a lesson stays consistent unless its author changes a header.
+        let header_style = l.sections.get(sec).map(|s| s.header(l)).or(Some(l.header_style));
+        l.sections.insert(at, Section { id, title: format!("Section {n}"), summary: String::new(), blocks: vec![], image: None, header_style });
         self.sec = at;
         self.blk = None;
     }
@@ -626,10 +628,11 @@ impl App {
         let shown = self.sec.min(lesson.sections.len().saturating_sub(1));
         let Some(original) = lesson.sections.get(shown).cloned() else { return };
         let mut s = original.clone();
-        let header = lesson.header_style;
+        let header = original.header(&lesson);
         let header_tex = if header == HeaderStyle::Picture { s.image.as_deref().and_then(|k| self.texture(ctx, k)) } else { None };
         let before = Snap::of(self.project.as_ref().unwrap());
         let mut pick: Option<(usize, Option<usize>)> = None;
+        let mut want_pic = false;
         // What a block's right-click menu asked for: (section, block, 0 move up, 1 move down, 2 duplicate, 3 delete).
         let mut act: Option<(usize, usize, u8)> = None;
         let menu_id = egui::Id::new("lesson-block-menu");
@@ -687,6 +690,29 @@ impl App {
                 }
             };
             ui.painter().set(band, egui::Shape::Vec(shapes));
+            // The header's own choices: its style and, for Picture, its picture. They show while the pointer is over the header, or the section itself is what is chosen.
+            if ui.rect_contains_pointer(band_rect) || egui::Popup::is_any_open(ctx) || self.blk.is_none() {
+                let strip = egui::Rect::from_min_size(egui::pos2(band_rect.right() - 12.0 - 440.0_f32.min(band_rect.width() - 24.0), band_rect.top() + 8.0), egui::vec2(440.0_f32.min(band_rect.width() - 24.0), 32.0));
+                // A child of its own, so that placing it does not move where the page's blocks start.
+                let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(strip));
+                {
+                    let ui = &mut cu;
+                    ui.visuals_mut().override_text_color = None;
+                    egui::Frame::popup(ui.style()).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Header");
+                            combo(("header-style", &s.id)).selected_text(header.label()).width(140.0).show_ui(ui, |ui| {
+                                for st in HeaderStyle::ALL { if ui.selectable_label(header == st, st.label()).clicked() { s.header_style = Some(st); } }
+                            });
+                            if header == HeaderStyle::Picture {
+                                if s.image.is_none() { ui.colored_label(egui::Color32::from_rgb(214, 140, 40), "No picture"); }
+                                if ui.button(if s.image.is_some() { "Change picture…" } else { "Choose picture…" }).clicked() { want_pic = true; }
+                                if s.image.is_some() && ui.small_button("Remove").clicked() { s.image = None; }
+                            }
+                        });
+                    });
+                }
+            }
             if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(band_rect) { pick = Some((shown, None)); }
             ui.add_space(32.0);
             let count = s.blocks.len();
@@ -745,6 +771,7 @@ impl App {
             if let Some(slot) = self.lesson_mut().sections.get_mut(shown) { *slot = s; }
         }
         if let Some((si, b)) = pick { self.sec = si; self.blk = b; }
+        if want_pic { self.sec = shown; self.pick_lesson_asset(LessonAsset::SectionImage); }
         if let Some((si, b, what)) = act {
             self.sec = si;
             self.blk = Some(b);
@@ -1307,6 +1334,7 @@ impl App {
         let mut want: Option<LessonAsset> = None;
         let mut section_action: Option<u8> = None; // 0 up, 1 down, 2 delete
         let n_sections = lesson.sections.len();
+        let default_header = lesson.header_style;
         egui::ScrollArea::vertical().id_salt("lesson-props-scroll").show(ui, |ui| {
             let Some(s) = lesson.sections.get_mut(sec) else { return };
             match blk.and_then(|b| s.blocks.get_mut(b)) {
@@ -1315,10 +1343,17 @@ impl App {
                     ui.strong(format!("Section {}", sec + 1));
                     ui.add_space(4.0);
                     ui.weak("Write the title and summary at the top of the page.");
-                    self::sec(ui, "header-picture", "Header picture", false, |ui| {
+                    self::sec(ui, "header", "Header", false, |ui| {
+                        let current = s.header_style.unwrap_or(default_header);
+                        ui.horizontal(|ui| {
+                            ui.label("Style");
+                            combo(("section-header-style", &s.id)).selected_text(current.label()).show_ui(ui, |ui| {
+                                for st in HeaderStyle::ALL { if ui.selectable_label(current == st, st.label()).clicked() { s.header_style = Some(st); changed = true; } }
+                            });
+                        });
                         asset_row(ui, "Picture", s.image.as_deref(), &names, &mut want, LessonAsset::SectionImage, "Choose picture…");
                         if s.image.is_some() && ui.small_button("Remove").clicked() { s.image = None; changed = true; }
-                        ui.weak("Shown behind the title when the lesson's section header style is Picture.");
+                        ui.weak("The picture shows behind the title when the style is Picture.");
                     });
                     self::sec(ui, "arrange", "Arrange", false, |ui| {
                         ui.horizontal(|ui| {
@@ -1480,16 +1515,8 @@ impl App {
                     });
                 }
             });
-            crate::ribbon::format_panel::section(ui, "sections", "Sections", false, |ui| {
+            crate::ribbon::format_panel::section(ui, "sections", "Animation", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {
-                    ui.horizontal(|ui| {
-                        ui.label("Header style");
-                        combo("header-style").selected_text(l.header_style.label()).show_ui(ui, |ui| {
-                            for st in HeaderStyle::ALL { if ui.selectable_label(l.header_style == st, st.label()).clicked() { l.header_style = st; changed = true; } }
-                        });
-                    });
-                    ui.weak("The title, summary and progress at the top of each section. Picture uses the picture chosen in a section's Properties.");
-                    ui.add_space(4.0);
                     changed |= ui.checkbox(&mut l.animate_blocks, "Blocks fade in as learners scroll").changed();
                     ui.weak("Learners who ask their device for less motion see no animation.");
                 }

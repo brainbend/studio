@@ -27,8 +27,8 @@ fn describe_block(n: usize, b: &Block) -> Value {
     json!({ "number": n + 1, "id": b.id, "type": b.kind.label(), "block": serde_json::to_value(&b.kind).unwrap_or(Value::Null) })
 }
 
-fn describe_section(i: usize, s: &Section) -> Value {
-    json!({ "number": i + 1, "id": s.id, "title": s.title, "summary": s.summary, "blocks": s.blocks.iter().enumerate().map(|(n, b)| describe_block(n, b)).collect::<Vec<_>>() })
+fn describe_section(i: usize, s: &Section, l: &WebLesson) -> Value {
+    json!({ "number": i + 1, "id": s.id, "title": s.title, "summary": s.summary, "header_style": s.header(l).key(), "has_header_picture": s.image.is_some(), "blocks": s.blocks.iter().enumerate().map(|(n, b)| describe_block(n, b)).collect::<Vec<_>>() })
 }
 
 /// A section number (from 1) as a position.
@@ -93,7 +93,7 @@ impl App {
                 done(json!({
                     "title": p.name, "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "completion": l.completion.label(), "pass_mark_percent": p.pass_mark,
                     "banner": l.cover.as_ref().map(|c| json!({ "subtitle": c.subtitle, "description": c.description, "has_picture": c.image.is_some(), "style": c.style.key(), "has_logo": c.logo.is_some(), "start_button": c.start_button })),
-                    "sections": l.sections.iter().enumerate().map(|(i, s)| describe_section(i, s)).collect::<Vec<_>>(),
+                    "sections": l.sections.iter().enumerate().map(|(i, s)| describe_section(i, s, l)).collect::<Vec<_>>(),
                     "files": p.assets.iter().map(|(k, a)| json!({ "id": k, "name": a.name })).collect::<Vec<_>>(),
                 }))
             }
@@ -153,7 +153,7 @@ impl App {
                 if let Some(v) = show_toc { l.show_toc = v; }
                 if let Some(v) = show_menu { l.show_menu = v; }
                 if let Some(c) = completion { l.completion = c; }
-                if let Some(v) = header_style { l.header_style = v; }
+                if let Some(v) = header_style { l.header_style = v; for s in &mut l.sections { s.header_style = Some(v); } }
                 if let Some(v) = animate { l.animate_blocks = v; }
                 if let Some(v) = search { l.nav.search = v; }
                 if let Some(v) = sequential { l.nav.sequential = v; }
@@ -178,7 +178,10 @@ impl App {
                 let at = match a.get("after") { None | Some(Value::Null) => count, Some(_) => section_arg(a, "after", count)? + 1 };
                 let id = self.new_id("section");
                 self.snapshot();
-                self.lesson_mut().sections.insert(at, Section { id: id.clone(), title: title.trim().to_string(), summary, blocks: vec![], image: None });
+                let l = self.lesson_mut();
+                // Like the section before it, so a lesson stays consistent.
+                let header_style = at.checked_sub(1).and_then(|k| l.sections.get(k)).map(|s| s.header(l)).or(Some(l.header_style));
+                l.sections.insert(at, Section { id: id.clone(), title: title.trim().to_string(), summary, blocks: vec![], image: None, header_style });
                 self.lesson_shown(at, None);
                 self.status = format!("AI tool: added section {}", at + 1);
                 done(json!({ "number": at + 1, "id": id, "title": title.trim() }))
@@ -186,15 +189,20 @@ impl App {
             "update_section" => {
                 let i = section_arg(a, "section", count)?;
                 let (title, summary) = (text_arg(a, "title")?, text_arg(a, "summary")?);
-                if title.is_none() && summary.is_none() { return Err("Give a `title` or a `summary`.".into()); }
+                let style = match text_arg(a, "header_style")? {
+                    None => None,
+                    Some(k) => Some(HeaderStyle::from_key(k.trim()).ok_or_else(|| format!("`header_style` must be one of {}, not {k:?}.", HeaderStyle::ALL.map(|s| s.key()).join(", ")))?),
+                };
+                if title.is_none() && summary.is_none() && style.is_none() { return Err("Give a `title`, a `summary` or a `header_style`.".into()); }
                 if title.as_ref().is_some_and(|t| t.trim().is_empty()) { return Err("`title` must not be empty.".into()); }
                 self.snapshot();
                 let s = &mut self.lesson_mut().sections[i];
                 if let Some(t) = title { s.title = t.trim().to_string(); }
                 if let Some(t) = summary { s.summary = t; }
+                if style.is_some() { s.header_style = style; }
                 self.lesson_shown(i, None);
                 self.status = format!("AI tool: changed section {}", i + 1);
-                done(describe_section(i, &self.lesson_ref().sections[i]))
+                done(describe_section(i, &self.lesson_ref().sections[i], self.lesson_ref()))
             }
             "move_section" => {
                 let i = section_arg(a, "section", count)?;
