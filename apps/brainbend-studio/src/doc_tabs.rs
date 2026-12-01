@@ -240,7 +240,7 @@ impl App {
                         let shown = self.scene_view && !in_mode && *key == self.scene_active;
                         // Closing it needs somewhere to go: another tab, unless it is not the one showing.
                         let closable = order.len() > 1 && (!shown || !self.tabs.is_empty() || scene_keys.len() > 1);
-                        let (r, closed) = tab_chip(ui, Some(ribbon::STACK), "SCENE VIEW", shown, closable, 160.0);
+                        let (r, closed) = tab_chip(ui, Some(ribbon::STACK), "OVERVIEW", shown, closable, 160.0);
                         if closed { close_scene = Some(key.clone()); } else if r.clicked() { go_story = true; scene_pick = Some(key.clone()); }
                         r.context_menu(|ui| { if ui.button("Open in new window").clicked() { close_scene = Some(key.clone()); pop_scene = true; ui.close(); } });
                         slide_chips.push(r);

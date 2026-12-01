@@ -509,7 +509,7 @@ impl App {
                 if let (Some(outer), Some(inner)) = ui.ctx().input(|i| (i.viewport().outer_rect, i.viewport().inner_rect)) {
                     if let Some(w) = self.scene_windows.iter_mut().find(|w| w.id == id) { w.rect = Some([outer.min.x, outer.min.y, inner.width(), inner.height()]); }
                 }
-                let (tab, closed) = doc_tabs::slide_window_tab(ui, "SCENE VIEW", if cfg!(target_os = "macos") { 76.0 } else { 0.0 });
+                let (tab, closed) = doc_tabs::slide_window_tab(ui, "OVERVIEW", if cfg!(target_os = "macos") { 76.0 } else { 0.0 });
                 if closed { closed_here = true; }
                 let at = egui::pos2(ui.max_rect().right() - 18.0, tab.rect.center().y);
                 if pop_in_button(ui, at).clicked() { pop_in = true; }

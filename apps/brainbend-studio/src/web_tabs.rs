@@ -8,14 +8,16 @@
 use super::*;
 use crate::doc_tabs::{drag_reorder, open_under_active_tab, tab_chip, tab_chip_sized};
 
-/// What is chosen on the Table of Contents: nothing, or a card (a section).
+/// What is chosen on the Table of Contents: nothing, the cover, or a card (a section).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub(crate) enum TocPick { #[default] Nothing, Card }
+pub(crate) enum TocPick { #[default] Nothing, Cover, Card }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum WebTab {
     /// The Table of Contents.
     Toc,
+    /// The cover: the title page, written on in a tab of its own.
+    Cover,
     /// A section, by its id (sections can be moved and renamed under it).
     Section(String),
 }
@@ -28,6 +30,11 @@ impl App {
     /// Whether the Table of Contents is what the editor shows (a web lesson, with one of its tabs showing).
     pub(crate) fn toc_showing(&self) -> bool {
         self.is_web_lesson() && matches!(self.web_tabs.get(self.web_active), Some(WebTab::Toc))
+    }
+
+    /// Whether the cover is what the editor shows (its tab is showing).
+    pub(crate) fn cover_showing(&self) -> bool {
+        self.is_web_lesson() && matches!(self.web_tabs.get(self.web_active), Some(WebTab::Cover))
     }
 
     /// Keep the tabs in step with the lesson: a section that is gone loses its tab, and the section chosen (in the Outline, say) is the one
@@ -48,7 +55,7 @@ impl App {
         let mut kept: Vec<WebTab> = vec![];
         let mut active = 0;
         for (k, t) in std::mem::take(&mut self.web_tabs).into_iter().enumerate() {
-            let alive = match &t { WebTab::Section(id) => ids.contains(id), WebTab::Toc => true };
+            let alive = match &t { WebTab::Section(id) => ids.contains(id), WebTab::Toc | WebTab::Cover => true };
             if k == before { active = if alive { kept.len() } else { kept.len().saturating_sub(1) }; }
             if alive { kept.push(t); }
         }
@@ -67,14 +74,25 @@ impl App {
         let ids = self.web_section_ids();
         let Some(id) = ids.get(si).cloned() else { return };
         self.sec = si;
-        let tab = WebTab::Section(id);
+        self.web_place(WebTab::Section(id));
+    }
+
+    /// Show the cover in a tab, the same way.
+    pub(super) fn web_show_cover(&mut self) {
+        self.blk = None;
+        self.toc_pick = TocPick::Nothing;
+        self.web_place(WebTab::Cover);
+    }
+
+    /// Put `tab` on show: its own tab if it has one, else the section or cover tab that is showing gives way to it, else it opens beside the Overview.
+    fn web_place(&mut self, tab: WebTab) {
         if let Some(k) = self.web_tabs.iter().position(|t| *t == tab) { self.web_active = k; return; }
         if self.web_tabs.is_empty() { self.web_tabs.push(WebTab::Toc); }
         let a = self.web_active.min(self.web_tabs.len() - 1);
         let tocs = self.web_tabs.iter().filter(|t| **t == WebTab::Toc).count();
         match &self.web_tabs[a] {
-            WebTab::Section(_) => self.web_tabs[a] = tab,
-            // An extra Table of Contents turns into the section; the only one stays, and the section opens beside it.
+            WebTab::Section(_) | WebTab::Cover => self.web_tabs[a] = tab,
+            // An extra Overview turns into the section; the only one stays, and the section opens beside it.
             WebTab::Toc if tocs > 1 => self.web_tabs[a] = tab,
             WebTab::Toc => { self.web_tabs.insert(a + 1, tab); self.web_active = a + 1; }
         }
@@ -94,7 +112,7 @@ impl App {
         self.blk = None;
         match self.web_tabs[k].clone() {
             WebTab::Section(id) => { if let Some(i) = self.web_section_ids().iter().position(|s| *s == id) { self.sec = i; } }
-            WebTab::Toc => self.toc_pick = TocPick::Nothing,
+            WebTab::Toc | WebTab::Cover => self.toc_pick = TocPick::Nothing,
         }
     }
 
@@ -132,7 +150,8 @@ impl App {
         let labels: Vec<String> = {
             let l = self.lesson_ref();
             self.web_tabs.iter().map(|t| match t {
-                WebTab::Toc => "TABLE OF CONTENTS".to_string(),
+                WebTab::Toc => "OVERVIEW".to_string(),
+                WebTab::Cover => "COVER".to_string(),
                 WebTab::Section(id) => l.sections.iter().position(|s| s.id == *id).map(|i| format!("{}.  {}", i + 1, if l.sections[i].title.trim().is_empty() { "(untitled)" } else { l.sections[i].title.trim() })).unwrap_or_default(),
             }).collect()
         };
@@ -155,6 +174,7 @@ impl App {
                     let label = &labels[k];
                     let (r, closed) = match t {
                         WebTab::Toc => tab_chip(ui, Some(ribbon::LIST_BULLETS), label, k == active, n > 1, 218.0),
+                        WebTab::Cover => tab_chip(ui, Some(ribbon::IMAGE), label, k == active, true, 130.0),
                         WebTab::Section(_) => {
                             let tw = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), egui::FontId::proportional(13.0), egui::Color32::WHITE).size().x);
                             tab_chip(ui, None, label, k == active, true, (tw + 58.0).clamp(96.0, 190.0))
@@ -162,7 +182,7 @@ impl App {
                     };
                     if closed || r.middle_clicked() { close = Some(k); } else if r.clicked() { go = Some(k); }
                     r.context_menu(|ui| {
-                        if ui.add_enabled(n > 1 || matches!(t, WebTab::Section(_)), egui::Button::new("Close")).clicked() { close = Some(k); ui.close(); }
+                        if ui.add_enabled(n > 1 || matches!(t, WebTab::Section(_) | WebTab::Cover), egui::Button::new("Close")).clicked() { close = Some(k); ui.close(); }
                         if ui.add_enabled(n > 1, egui::Button::new("Close other tabs")).clicked() { close_others = Some(k); ui.close(); }
                         if ui.add_enabled(n > 1, egui::Button::new("Close all tabs")).clicked() { close_all = true; ui.close(); }
                     });

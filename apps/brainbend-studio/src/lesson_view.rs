@@ -278,17 +278,11 @@ impl App {
     /// double-click renames it; drag moves a block or a section; right-click has the rest.
     pub(super) fn lesson_outline(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         use list_view::{drop_line, mode_bar, row, RowSpec};
-        ui.horizontal(|ui| {
-            ui.strong("Outline");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("+ Section").clicked() { self.add_section(); }
-            });
-        });
-        mode_bar(ui, &mut self.outline_list, "outline");
-        ui.separator();
+        ui.add_space(6.0);
         let mode = self.outline_list;
         let lesson = self.lesson_ref().clone();
         let mut pick: Option<(usize, Option<usize>)> = None;
+        let mut pick_cover = false;
         // What was asked of a row by its menu or a double-click.
         enum Do { Rename(usize), MoveSec(i32), DeleteSec, MoveBlk(i32), Duplicate, DeleteBlk }
         let mut act: Option<((usize, Option<usize>), Do)> = None;
@@ -300,39 +294,50 @@ impl App {
         let mut row_ids: Vec<egui::Id> = vec![];
         let over_panel = ui.ui_contains_pointer();
         let accent = { let c = self.project.as_ref().map(|p| p.theme.color(4)).unwrap_or(Rgba(3, 83, 158, 255)); egui::Color32::from_rgb(c.0, c.1, c.2) };
+        // The section picker: the cover and each section in a drop-down, as a media lesson picks its scene, and a menu for the chosen section.
+        let on_cover = self.cover_showing();
+        let mut add_new = false;
+        let here = self.sec.min(lesson.sections.len().saturating_sub(1));
+        ui.horizontal(|ui| {
+            let name = |si: usize| { let s = &lesson.sections[si]; format!("{}. {}", si + 1, if s.title.trim().is_empty() { "(untitled section)" } else { s.title.as_str() }) };
+            if renaming == Some(here) && !on_cover {
+                let mut text = lesson.sections[here].title.clone();
+                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(ui.available_width() - 4.0));
+                if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
+                if r.changed() { self.lesson_mut().sections[here].title = text; self.dirty = true; }
+                if r.lost_focus() { renaming = None; }
+                return;
+            }
+            let shown = if on_cover { "Cover".to_string() } else { lesson.sections.get(here).map(|_| name(here)).unwrap_or_default() };
+            combo("section-picker").width(ui.available_width() - 34.0).selected_text(shown).show_ui(ui, |ui| {
+                if ui.selectable_label(on_cover, if lesson.cover.is_some() { "Cover" } else { "Cover (off)" }).clicked() { pick_cover = true; }
+                for si in 0..lesson.sections.len() {
+                    if ui.selectable_label(!on_cover && si == here, name(si)).clicked() { pick = Some((si, None)); }
+                }
+                ui.separator();
+                if ui.button("+ New section").clicked() { add_new = true; ui.close(); }
+            }).response.on_hover_text("Choose the cover or a section");
+            ui.add_enabled_ui(!on_cover, |ui| {
+                ui.menu_button("...", |ui| {
+                    if ui.add(egui::Button::new("Rename").shortcut_text("F2")).clicked() { act = Some(((here, None), Do::Rename(here))); ui.close(); }
+                    if ui.add_enabled(here > 0, egui::Button::new("Move up")).clicked() { act = Some(((here, None), Do::MoveSec(-1))); ui.close(); }
+                    if ui.add_enabled(here + 1 < lesson.sections.len(), egui::Button::new("Move down")).clicked() { act = Some(((here, None), Do::MoveSec(1))); ui.close(); }
+                    ui.separator();
+                    if ui.add_enabled(lesson.sections.len() > 1, egui::Button::new("Delete section")).clicked() { act = Some(((here, None), Do::DeleteSec)); ui.close(); }
+                }).response.on_hover_text("Rename, move or delete this section");
+            });
+        });
+        ui.add_space(4.0);
+        mode_bar(ui, &mut self.outline_list, "outline");
+        ui.add_space(4.0);
         egui::ScrollArea::vertical().id_salt("outline-scroll").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            for (si, s) in lesson.sections.iter().enumerate() {
-                let title = if s.title.trim().is_empty() { "(untitled section)" } else { s.title.as_str() };
-                let closed_id = egui::Id::new(("outline-closed", &s.id));
-                let closed: bool = ui.data(|d| d.get_temp(closed_id)).unwrap_or(false);
-                if renaming == Some(si) {
-                    let mut text = s.title.clone();
-                    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(ui.available_width()));
-                    if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
-                    if r.changed() { self.lesson_mut().sections[si].title = text; self.dirty = true; }
-                    if r.lost_focus() { renaming = None; }
-                    continue;
-                }
-                let spec = RowSpec { icon: ribbon::BOOK_OPEN, title, detail: &format!("{} block{}", s.blocks.len(), if s.blocks.len() == 1 { "" } else { "s" }), number: if mode == list_view::ListMode::Large { None } else { Some(format!("{}.", si + 1)) }, depth: 0, selected: self.sec == si && self.blk.is_none(), bold: true, caret: Some(!closed) };
-                let out = row(ui, mode, &spec, &mut |p, r| {
-                    p.rect_filled(r, 3.0, accent);
-                    p.text(r.center(), egui::Align2::CENTER_CENTER, format!("{}", si + 1), egui::FontId::proportional(r.height() * 0.5), egui::Color32::WHITE);
-                });
-                rects.push((out.resp.rect, (si, None)));
-                row_ids.push(out.resp.id);
-                if out.caret_clicked { ui.data_mut(|d| d.insert_temp(closed_id, !closed)); }
-                else if out.resp.double_clicked() { pick = Some((si, None)); renaming = Some(si); }
-                else if out.resp.clicked() { pick = Some((si, None)); }
-                if out.resp.drag_started() { dragging = Some((si, None)); }
-                out.resp.context_menu(|ui| {
-                    if ui.add(egui::Button::new("Rename").shortcut_text("F2")).clicked() { act = Some(((si, None), Do::Rename(si))); ui.close(); }
-                    if ui.add_enabled(si > 0, egui::Button::new("Move up")).clicked() { act = Some(((si, None), Do::MoveSec(-1))); ui.close(); }
-                    if ui.add_enabled(si + 1 < lesson.sections.len(), egui::Button::new("Move down")).clicked() { act = Some(((si, None), Do::MoveSec(1))); ui.close(); }
-                    ui.separator();
-                    if ui.add_enabled(lesson.sections.len() > 1, egui::Button::new("Delete section").shortcut_text("Del")).clicked() { act = Some(((si, None), Do::DeleteSec)); ui.close(); }
-                });
-                if closed { continue; }
+            if on_cover {
+                ui.weak("The cover is the title page. Its layout and picture are in Properties.");
+                return;
+            }
+            for (si, s) in lesson.sections.iter().enumerate().filter(|(si, _)| *si == here) {
+                if s.blocks.is_empty() { ui.weak("No blocks yet. Use + Add block."); }
                 for (bi, b) in s.blocks.iter().enumerate() {
                     let first = b.kind.texts().into_iter().find(|t| !t.trim().is_empty()).unwrap_or_default();
                     let name = b.kind.label();
@@ -343,7 +348,7 @@ impl App {
                     let tex = if mode == list_view::ListMode::Large { picture.as_deref().and_then(|k| self.texture(ctx, k)) } else { None };
                     let (icon, detail) = (block_icon(&b.kind), short(&first, 60));
                     let title = if mode == list_view::ListMode::Text && !first.is_empty() { format!("{name}: {}", short(&first, 26)) } else { name.to_string() };
-                    let spec = RowSpec { icon, title: &title, detail: &detail, number: None, depth: 1, selected: self.sec == si && self.blk == Some(bi), bold: false, caret: None };
+                    let spec = RowSpec { icon, title: &title, detail: &detail, number: None, depth: 0, selected: self.sec == si && self.blk == Some(bi), bold: false, caret: None };
                     let fill = ui.visuals().extreme_bg_color;
                     let weak = ui.visuals().weak_text_color();
                     let out = row(ui, mode, &spec, &mut |p, r| {
@@ -383,7 +388,7 @@ impl App {
             let (f2, del) = ctx.input(|i| (i.key_pressed(egui::Key::F2), i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)));
             let here = (self.sec, self.blk);
             if f2 && here.1.is_none() { act = Some((here, Do::Rename(here.0))); }
-            else if del { act = Some((here, if here.1.is_some() { Do::DeleteBlk } else { Do::DeleteSec })); }
+            else if del && here.1.is_some() { act = Some((here, Do::DeleteBlk)); }
         }
         // A drag in progress: the line where it would land, and the move when the pointer is let go.
         if let Some(d) = dragging {
@@ -407,6 +412,8 @@ impl App {
         }
         ui.data_mut(|d| { match dragging { Some(v) => { d.insert_temp(drag_id, v); } None => d.remove::<(usize, Option<usize>)>(drag_id) }; match renaming { Some(v) => { d.insert_temp(rename_id, v); } None => d.remove::<usize>(rename_id) } });
         if let Some((s, b)) = pick { self.sec = s; self.blk = b; self.toc_pick = web_tabs::TocPick::Nothing; self.web_show_section(s); }
+        if pick_cover { self.web_show_cover(); }
+        if add_new { self.add_section(); }
         if let Some(((s, b), what)) = act {
             self.sec = s; self.blk = b;
             match what {
@@ -428,12 +435,12 @@ impl App {
         // The Outline and Properties are tabs of the same dock as in a media lesson: pinned to any side, or windows of their own.
         self.dock_panels(root, ctx, 0);
         // The insert bar sits at the top of what is left, between the panels, as it does for a slide.
-        if !self.toc_showing() { self.lesson_toolbar(root, ctx); }
+        if !self.toc_showing() && !self.cover_showing() { self.lesson_toolbar(root, ctx); }
         // The preview is the working area: the drop strips for the left and top edges run along it, as they do along a slide.
         egui::CentralPanel::default().show(root, |ui| {
             let area = ui.max_rect();
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("canvas-rect"), area));
-            if self.toc_showing() { self.lesson_toc(ui, ctx); } else { self.lesson_preview(ui, ctx); }
+            if self.toc_showing() { self.lesson_toc(ui, ctx); } else if self.cover_showing() { self.lesson_cover_tab(ui, ctx); } else { self.lesson_preview(ui, ctx); }
         });
         self.lesson_settings_window(ctx);
     }
@@ -454,24 +461,217 @@ impl App {
         self.sync_current_out();
     }
 
-    /// The Table of Contents: the title page of the lesson with a card for each section. The cards are written in here; choosing one shows its
-    /// Properties beside the Project settings, and its Open button opens the section in a tab.
+    /// The Overview: the whole lesson at a glance, as the Scene View is for a media lesson. The cover is its first card and each section a card of its
+    /// blocks. A click chooses a card or a block and a double-click opens it in a tab; the words are written in the tabs, not here.
     fn lesson_toc(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-                let lesson = self.lesson_ref().clone();
+        let lesson = self.lesson_ref().clone();
         let (name, theme) = { let p = self.project.as_ref().unwrap(); (p.name.clone(), p.theme.clone()) };
         let accent = { let c = theme.color(4); egui::Color32::from_rgb(c.0, c.1, c.2) };
         let dark = { let d = theme.color(2); egui::Color32::from_rgb(d.0, d.1, d.2) };
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-fonts"), (theme.heading_font.clone(), theme.body_font.clone())));
         let mut open: Option<usize> = None;
         let mut pick: Option<usize> = None;
-        // Edits made on the cards (section, title, summary), what was asked of a card's menu (section, 0 up, 1 down, 2 delete) and the + Add section button.
+        let mut open_cover = false;
+        let mut pick_cover = false;
+        let mut toggle_cover = false;
+        // A section renamed on its card (section, title, summary), what was asked of a card's menu (section, 0 earlier, 1 later, 2 delete) and the + Add section button.
         let mut edits: Vec<(usize, String, String)> = vec![];
         let mut act: Option<(usize, u8)> = None;
         let mut add = false;
+        let mut new_block: Option<(usize, BlockKind)> = None;
+        let mut pick_block: Option<(usize, usize)> = None;
+        let mut open_block: Option<(usize, usize)> = None;
+        let mut rename_req: Option<usize> = None;
+        let mut rename_dbl: Option<usize> = None;
+        let rename_id = egui::Id::new("overview-rename");
+        let mut renaming: Option<usize> = ctx.data(|d| d.get_temp(rename_id));
         let before = Snap::of(self.project.as_ref().unwrap());
         let mut turn_on = false;
-        let mut cover_edit: Option<(String, String, String)> = None;
+        let bg = ui.interact(ui.available_rect_before_wrap(), ui.id().with("toc-bg"), egui::Sense::click());
+        bg.context_menu(|ui| { if ui.button("+ Add section").clicked() { add = true; ui.close(); } });
         egui::ScrollArea::vertical().id_salt("lesson-toc").auto_shrink([false, false]).show(ui, |ui| {
+            let w = ui.available_width();
+            ui.add_space(12.0);
+            if !lesson.show_toc {
+                egui::Frame::new().stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)).corner_radius(4).inner_margin(10).show(ui, |ui| {
+                    ui.label("The table of contents is off, so learners start in the first section. It stays here so you can turn it back on.");
+                    if ui.button("Turn it on").clicked() { turn_on = true; }
+                });
+                ui.add_space(12.0);
+            }
+            let card_w = 340.0_f32;
+            let per_row = (((w + 16.0) / (card_w + 16.0)).floor() as usize).max(1);
+            let catalog = BlockKind::catalog();
+            let n_sections = lesson.sections.len();
+            // The cover first, then the sections, in rows that fit the page and are centered, as the Scene View packs its scenes.
+            let items: Vec<Option<usize>> = std::iter::once(None).chain((0..n_sections).map(Some)).collect();
+            ui.spacing_mut().item_spacing.y = 16.0;
+            for row in items.chunks(per_row) {
+                let total = row.len() as f32 * card_w + 16.0 * (row.len() as f32 - 1.0);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    ui.add_space(((w - total) / 2.0).max(0.0));
+                    for &item in row {
+                        let selected = match item { None => self.toc_pick == web_tabs::TocPick::Cover, Some(si) => self.toc_pick == web_tabs::TocPick::Card && self.sec == si };
+                        let stroke = if selected { egui::Stroke::new(2.0, accent) } else { egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color) };
+                        let fill = ui.visuals().extreme_bg_color.gamma_multiply(0.5);
+                        let mut keep_out: Vec<egui::Rect> = vec![];
+                        let card = match item {
+                            None => egui::Frame::new().fill(fill).stroke(stroke).corner_radius(4).inner_margin(12).show(ui, |ui| ui.vertical(|ui| {
+                                ui.set_width(card_w - 26.0);
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::Label::new(egui::RichText::new("Cover").strong().size(16.0).color(accent)));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.menu_button(egui::RichText::new(ribbon::CARET.to_string()).family(ribbon::icons()), |ui| {
+                                            if ui.button("Open cover").clicked() { open_cover = true; ui.close(); }
+                                            ui.separator();
+                                            if ui.button(if lesson.cover.is_some() { "Turn the title banner off" } else { "Turn the title banner on" }).clicked() { toggle_cover = true; ui.close(); }
+                                        }).response.on_hover_text("Open the cover or turn its banner on or off");
+                                    });
+                                });
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(card_w - 26.0, 110.0), egui::Sense::hover());
+                                keep_out.push(rect);
+                                let c = lesson.cover.clone().unwrap_or_default();
+                                let img = c.image.as_deref().and_then(|k| self.texture(ctx, k));
+                                let p = ui.painter();
+                                p.rect_filled(rect, 4.0, dark);
+                                if let Some(t) = &img {
+                                    let [tw, th] = t.size().map(|v| v as f32);
+                                    let k = (rect.width() / tw).max(rect.height() / th);
+                                    let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(rect.width() / (tw * k), rect.height() / (th * k)));
+                                    p.image(t.id(), rect, uv, egui::Color32::WHITE);
+                                    p.rect_filled(rect, 4.0, egui::Color32::from_black_alpha(120));
+                                }
+                                p.text(rect.left_top() + egui::vec2(16.0, 16.0), egui::Align2::LEFT_TOP, short(&name, 34), egui::FontId::proportional(20.0), egui::Color32::WHITE);
+                                if !c.subtitle.trim().is_empty() { p.text(rect.left_top() + egui::vec2(16.0, 46.0), egui::Align2::LEFT_TOP, short(&c.subtitle, 44), egui::FontId::proportional(12.0), egui::Color32::WHITE.gamma_multiply(0.7)); }
+                                if lesson.cover.is_none() {
+                                    p.rect_filled(rect, 4.0, egui::Color32::from_black_alpha(150));
+                                    p.text(rect.center(), egui::Align2::CENTER_CENTER, "The title banner is off", egui::FontId::proportional(13.0), egui::Color32::WHITE);
+                                }
+                            })),
+                            Some(si) => {
+                                let s = &lesson.sections[si];
+                                let title_text = if s.title.trim().is_empty() { "(untitled section)".to_string() } else { s.title.clone() };
+                                let mut menu = |ui: &mut egui::Ui| {
+                                    if ui.button("Open section").clicked() { open = Some(si); ui.close(); }
+                                    ui.menu_button("New block here", |ui| {
+                                        for (group, kinds) in &catalog {
+                                            ui.weak(group.to_string());
+                                            for k in kinds { if ui.button(k.label()).clicked() { new_block = Some((si, k.clone())); ui.close(); } }
+                                        }
+                                    });
+                                    ui.separator();
+                                    if ui.button("Rename").clicked() { rename_req = Some(si); ui.close(); }
+                                    if ui.add_enabled(si > 0, egui::Button::new("Move earlier")).clicked() { act = Some((si, 0)); ui.close(); }
+                                    if ui.add_enabled(si + 1 < n_sections, egui::Button::new("Move later")).clicked() { act = Some((si, 1)); ui.close(); }
+                                    ui.separator();
+                                    if ui.add_enabled(n_sections > 1, egui::Button::new("Delete section")).on_hover_text("Deletes the section and its blocks").clicked() { act = Some((si, 2)); ui.close(); }
+                                };
+                                egui::Frame::new().fill(fill).stroke(stroke).corner_radius(4).inner_margin(12).show(ui, |ui| ui.vertical(|ui| {
+                                    ui.set_width(card_w - 26.0);
+                                    ui.horizontal(|ui| {
+                                        if renaming == Some(si) {
+                                            let mut text = s.title.clone();
+                                            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(ui.available_width() - 34.0));
+                                            if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
+                                            if r.changed() { edits.push((si, text, s.summary.clone())); }
+                                            if r.lost_focus() { renaming = None; }
+                                            keep_out.push(r.rect);
+                                        } else {
+                                            let l = ui.add(egui::Label::new(egui::RichText::new(format!("{}  {}", si + 1, title_text)).strong().size(16.0)).truncate().sense(egui::Sense::click()));
+                                            if l.double_clicked() { rename_dbl = Some(si); }
+                                            l.context_menu(|ui| menu(ui));
+                                            keep_out.push(l.rect);
+                                        }
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.menu_button(egui::RichText::new(ribbon::CARET.to_string()).family(ribbon::icons()), |ui| menu(ui)).response.on_hover_text("Open, rename, move or delete this section");
+                                        });
+                                    });
+                                    ui.add_space(4.0);
+                                    if s.blocks.is_empty() { ui.weak("No blocks yet."); }
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                        for (bi, b) in s.blocks.iter().enumerate() {
+                                            let picture = match &b.kind { BlockKind::Image { asset, .. } | BlockKind::ImageText { asset, .. } => asset.clone(), _ => None };
+                                            let tex = picture.as_deref().and_then(|k| self.texture(ctx, k));
+                                            let first = b.kind.texts().into_iter().find(|t| !t.trim().is_empty()).unwrap_or_default();
+                                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(72.0, 48.0), egui::Sense::click());
+                                            keep_out.push(rect);
+                                            let on = selected && self.blk == Some(bi);
+                                            let p = ui.painter();
+                                            if let Some(t) = &tex {
+                                                let [tw, th] = t.size().map(|v| v as f32);
+                                                let k = (rect.width() / tw).max(rect.height() / th);
+                                                let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(rect.width() / (tw * k), rect.height() / (th * k)));
+                                                p.image(t.id(), rect, uv, egui::Color32::WHITE);
+                                            } else {
+                                                p.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
+                                                p.text(egui::pos2(rect.center().x, rect.top() + 12.0), egui::Align2::CENTER_CENTER, block_icon(&b.kind).to_string(), egui::FontId::new(14.0, ribbon::icons()), accent);
+                                                if !first.is_empty() {
+                                                    let weak = ui.visuals().weak_text_color();
+                                                    let g = p.layout(short(&first, 30), egui::FontId::proportional(8.0), weak, rect.width() - 8.0);
+                                                    p.galley(egui::pos2(rect.left() + 4.0, rect.top() + 24.0), g, weak);
+                                                }
+                                            }
+                                            p.rect_stroke(rect, 3.0, if on { egui::Stroke::new(2.0, accent) } else if resp.hovered() { egui::Stroke::new(1.0, accent) } else { egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color) }, egui::StrokeKind::Inside);
+                                            let resp = resp.on_hover_text(b.kind.label());
+                                            if resp.double_clicked() { open_block = Some((si, bi)); }
+                                            else if resp.clicked() { pick_block = Some((si, bi)); }
+                                        }
+                                    });
+                                }))
+                            }
+                        };
+                        // Pressing anywhere on a card chooses it; double-clicking its free space opens it.
+                        let r = card.response.rect;
+                        if ui.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| r.contains(p))) && ui.rect_contains_pointer(r) { match item { None => pick_cover = true, Some(si) => pick = Some(si) } }
+                        if ui.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary)) {
+                            if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+                                if r.contains(p) && !keep_out.iter().any(|k| k.contains(p)) || (item.is_none() && keep_out.iter().any(|k| k.contains(p)) && r.contains(p)) {
+                                    match item { None => open_cover = true, Some(si) => open = Some(si) }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+            if ui.button("+ Add section").clicked() { add = true; }
+            ui.add_space(24.0);
+        });
+        if let Some(i) = rename_req.or(rename_dbl) { renaming = Some(i); self.snapshot(); }
+        ctx.data_mut(|d| match renaming { Some(v) => { d.insert_temp(rename_id, v); } None => d.remove::<usize>(rename_id) });
+        if !edits.is_empty() {
+            let editing = ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some());
+            if !(self.edit_open && editing) { self.undo.push(before); self.redo.clear(); }
+            self.edit_open = true;
+            self.dirty = true;
+            for (si, t, u) in edits { if let Some(s) = self.lesson_mut().sections.get_mut(si) { s.title = t; s.summary = u; } }
+        }
+        if let Some((si, what)) = act {
+            self.sec = si; self.blk = None; self.toc_pick = web_tabs::TocPick::Card;
+            match what { 0 => self.move_section(-1), 1 => self.move_section(1), _ => self.delete_section() }
+        }
+        if add { self.add_section(); self.toc_pick = web_tabs::TocPick::Card; }
+        if turn_on { self.snapshot(); self.lesson_mut().show_toc = true; }
+        if toggle_cover { self.snapshot(); let l = self.lesson_mut(); l.cover = if l.cover.is_some() { None } else { Some(Default::default()) }; }
+        if pick_cover { self.toc_pick = web_tabs::TocPick::Cover; self.blk = None; }
+        if let Some(si) = pick { self.sec = si; self.blk = None; self.toc_pick = web_tabs::TocPick::Card; }
+        if let Some((si, bi)) = pick_block { self.sec = si; self.blk = Some(bi); self.toc_pick = web_tabs::TocPick::Card; }
+        if let Some((si, k)) = new_block { self.sec = si; self.blk = None; self.add_block(k); self.toc_pick = web_tabs::TocPick::Card; }
+        if open_cover { self.web_show_cover(); }
+        if let Some(si) = open { self.web_open_section(si); }
+        if let Some((si, bi)) = open_block { self.web_open_section(si); self.blk = Some(bi); }
+    }
+
+    /// The cover's tab: the title page as learners see it first, with its words written where they stand. Its layout and picture are in Properties.
+    fn lesson_cover_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let lesson = self.lesson_ref().clone();
+        let (name, theme) = { let p = self.project.as_ref().unwrap(); (p.name.clone(), p.theme.clone()) };
+        let dark = { let d = theme.color(2); egui::Color32::from_rgb(d.0, d.1, d.2) };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-fonts"), (theme.heading_font.clone(), theme.body_font.clone())));
+        let mut cover_edit: Option<(String, String, String)> = None;
+        let mut turn_on = false;
+        egui::ScrollArea::vertical().id_salt("lesson-cover").auto_shrink([false, false]).show(ui, |ui| {
             let w = ui.available_width().min(760.0);
             let pad = ((ui.available_width() - w) / 2.0).max(0.0);
             ui.horizontal_top(|ui| {
@@ -479,47 +679,16 @@ impl App {
                 ui.vertical(|ui| {
                     ui.set_width(w);
                     ui.add_space(12.0);
-                    if !lesson.show_toc {
-                        egui::Frame::new().stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)).corner_radius(4).inner_margin(10).show(ui, |ui| {
-                            ui.set_width(w - 22.0);
-                            ui.label("The table of contents is off, so learners start in the first section. It stays here so you can turn it back on.");
-                            if ui.button("Turn it on").clicked() { turn_on = true; }
-                        });
-                        ui.add_space(12.0);
-                    }
-                    let c = lesson.cover.clone().unwrap_or_default();
-                    if let Some(e) = self.cover_preview(ui, ctx, w, &c, lesson.logo.as_deref(), &name, dark) { cover_edit = Some(e); }
-                    ui.add_space(16.0);
-                    for (si, s) in lesson.sections.iter().enumerate() {
-                        let selected = self.toc_pick == web_tabs::TocPick::Card && self.sec == si;
-                        let stroke = if selected { egui::Stroke::new(2.0, accent) } else { egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color) };
-                        let (mut title, mut summary) = (s.title.clone(), s.summary.clone());
-                        let card = egui::Frame::new().stroke(stroke).corner_radius(4).inner_margin(12).show(ui, |ui| {
-                            ui.set_width(w - 26.0);
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(format!("Module {}", si + 1)).size(12.0).color(accent));
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.menu_button("...", |ui| {
-                                        if ui.add_enabled(si > 0, egui::Button::new("Move up")).clicked() { act = Some((si, 0)); ui.close(); }
-                                        if ui.add_enabled(si + 1 < lesson.sections.len(), egui::Button::new("Move down")).clicked() { act = Some((si, 1)); ui.close(); }
-                                        ui.separator();
-                                        if ui.add_enabled(lesson.sections.len() > 1, egui::Button::new("Delete section")).clicked() { act = Some((si, 2)); ui.close(); }
-                                    }).response.on_hover_text("Move or delete this section");
-                                    if ui.small_button("Open").on_hover_text("Open this section in a tab").clicked() { open = Some(si); }
-                                });
+                    match lesson.cover.clone() {
+                        Some(c) => { if let Some(e) = self.cover_preview(ui, ctx, w, &c, lesson.logo.as_deref(), &name, dark) { cover_edit = Some(e); } }
+                        None => {
+                            egui::Frame::new().stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)).corner_radius(4).inner_margin(10).show(ui, |ui| {
+                                ui.set_width(w - 22.0);
+                                ui.label("The title banner is off, so the lesson opens on its sections with no cover. It stays here so you can turn it back on.");
+                                if ui.button("Turn it on").clicked() { turn_on = true; }
                             });
-                            let t = ui.add(egui::TextEdit::singleline(&mut title).font(egui::FontId::proportional(18.0)).hint_text("Section title").desired_width(f32::INFINITY));
-                            let u = ui.add(egui::TextEdit::multiline(&mut summary).hint_text("Summary shown on this card").desired_rows(2).desired_width(f32::INFINITY));
-                            if t.changed() || u.changed() { edits.push((si, title.clone(), summary.clone())); }
-                            ui.weak(format!("{} block{}", s.blocks.len(), if s.blocks.len() == 1 { "" } else { "s" }));
-                        });
-                        // Pressing anywhere on a card, its fields included, chooses it.
-                        let r = card.response.rect;
-                        if ui.input(|i| i.pointer.primary_pressed() && i.pointer.interact_pos().is_some_and(|p| r.contains(p))) && ui.rect_contains_pointer(r) { pick = Some(si); }
-                        ui.add_space(8.0);
+                        }
                     }
-                    if ui.button("+ Add section").clicked() { add = true; }
-                    ui.add_space(24.0);
                 });
             });
         });
@@ -534,21 +703,7 @@ impl App {
             c.subtitle = sub;
             c.description = desc;
         }
-        if !edits.is_empty() {
-            let editing = ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some());
-            if !(self.edit_open && editing) { self.undo.push(before); self.redo.clear(); }
-            self.edit_open = true;
-            self.dirty = true;
-            for (si, t, u) in edits { if let Some(s) = self.lesson_mut().sections.get_mut(si) { s.title = t; s.summary = u; } }
-        }
-        if let Some((si, what)) = act {
-            self.sec = si; self.blk = None; self.toc_pick = web_tabs::TocPick::Card;
-            match what { 0 => self.move_section(-1), 1 => self.move_section(1), _ => self.delete_section() }
-        }
-        if add { self.add_section(); self.toc_pick = web_tabs::TocPick::Card; }
-        if turn_on { self.snapshot(); self.lesson_mut().show_toc = true; }
-        if let Some(si) = pick { self.sec = si; self.blk = None; self.toc_pick = web_tabs::TocPick::Card; }
-        if let Some(si) = open { self.web_open_section(si); }
+        if turn_on { self.snapshot(); self.lesson_mut().cover = Some(Default::default()); }
     }
 
     /// The title page's cover in the layout it will have, its words edited where they stand. Returns the title, subtitle and description when one was typed in.
@@ -1311,6 +1466,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
 
 impl App {
     pub(super) fn lesson_properties(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.cover_showing() { self.cover_properties(ui); return; }
         let before = Snap::of(self.project.as_ref().unwrap());
         let mut ctr = self.id_counter;
         let t0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -1390,6 +1546,48 @@ impl App {
         if let Some(w) = want { self.pick_lesson_asset(w); }
     }
 
+    /// The cover's Properties: whether there is one, its layout, its picture and its Start button. Its words are written on the cover itself, and the
+    /// logo is part of Brand in the Project Settings.
+    fn cover_properties(&mut self, ui: &mut egui::Ui) {
+        let before = Snap::of(self.project.as_ref().unwrap());
+        let mut changed = false;
+        let mut want = false;
+        let names: std::collections::BTreeMap<String, String> = self.project.as_ref().unwrap().assets.iter().map(|(k, a)| (k.clone(), a.name.clone())).collect();
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 11u8));
+        egui::ScrollArea::vertical().id_salt("cover-props-scroll").show(ui, |ui| {
+            ui.strong("Cover");
+            ui.add_space(4.0);
+            let Some(l) = self.project.as_mut().and_then(|p| p.lesson.as_mut()) else { return };
+            let mut has_cover = l.cover.is_some();
+            if ui.checkbox(&mut has_cover, "Show a title banner").changed() { l.cover = has_cover.then(Cover::default); changed = true; }
+            let Some(c) = l.cover.as_mut() else { ui.weak("Off, the table of contents is only the cards."); return };
+            ui.weak("Write the title, subtitle and description on the cover.");
+            crate::ribbon::format_panel::section(ui, "cover-layout", "Layout", true, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Style");
+                    combo("cover-style").selected_text(c.style.label()).show_ui(ui, |ui| {
+                        for st in CoverStyle::ALL { if ui.selectable_label(c.style == st, st.label()).clicked() { c.style = st; changed = true; } }
+                    });
+                });
+                changed |= ui.checkbox(&mut c.start_button, "Show a Start button").changed();
+                ui.weak("Off, learners choose the section they want from its card.");
+            });
+            crate::ribbon::format_panel::section(ui, "cover-picture", if matches!(c.style, CoverStyle::CenteredOverlay | CoverStyle::LeftOverlay) { "Background picture" } else { "Picture" }, true, |ui| {
+                let mut w = None;
+                asset_row(ui, "Picture", c.image.as_deref(), &names, &mut w, LessonAsset::CoverImage, "Choose picture…");
+                want |= w.is_some();
+                if c.image.is_some() && ui.small_button("Remove").clicked() { c.image = None; changed = true; }
+            });
+        });
+        if changed {
+            let editing = ui.ctx().input(|i| i.pointer.any_down()) || ui.ctx().memory(|m| m.focused().is_some());
+            if !(self.edit_open && editing) { self.undo.push(before); self.redo.clear(); }
+            self.edit_open = true;
+            self.dirty = true;
+        }
+        if want { self.pick_lesson_asset(LessonAsset::CoverImage); }
+    }
+
     /// Ask for a file and store it in the selected block (or the cover).
     fn pick_lesson_asset(&mut self, w: LessonAsset) {
         let key = match w {
@@ -1433,7 +1631,6 @@ impl App {
     pub(super) fn lesson_settings_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let _ = ctx;
         let before = Snap::of(self.project.as_ref().unwrap());
-        let mut want_cover = false;
         let mut want_logo = false;
         let mut changed = false;
         {
@@ -1521,32 +1718,8 @@ impl App {
                     ui.weak("Learners who ask their device for less motion see no animation.");
                 }
             });
-            crate::ribbon::format_panel::section(ui, "banner", "Cover", false, |ui| {
-                if let Some(l) = p.lesson.as_mut() {
-                    let mut has_cover = l.cover.is_some();
-                    if ui.checkbox(&mut has_cover, "Show a title banner").changed() { l.cover = has_cover.then(Cover::default); changed = true; }
-                    if let Some(c) = l.cover.as_mut() {
-                        ui.weak("Write the subtitle and description on the table of contents.");
-                        ui.horizontal(|ui| {
-                            ui.label("Layout");
-                            combo("cover-style").selected_text(c.style.label()).show_ui(ui, |ui| {
-                                for st in CoverStyle::ALL { if ui.selectable_label(c.style == st, st.label()).clicked() { c.style = st; changed = true; } }
-                            });
-                        });
-                        let overlay = matches!(c.style, CoverStyle::CenteredOverlay | CoverStyle::LeftOverlay);
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{}: {}", if overlay { "Background picture" } else { "Cover picture" }, if c.image.is_some() { "chosen" } else { "none" }));
-                            if ui.button("Choose picture…").clicked() { want_cover = true; }
-                            if c.image.is_some() && ui.small_button("Remove").clicked() { c.image = None; changed = true; }
-                        });
-                        changed |= ui.checkbox(&mut c.start_button, "Show a Start button").changed();
-                        ui.weak("Off, learners choose the section they want from its card.");
-                    }
-                }
-            });
         }
         if changed { self.undo.push(before); self.redo.clear(); self.dirty = true; }
-        if want_cover { self.pick_lesson_asset(LessonAsset::CoverImage); }
         if want_logo { self.pick_lesson_asset(LessonAsset::CoverLogo); }
     }
 }

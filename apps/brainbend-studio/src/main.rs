@@ -1065,7 +1065,7 @@ impl App {
             Some(t) => self.tool_open(t) && self.can_dock_here(),
             // A web lesson has the Outline (in the Slide List's place), Properties and AI; the rest belong to slides. The Table of Contents has the
             // Outline, Project settings and AI, and Properties for a chosen card.
-            None if self.is_web_lesson() && self.toc_showing() => ((g == 0 && self.toc_pick == web_tabs::TocPick::Card) || g == 2 || g == P_SLIDES) && self.panel_shown(g),
+            None if self.is_web_lesson() && self.toc_showing() => g == 2 && self.panel_shown(g),
             None if self.is_web_lesson() => (g == 0 || g == 2 || g == P_SLIDES) && self.panel_shown(g),
             // The Scene View has the Project settings and AI, and nothing about a slide.
             None => (!self.scene_view || g == 2) && self.panel_shown(g) && !(g == dock::LAYERS && self.in_master_view()),
@@ -2959,7 +2959,8 @@ impl App {
                 let n = l.sections.get(sec).map(|s| s.blocks.len()).unwrap_or(0);
                 let plural = |n: usize| if n == 1 { "block" } else { "blocks" };
                 let blocks = match self.blk.filter(|b| *b < n) { Some(b) => format!("Block {} of {n}", b + 1), None => format!("{n} {}", plural(n)) };
-                if self.toc_showing() { return ("Table of contents".to_string(), format!("{} section{}", l.sections.len(), if l.sections.len() == 1 { "" } else { "s" }), p.theme.name.clone()); }
+                if self.cover_showing() { return ("Cover".to_string(), if l.cover.is_some() { "Title banner on".to_string() } else { "Title banner off".to_string() }, p.theme.name.clone()); }
+                if self.toc_showing() { return ("Overview".to_string(), format!("{} section{}", l.sections.len(), if l.sections.len() == 1 { "" } else { "s" }), p.theme.name.clone()); }
                 return (format!("Section {} of {}", sec + 1, l.sections.len()), blocks, p.theme.name.clone());
             }
             let i = self.view.slide.min(p.slide_count().saturating_sub(1));
@@ -11157,7 +11158,7 @@ mod tests {
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("pano-edit.png")).unwrap();
         }
         // The editing mode is a tab: another tab leaves it, and its own tab stays and opens it again.
-        h.get_by_label("SCENE VIEW").click();
+        h.get_by_label("OVERVIEW").click();
         h.run_steps(3);
         assert!(h.state().pano.edit.is_none(), "another tab leaves the mode");
         assert!(h.state().pano.tab.is_some() && h.query_by_label("360° image").is_some(), "its tab stays");
@@ -11165,7 +11166,7 @@ mod tests {
         h.run_steps(3);
         assert!(h.state().pano.edit.is_some(), "its tab opens it again");
         assert!(h.query_by_label("Add marker").is_some(), "its own bar is there");
-        h.get_by_label("SCENE VIEW").click();
+        h.get_by_label("OVERVIEW").click();
         h.run_steps(3);
         assert!(h.state().pano.edit.is_none());
         let p = pano(&h);
@@ -11969,7 +11970,7 @@ mod tests {
         let whole = h.render().expect("renderer");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { whole.save(std::path::PathBuf::from(dir).join("9x-web-whole.png")).unwrap(); }
         // Choose a square from the block's editor.
-        h.get_by_role(egui::accesskit::Role::ComboBox).click();
+        h.query_all_by_role(egui::accesskit::Role::ComboBox).last().unwrap().click();
         h.run_steps(3);
         h.get_by_label_contains("1:1").click();
         h.run_steps(4);
@@ -12912,12 +12913,13 @@ mod tests {
         h.key_press(egui::Key::Delete);
         h.run_steps(3);
         assert_eq!(h.state().lesson_ref().sections[0].blocks.len(), before - 1, "Delete removes the chosen block");
+        // A section is not a row of the list, so the key leaves it alone; its menu deletes it.
         h.state_mut().sec = 1; h.state_mut().blk = None;
         h.run_steps(2);
         h.hover_at(at);
         h.key_press(egui::Key::Delete);
         h.run_steps(3);
-        assert_eq!(h.state().lesson_ref().sections.len(), 1, "Delete removes the chosen section");
+        assert_eq!(h.state().lesson_ref().sections.len(), 2, "Delete does not remove a section nothing in the list is chosen for");
     }
 
     #[test]
@@ -12963,29 +12965,30 @@ mod tests {
         // A lesson opens on its Table of Contents, alone in the strip, with nothing chosen.
         assert_eq!(h.state().web_tabs, vec![WebTab::Toc]);
         assert!(h.state().toc_showing());
-        assert!(!h.state().tab_visible(0) && h.state().tab_visible(P_SLIDES), "the Outline is there from the start, Properties only for a chosen card");
+        assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES), "the Overview has no Outline or Properties, as the Scene View has no Slide List");
         h.state_mut().web_open_section(0);
         h.run_steps(3);
         assert!(!h.state().toc_showing(), "opening a section shows it beside the Table of Contents");
         assert_eq!(h.state().web_tabs.len(), 2);
-        assert!(h.query_by_label_contains("TABLE OF CONTENTS").is_some(), "the strip names the Table of Contents");
+        assert!(h.query_by_label_contains("OVERVIEW").is_some(), "the strip names the Table of Contents");
         assert!(h.query_by_label("New tab").is_some(), "and has a +");
         // The Table of Contents tab shows the cards, and the insert bar has nothing to add to there.
-        h.get_by_label_contains("TABLE OF CONTENTS").click();
+        h.get_by_label_contains("OVERVIEW").click();
         h.run_steps(4);
         h.run_steps(8);
         assert!(h.state().toc_showing());
-        assert!(!h.state().tab_visible(0) && h.state().tab_visible(P_SLIDES) && h.state().tab_visible(2), "the Table of Contents has the Outline and AI, and Properties only for a chosen card");
+        assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES) && h.state().tab_visible(2), "the Overview has Project Settings and AI");
         // Its side panel holds the Project settings, and the chosen card's Properties too.
         assert!(h.query_by_label("Project Settings").is_some(), "the Project Settings tab is there");
         assert!(h.query_by_label("Properties").is_none());
-        assert!(h.query_by_label("SCORM Grading").is_some() && h.query_by_label("Cover").is_some() && h.query_by_label("Brand").is_some(), "with the lesson's settings in groups");
+        assert!(h.query_by_label("SCORM Grading").is_some() && h.query_by_label("Brand").is_some(), "with the lesson's settings in groups");
+        assert!(h.query_by_label("Show a title banner").is_none(), "the cover has its own Properties, not a group here");
         open_bars(&h, 10, &["toc"]);
         h.run_steps(12);
         assert!(h.query_by_label("Open on the table of contents").is_some(), "a group opens to its settings");
         h.state_mut().toc_pick = web_tabs::TocPick::Card;
         h.run_steps(4);
-        assert!(h.query_by_label("Properties").is_some(), "a card chosen: its Properties tab");
+        assert!(h.query_by_label("Properties").is_none(), "a card chosen: still no Properties, a section is edited in its tab");
         h.state_mut().toc_pick = web_tabs::TocPick::Nothing;
         h.run_steps(4);
         // An extra Table of Contents tab has the Project settings too.
@@ -12995,7 +12998,7 @@ mod tests {
         let k = h.state().web_active;
         h.state_mut().web_close_tab(k);
         h.run_steps(3);
-        h.get_by_label_contains("TABLE OF CONTENTS").click();
+        h.get_by_label_contains("OVERVIEW").click();
         h.run_steps(3);
         // A card opens its section beside the Table of Contents, which stays.
         h.state_mut().web_open_section(2);
@@ -13048,23 +13051,24 @@ mod tests {
         a.new_lesson_project(ProjectKind::WebLesson);
         let mut h = harness(a);
         h.run_steps(3);
-        h.get_by_label_contains("TABLE OF CONTENTS").click();
+        h.get_by_label_contains("OVERVIEW").click();
         h.run_steps(4);
-        // A new section, with a card to write in.
+        // A new section, with a card for it.
         h.get_by_label("+ Add section").click();
         h.run_steps(3);
         assert_eq!(h.state().lesson_ref().sections.len(), 2);
-        assert!(h.query_by_label("Properties").is_some(), "choosing a card brings Properties");
-        // Typing in a card's title changes the section, and Undo takes it back.
-        // (Properties has the title too, and the tab shows it; the card's field is the one in the middle of the page.)
-        let title = h.query_all_by_value("Section 2").filter(|n| { let r = n.rect(); r.center().x > 400.0 && r.center().x < 1100.0 && r.top() > 100.0 }).next().expect("the card's title field");
+        // A card is renamed in place (double-click, or Rename in its menu), and Undo takes it back.
+        h.state_mut().sec = 1;
+        ctx_rename(&h, 1);
+        h.run_steps(3);
+        let title = h.query_all_by_value("Section 2").next().expect("the card's title field");
         title.click();
         h.run_steps(2);
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
         h.event(egui::Event::Text("Hazards".into()));
         h.run_steps(3);
         assert_eq!(h.state().lesson_ref().sections[1].title, "Hazards");
-        // Move up and delete from the card's menu.
+        // Move earlier and delete.
         h.state_mut().sec = 1;
         h.state_mut().move_section(-1);
         h.run_steps(2);
@@ -13072,6 +13076,10 @@ mod tests {
         h.state_mut().delete_section();
         h.run_steps(2);
         assert_eq!(h.state().lesson_ref().sections.len(), 1);
+    }
+
+    fn ctx_rename(h: &egui_kittest::Harness<'_, App>, si: usize) {
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new("overview-rename"), si));
     }
 
     #[test]
@@ -13606,6 +13614,75 @@ mod tests {
         let mut h = harness(a);
         h.run_steps(12);
         h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("brand-fonts.png")).unwrap();
+    }
+
+    #[test]
+    fn gui_the_cover_has_a_tab_of_its_own_and_the_overview_works_like_the_scene_view() {
+        use egui_kittest::kittest::Queryable;
+        use web_tabs::{TocPick, WebTab};
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.add_section();
+        let mut h = harness(a);
+        h.run_steps(6);
+        // The Overview has the Project Settings and AI, as the Scene View does: no Outline (it would show the same thing) and no Properties.
+        assert!(h.state().toc_showing() && !h.state().cover_showing());
+        assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES) && h.state().tab_visible(2) && h.state().tab_visible(P_PROJECT));
+        assert!(h.query_by_label_contains("OVERVIEW").is_some());
+        // Opening the cover gives it a tab beside the Overview, with the Outline and its own Properties.
+        h.state_mut().web_show_cover();
+        h.run_steps(6);
+        assert!(h.state().cover_showing() && !h.state().toc_showing());
+        assert_eq!(h.state().web_tabs, vec![WebTab::Toc, WebTab::Cover]);
+        assert!(h.query_by_label("COVER").is_some(), "the strip names the cover");
+        assert!(h.state().tab_visible(0) && h.state().tab_visible(P_SLIDES), "the cover has the Outline and Properties");
+        h.state_mut().right_tab = 0;
+        h.run_steps(6);
+        assert!(h.query_by_label("Show a title banner").is_some() && h.query_by_label("Layout").is_some(), "its layout settings are there");
+        h.state_mut().lesson_mut().cover.get_or_insert_with(Default::default).style = brainbend_doc::lesson::CoverStyle::SplitLeft;
+        h.run_steps(3);
+        // Choosing a section gives that section the cover's tab.
+        h.state_mut().web_open_section(1);
+        h.run_steps(4);
+        assert!(!h.state().cover_showing() && !h.state().toc_showing());
+        assert_eq!(h.state().web_tabs.len(), 2, "the section took the cover's tab");
+        h.state_mut().web_show_cover();
+        h.run_steps(4);
+        assert!(h.state().cover_showing());
+        h.get_by_label_contains("OVERVIEW").click();
+        h.run_steps(4);
+        assert!(h.state().toc_showing() && h.state().toc_pick == TocPick::Nothing);
+    }
+
+    #[test]
+    fn shot_web_toc_cards() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.add_section();
+        a.add_section();
+        a.add_section();
+        a.lesson_mut().sections[0].summary = "What this lesson covers and why it matters.".into();
+        let mut h = harness(a);
+        h.run_steps(8);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("toc-cards.png")).unwrap();
+    }
+
+    #[test]
+    fn shot_web_cover_properties() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.add_section();
+        a.web_show_cover();
+        let mut h = harness(a);
+        h.run_steps(8);
+        h.state_mut().right_tab = 0;
+        h.run_steps(6);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("cover-props.png")).unwrap();
+        h.state_mut().right_tab = P_SLIDES;
+        h.run_steps(6);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("cover-outline.png")).unwrap();
     }
 
     #[test]
@@ -16451,10 +16528,10 @@ mod tests {
         assert!(h.query_by_label("LAYOUT BUILDER").is_none(), "no Layout Builder tab until it is open");
         h.state_mut().enter_master_view();
         h.run_steps(4);
-        assert!(h.query_by_label("SCENE VIEW").is_some() && h.query_by_label("LAYOUT BUILDER").is_some(), "Scene View and the Layout Builder are both tabs");
+        assert!(h.query_by_label("OVERVIEW").is_some() && h.query_by_label("LAYOUT BUILDER").is_some(), "Scene View and the Layout Builder are both tabs");
         assert!(h.query_by_label_contains("Slide 2").is_some(), "the open slides keep their tabs, named from the real slides");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("layout-builder-tab.png")).unwrap(); }
-        h.get_by_label("SCENE VIEW").click();
+        h.get_by_label("OVERVIEW").click();
         h.run_steps(4);
         assert!(!h.state().in_master_view() && h.state().scene_view, "Scene View leaves the Layout Builder");
         assert!(h.query_by_label("LAYOUT BUILDER").is_some(), "its tab stays, so it can be opened again");
