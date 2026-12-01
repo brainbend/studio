@@ -291,6 +291,68 @@ pub struct WebLesson {
     pub primary: Option<Rgba>,
     #[serde(default)]
     pub secondary: Option<Rgba>,
+    /// How learners move between sections and how their progress shows.
+    #[serde(default)]
+    pub nav: Navigation,
+}
+
+/// The navigation of a published web lesson. (Whether it shows at all is `WebLesson::show_menu`.)
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Navigation {
+    #[serde(default)]
+    pub style: NavStyle,
+    /// A search box in the navigation that finds sections by their words.
+    #[serde(default)]
+    pub search: bool,
+    /// A section opens only when the ones before it are complete.
+    #[serde(default)]
+    pub sequential: bool,
+    /// Learners can mark a section complete themselves.
+    #[serde(default)]
+    pub mark_complete: bool,
+    #[serde(default)]
+    pub progress: ProgressStyle,
+}
+
+/// Where the list of sections is.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NavStyle {
+    /// A column at the left (a drawer on a phone).
+    #[default]
+    Sidebar,
+    /// A bubble at the bottom left that opens the list.
+    Compact,
+    /// A list that slides down from the top bar.
+    Overlay,
+}
+
+impl NavStyle {
+    pub const ALL: [NavStyle; 3] = [Self::Sidebar, Self::Compact, Self::Overlay];
+    pub fn label(self) -> &'static str { match self { Self::Sidebar => "Sidebar", Self::Compact => "Compact (bubble)", Self::Overlay => "Overlay (slides down)" } }
+    pub fn key(self) -> &'static str { match self { Self::Sidebar => "sidebar", Self::Compact => "compact", Self::Overlay => "overlay" } }
+    pub fn from_key(k: &str) -> Option<NavStyle> { Self::ALL.into_iter().find(|s| s.key() == k || s.label().eq_ignore_ascii_case(k)) }
+}
+
+/// How progress shows.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressStyle {
+    #[default]
+    Bar,
+    Circle,
+    /// Only whether it is complete.
+    Status,
+}
+
+impl ProgressStyle {
+    pub const ALL: [ProgressStyle; 3] = [Self::Bar, Self::Circle, Self::Status];
+    pub fn label(self) -> &'static str { match self { Self::Bar => "Horizontal bar", Self::Circle => "Circle", Self::Status => "Complete / incomplete" } }
+    pub fn key(self) -> &'static str { match self { Self::Bar => "bar", Self::Circle => "circle", Self::Status => "status" } }
+    pub fn from_key(k: &str) -> Option<ProgressStyle> { Self::ALL.into_iter().find(|s| s.key() == k || s.label().eq_ignore_ascii_case(k)) }
 }
 
 impl WebLesson {
@@ -312,6 +374,7 @@ impl WebLesson {
             cover: Some(Cover::default()),
             primary: None,
             secondary: None,
+            nav: Navigation::default(),
         }
     }
 
@@ -485,6 +548,18 @@ pub fn markdown_hint() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lesson_saved_before_navigation_options_keeps_its_sidebar_and_bar() {
+        let l = WebLesson::starter();
+        let mut v = serde_json::to_value(&l).unwrap();
+        v.as_object_mut().unwrap().remove("nav");
+        let back: WebLesson = serde_json::from_value(v).unwrap();
+        assert_eq!(back.nav, Navigation::default());
+        assert_eq!((back.nav.style, back.nav.progress, back.nav.sequential), (NavStyle::Sidebar, ProgressStyle::Bar, false));
+        for st in NavStyle::ALL { assert_eq!(NavStyle::from_key(st.key()), Some(st)); }
+        for st in ProgressStyle::ALL { assert_eq!(ProgressStyle::from_key(st.label()), Some(st)); }
+    }
 
     #[test]
     fn a_cover_saved_before_styles_looks_as_it_did_and_every_style_has_a_name() {

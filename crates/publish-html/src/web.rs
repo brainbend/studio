@@ -42,7 +42,7 @@ const WEB_PAGE: &str = r##"<!doctype html>
 <button id="menu-btn" type="button" class="wl-ghost" aria-expanded="false" aria-controls="menu">Modules</button>
 </header>
 <div class="wl-layout">
-<nav id="menu" aria-label="Modules"><button id="menu-home" type="button" class="wl-ghost"><span aria-hidden="true">&#8249;</span> All modules</button><ol></ol></nav>
+<nav id="menu" aria-label="Modules"><button id="menu-home" type="button" class="wl-ghost"><span aria-hidden="true">&#8249;</span> All modules</button><input id="menu-search" class="wl-search" type="search" placeholder="Search" aria-label="Search the lesson" hidden><ol></ol></nav>
 <div id="scrim" hidden></div>
 <main id="main" tabindex="-1"></main>
 </div>

@@ -1384,7 +1384,29 @@ impl App {
                 if let Some(l) = p.lesson.as_mut() {
                     changed |= ui.checkbox(&mut l.show_toc, "Open on the table of contents").changed();
                     ui.weak("Off, learners start in the first section.");
-                    changed |= ui.checkbox(&mut l.show_menu, "Show the section menu").changed();
+                }
+            });
+            crate::ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
+                if let Some(l) = p.lesson.as_mut() {
+                    changed |= ui.checkbox(&mut l.show_menu, "Show navigation").changed();
+                    ui.weak("Off, learners move with the Next module buttons only.");
+                    ui.add_enabled_ui(l.show_menu, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Style");
+                            combo("nav-style").selected_text(l.nav.style.label()).show_ui(ui, |ui| {
+                                for st in NavStyle::ALL { if ui.selectable_label(l.nav.style == st, st.label()).clicked() { l.nav.style = st; changed = true; } }
+                            });
+                        });
+                        changed |= ui.checkbox(&mut l.nav.search, "Add a search box").changed();
+                    });
+                    changed |= ui.checkbox(&mut l.nav.sequential, "Learners complete sections in order").changed();
+                    changed |= ui.checkbox(&mut l.nav.mark_complete, "Learners can mark a section complete").changed();
+                    ui.horizontal(|ui| {
+                        ui.label("Progress");
+                        combo("nav-progress").selected_text(l.nav.progress.label()).show_ui(ui, |ui| {
+                            for st in ProgressStyle::ALL { if ui.selectable_label(l.nav.progress == st, st.label()).clicked() { l.nav.progress = st; changed = true; } }
+                        });
+                    });
                 }
             });
             crate::ribbon::format_panel::section(ui, "banner", "Cover", false, |ui| {

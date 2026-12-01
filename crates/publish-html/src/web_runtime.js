@@ -204,7 +204,28 @@
   var single = L.sections.length === 1;     // a one-section lesson: no title page, no menu
   var noToc = single || L.show_toc === false;   // no title page: the lesson opens in its first module
   var cur = -1;                             // the module on screen, or -1 for the title page
-  var menuItems = [], cards = [], secNodes = [], nexts = [];
+  var menuItems = [], cards = [], secNodes = [], nexts = [], markBtns = [];
+  // navigation and progress options: the style of the menu, search, section order, marking sections done, how progress shows
+  var N = L.nav || {};
+  var seq = !!N.sequential, canMark = !!N.mark_complete;
+  document.body.dataset.progress = N.progress || 'bar';
+  view.classList.add('nav-' + (N.style || 'sidebar'));
+  // progress as a ring or as a complete / incomplete badge sits beside the bar, and CSS shows the one chosen
+  function mkAlt(parent, before) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 36 36'); svg.setAttribute('class', 'wl-ring'); svg.setAttribute('aria-hidden', 'true');
+    var bg = document.createElementNS(ns, 'circle'), fg = document.createElementNS(ns, 'circle');
+    [bg, fg].forEach(function (c) { c.setAttribute('cx', '18'); c.setAttribute('cy', '18'); c.setAttribute('r', '15'); c.setAttribute('pathLength', '100'); svg.appendChild(c); });
+    bg.setAttribute('class', 'rg-bg'); fg.setAttribute('class', 'rg-fg');
+    var badge = el('span', 'wl-badge');
+    parent.insertBefore(svg, before); parent.insertBefore(badge, before);
+    return { fg: fg, badge: badge };
+  }
+  function setAlt(a, pct) {
+    a.fg.style.strokeDasharray = pct + ' 100'; a.badge.textContent = pct >= 100 ? '\u2713 Complete' : 'Incomplete'; a.badge.dataset.done = pct >= 100 ? '1' : '0';
+  }
+  var heroAlt = mkAlt(document.querySelector('.wl-hero-prog'), document.getElementById('home-bar-text'));
+  var topAlt = mkAlt(document.querySelector('.wl-bar'), document.getElementById('bar-text'));
   var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (entries) {
     entries.forEach(function (e) {
       if (e.isIntersecting && (e.intersectionRatio >= 0.25 || e.intersectionRect.height >= window.innerHeight * 0.25)) markViewed(e.target.dataset.bid);
@@ -247,6 +268,7 @@
     if (s.summary) hin.appendChild(el('p', 'wl-msummary', s.summary));
     var mp = el('div', 'wl-mprog'), track = el('div', 'wl-bar-track'), fill = el('div'), mt = el('span', null, '0%');
     track.appendChild(fill); mp.appendChild(track); mp.appendChild(mt); hin.appendChild(mp);
+    var secAlt = mkAlt(mp, mt);
     head.appendChild(hin); sec.appendChild(head);
     s.blocks.forEach(function (b, bi) {
       var node = render(b, flat++);
@@ -254,12 +276,23 @@
       sec.appendChild(wrap);
       blocks.push({ id: b.id, si: si, bi: bi, key: kindOf(b), data: dataOf(b), node: wrap });
     });
+    // a learner who may mark a section complete does it here, after its last block
+    var mark = null;
+    if (canMark) {
+      var mw = el('div', 'wl-mark'); mark = el('button', 'wl-ghost wl-markdone', 'Mark section complete'); mark.type = 'button';
+      mark.addEventListener('click', function () {
+        blocks.forEach(function (b) { if (b.si === si) viewed[b.id] = true; });
+        update(); saveSoon();
+      });
+      mw.appendChild(mark); sec.appendChild(mw);
+    }
+    markBtns.push(mark);
     // what comes next
     var nx = el('div', 'wl-mnext'), nin = el('div', 'wl-mnext-in'), ntext = el('div');
     var nb = el('button', 'wl-btn'); nb.type = 'button';
     if (si + 1 < L.sections.length) {
       ntext.appendChild(el('span', null, 'Up next')); ntext.appendChild(el('strong', null, L.sections[si + 1].title));
-      nb.textContent = 'Next module'; nb.addEventListener('click', function () { go(si + 1); });
+      nb.textContent = 'Next module'; nb.addEventListener('click', function () { go(si + 1); }); nexts[si] = nb;
     } else {
       ntext.appendChild(el('span', null, noToc ? 'Finished' : 'You reached the end')); ntext.appendChild(el('strong', null, noToc ? 'Nothing more in this lesson' : 'Back to the overview'));
       nb.textContent = 'Overview'; nb.addEventListener('click', function () { go(-1); });
@@ -267,7 +300,7 @@
     }
     nin.appendChild(ntext); nin.appendChild(nb); nx.appendChild(nin); sec.appendChild(nx);
     main.appendChild(sec);
-    secNodes.push({ sec: sec, h: h, fill: fill, text: mt });
+    secNodes.push({ sec: sec, h: h, fill: fill, text: mt, alt: secAlt });
 
     var item = el('li'); var mb = el('button'); mb.type = 'button';
     mb.appendChild(el('span', 'wl-mnum', String(si + 1))); mb.appendChild(el('span', 'wl-mtitle', s.title)); mb.appendChild(el('span', 'wl-mstate'));
@@ -281,15 +314,31 @@
     var row = el('div', 'wl-mfoot-row'), chip = el('span', 'wl-chip', 'Not started'), cnt = el('span');
     row.appendChild(chip); row.appendChild(cnt); card.appendChild(row);
     var ctrack = el('div', 'wl-bar-track'), cfill = el('div'); ctrack.appendChild(cfill); card.appendChild(ctrack);
-    card.addEventListener('click', function (ev) { ev.preventDefault(); go(si); });
+    card.addEventListener('click', function (ev) { ev.preventDefault(); if (unlocked(si)) go(si); });
     li.appendChild(card); document.getElementById('cards').appendChild(li);
     cards.push({ chip: chip, cnt: cnt, fill: cfill, card: card });
   });
   if (single || !L.show_menu) { menu.hidden = true; menuBtn.hidden = true; }
+  // navigation off: the way back to the overview from inside a module goes too (the Next module and Overview buttons stay)
+  if (!single && !L.show_menu) document.getElementById('back-btn').hidden = true;
+  var searchBox = document.getElementById('menu-search');
+  if (N.search && L.show_menu && !single) {
+    searchBox.hidden = false;
+    var none = el('li', 'wl-nomatch', 'Nothing matches'); none.hidden = true; menu.querySelector('ol').appendChild(none);
+    searchBox.addEventListener('input', function () {
+      var q = searchBox.value.trim().toLowerCase(), shown = 0;
+      menuItems.forEach(function (mb, i) {
+        var hit = !q || secNodes[i].sec.textContent.toLowerCase().indexOf(q) >= 0;
+        mb.parentNode.hidden = !hit; if (hit) shown++;
+      });
+      none.hidden = shown > 0;
+    });
+  } else if (searchBox) searchBox.hidden = true;
   if (noToc) { document.getElementById('back-btn').hidden = true; }
   function setMenu(open) {
     menu.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', String(open));
-    scrim.hidden = !(open && window.matchMedia && window.matchMedia('(max-width:1000px)').matches);
+    var over = (N.style === 'compact' || N.style === 'overlay') || (window.matchMedia && window.matchMedia('(max-width:1000px)').matches);
+    scrim.hidden = !(open && over);
   }
   menuBtn.addEventListener('click', function () { setMenu(!menu.classList.contains('open')); });
   scrim.addEventListener('click', function () { setMenu(false); });
@@ -299,7 +348,14 @@
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && menu.classList.contains('open')) { setMenu(false); menuBtn.focus(); } });
 
   // ---- routing: #/ is the title page, #/m/N is module N (so the back button works) -----------------
+  // with the sections in order, one opens only when every one before it is complete
+  function unlocked(si) {
+    if (!seq) return true;
+    for (var i = 0; i < si; i++) if (modStats(i).pct < 100) return false;
+    return true;
+  }
   function go(si) {
+    if (si >= 0 && !unlocked(si)) return;
     var h = si < 0 ? '#/' : '#/m/' + si;
     if (location.hash !== h) { try { history.pushState(null, '', h); } catch (e) { location.hash = h; } }
     show(si);
@@ -309,6 +365,7 @@
     if (single) si = 0;
     if (si >= L.sections.length) si = -1;
     if (noToc && si < 0) si = 0;
+    while (si > 0 && !unlocked(si)) si--;
     show(si);
   }
   function show(si) {
@@ -391,11 +448,18 @@
     document.getElementById('home-bar').style.width = pct + '%';
     document.getElementById('home-bar-text').textContent = pct + '%';
     document.getElementById('home-bar-box').setAttribute('aria-valuenow', String(pct));
+    setAlt(heroAlt, pct);
     var stats = L.sections.map(function (_, si) { return modStats(si); });
     stats.forEach(function (m, si) {
       var state = m.pct >= 100 ? 'done' : m.seen > 0 ? 'progress' : 'new';
       var c = cards[si];
-      c.chip.textContent = state === 'done' ? '✓ Complete' : state === 'progress' ? 'In progress' : 'Not started';
+      var open = unlocked(si);
+      c.chip.textContent = !open ? '\u{1F512} Locked' : state === 'done' ? '✓ Complete' : state === 'progress' ? 'In progress' : 'Not started';
+      c.card.classList.toggle('locked', !open); c.card.setAttribute('aria-disabled', String(!open));
+      menuItems[si].disabled = !open;
+      if (nexts[si - 1]) { nexts[si - 1].disabled = !open; nexts[si - 1].title = open ? '' : 'Finish this module first'; }
+      var mk = markBtns[si];
+      if (mk) { mk.disabled = m.pct >= 100; mk.textContent = m.pct >= 100 ? 'Section complete \u2713' : 'Mark section complete'; }
       c.chip.dataset.state = state;
       c.cnt.textContent = m.seen + ' of ' + m.total + ' viewed';
       c.fill.style.width = m.pct + '%';
@@ -403,10 +467,10 @@
       mb.classList.toggle('done', state === 'done');
       mb.querySelector('.wl-mstate').textContent = state === 'done' ? '✓' : state === 'progress' ? m.pct + '%' : '';
       if (si === cur) mb.setAttribute('aria-current', 'true'); else mb.removeAttribute('aria-current');
-      secNodes[si].fill.style.width = m.pct + '%'; secNodes[si].text.textContent = m.pct + '%';
+      secNodes[si].fill.style.width = m.pct + '%'; secNodes[si].text.textContent = m.pct + '%'; setAlt(secNodes[si].alt, m.pct);
     });
     if (cur >= 0) {
-      bar.style.width = stats[cur].pct + '%'; barText.textContent = stats[cur].pct + '%';
+      bar.style.width = stats[cur].pct + '%'; barText.textContent = stats[cur].pct + '%'; setAlt(topAlt, stats[cur].pct);
       document.getElementById('bar-box').setAttribute('aria-valuenow', String(stats[cur].pct));
     }
     var next = stats.findIndex(function (m, i) { return i === section && m.pct < 100; });

@@ -149,6 +149,40 @@ main{flex:1;min-width:0;outline:0;padding-bottom:clamp(60px,10vw,140px)}
 .wl-mnext-in span{display:block;font-size:.8rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 .wl-mnext-in strong{display:block;font:700 1.2rem var(--heading-font),Montserrat,Arial,sans-serif}
 
+/* ---- navigation styles and progress indicators --------------------------------------------------- */
+.wl-search{width:100%;margin:8px 0 2px;font:inherit;font-size:.9rem;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--page);color:var(--text)}
+.wl-nomatch{padding:10px 12px;color:var(--muted);font-size:.9rem}
+#menu li button:disabled{opacity:.5;cursor:not-allowed}
+.wl-mcard.locked{opacity:.55;cursor:not-allowed}.wl-mcard.locked:hover{transform:none;box-shadow:none;border-color:var(--line)}
+.wl-mark{max-width:var(--col);margin:8px auto 0;padding:0 clamp(20px,4vw,24px);text-align:center}
+.wl-markdone:disabled{opacity:.7;cursor:default}
+.wl-ring{display:none;flex:none;width:34px;height:34px;transform:rotate(-90deg)}
+.rg-bg,.rg-fg{fill:none;stroke-width:4}
+.rg-bg{stroke:color-mix(in srgb,currentColor 20%,transparent)}
+.rg-fg{stroke:var(--accent);stroke-linecap:round;stroke-dasharray:0 100;transition:stroke-dasharray .35s}
+.wl-hero .rg-fg{stroke:#fff}
+.wl-badge{display:none;flex:none;padding:3px 12px;border-radius:999px;font-size:.8rem;font-weight:700;background:color-mix(in srgb,currentColor 12%,transparent);white-space:nowrap}
+.wl-badge[data-done="1"]{background:var(--accent-fill);color:var(--on-accent)}
+.wl-hero .wl-badge[data-done="1"]{background:#fff;color:#14181f}
+body[data-progress=circle] .wl-ring{display:block}
+body[data-progress=circle] .wl-bar-track,body[data-progress=status] .wl-bar-track{display:none}
+body[data-progress=status] .wl-badge{display:inline-flex}
+body[data-progress=status] .wl-bar>span:not(.wl-badge),body[data-progress=status] .wl-hero-prog>span:not(.wl-badge),body[data-progress=status] .wl-mprog>span:not(.wl-badge){display:none}
+/* compact: a bubble at the bottom left opens the list above it */
+.nav-compact .wl-top{backdrop-filter:none;-webkit-backdrop-filter:none}
+.nav-compact .wl-layout{display:block}
+.nav-compact #menu-btn{display:inline-flex;position:fixed;left:16px;bottom:16px;z-index:16;padding:14px 22px;border-radius:999px;background:var(--accent-fill);color:var(--on-accent);border:0;font-weight:700;box-shadow:0 6px 20px rgba(0,0,0,.3)}
+.nav-compact #menu{position:fixed;left:16px;right:auto;top:auto;bottom:76px;width:min(340px,calc(100vw - 32px));max-height:min(60vh,520px);z-index:15;background:var(--page);border:1px solid var(--line);border-radius:var(--radius);box-shadow:0 14px 40px rgba(0,0,0,.3);transform:translateY(12px);opacity:0;visibility:hidden;transition:transform .2s,opacity .2s,visibility 0s .2s;padding:16px 12px}
+.nav-compact #menu.open{transform:none;opacity:1;visibility:visible;transition-delay:0s}
+.nav-compact #scrim{background:transparent;inset:0}
+/* overlay: the list slides down from the top bar */
+.nav-overlay .wl-layout{display:block}
+.nav-overlay #menu-btn{display:inline-block}
+.nav-overlay #menu{position:fixed;left:0;right:0;top:var(--top);width:auto;max-height:70vh;z-index:15;background:var(--page);border-right:0;border-bottom:1px solid var(--line);box-shadow:0 14px 30px rgba(0,0,0,.25);transform:translateY(-110%);visibility:hidden;transition:transform .25s,visibility 0s .25s;padding:18px clamp(12px,4vw,48px) 22px}
+.nav-overlay #menu.open{transform:none;visibility:visible;transition-delay:0s}
+.nav-overlay #menu ol{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:4px 16px}
+@media(prefers-reduced-motion:reduce){.nav-compact #menu,.nav-overlay #menu{transition:none}}
+
 /* ---- narrower screens ------------------------------------------------------------------------ */
 @media(max-width:1000px){
  #menu-btn{display:inline-block}

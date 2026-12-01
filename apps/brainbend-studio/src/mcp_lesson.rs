@@ -83,7 +83,7 @@ impl App {
                 done(json!({
                     "name": p.name, "kind": p.kind.label(), "sections": l.sections.len(), "blocks": l.sections.iter().map(|s| s.blocks.len()).sum::<usize>(),
                     "pass_mark_percent": p.pass_mark, "unsaved_changes": self.dirty, "saved_at": self.path.as_ref().map(|p| p.display().to_string()),
-                    "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "completion": l.completion.label(),
+                    "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "navigation": json!({ "on": l.show_menu, "style": l.nav.style.key(), "search": l.nav.search, "sequential": l.nav.sequential, "mark_complete": l.nav.mark_complete, "progress": l.nav.progress.key() }), "completion": l.completion.label(),
                     "note": "This is a Web Lesson: use get_lesson, add_section and add_block, not the slide tools."
                 }))
             }
@@ -111,6 +111,15 @@ impl App {
                 let show_menu = bool_arg(a, "show_menu")?;
                 let (subtitle, description) = (text_arg(a, "subtitle")?, text_arg(a, "description")?);
                 let start_button = bool_arg(a, "start_button")?;
+                let (search, sequential, mark_complete) = (bool_arg(a, "search")?, bool_arg(a, "sequential")?, bool_arg(a, "mark_complete")?);
+                let nav_style = match text_arg(a, "nav_style")? {
+                    None => None,
+                    Some(k) => Some(NavStyle::from_key(k.trim()).ok_or_else(|| format!("`nav_style` must be one of {}, not {k:?}.", NavStyle::ALL.map(|s| s.key()).join(", ")))?),
+                };
+                let progress_style = match text_arg(a, "progress_style")? {
+                    None => None,
+                    Some(k) => Some(ProgressStyle::from_key(k.trim()).ok_or_else(|| format!("`progress_style` must be one of {}, not {k:?}.", ProgressStyle::ALL.map(|s| s.key()).join(", ")))?),
+                };
                 let cover_style = match text_arg(a, "cover_style")? {
                     None => None,
                     Some(k) => Some(CoverStyle::from_key(k.trim()).ok_or_else(|| format!("`cover_style` must be one of {}, not {k:?}.", CoverStyle::ALL.map(|s| s.key()).join(", ")))?),
@@ -121,8 +130,8 @@ impl App {
                     None => None, Some("all_viewed") => Some(Completion::AllViewed), Some("checks_passed") => Some(Completion::ChecksPassed), Some("both") => Some(Completion::Both),
                     Some(o) => return Err(format!("`completion` must be all_viewed, checks_passed or both, not {o:?}.")),
                 };
-                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), cover_style.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
-                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, primary_color, secondary_color, pass_mark or completion.".into());
+                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), cover_style.is_some(), search.is_some(), sequential.is_some(), mark_complete.is_some(), nav_style.is_some(), progress_style.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
+                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, nav_style, search, sequential, mark_complete, progress_style, primary_color, secondary_color, pass_mark or completion.".into());
                 }
                 self.snapshot();
                 let p = self.project.as_mut().unwrap();
@@ -132,6 +141,11 @@ impl App {
                 if let Some(v) = show_toc { l.show_toc = v; }
                 if let Some(v) = show_menu { l.show_menu = v; }
                 if let Some(c) = completion { l.completion = c; }
+                if let Some(v) = search { l.nav.search = v; }
+                if let Some(v) = sequential { l.nav.sequential = v; }
+                if let Some(v) = mark_complete { l.nav.mark_complete = v; }
+                if let Some(v) = nav_style { l.nav.style = v; }
+                if let Some(v) = progress_style { l.nav.progress = v; }
                 if primary.is_some() { l.primary = primary; }
                 if secondary.is_some() { l.secondary = secondary; }
                 if subtitle.is_some() || description.is_some() || start_button.is_some() || cover_style.is_some() {

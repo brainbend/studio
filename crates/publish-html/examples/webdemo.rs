@@ -23,10 +23,14 @@ fn main() {
     let l = p.lesson.as_mut().unwrap();
     l.primary = a.get(3).filter(|s| !s.is_empty()).map(|s| hexc(s));
     l.secondary = a.get(4).filter(|s| !s.is_empty()).map(|s| hexc(s));
+    // BB_NAV='{"style":"compact","search":true,...}' and BB_COVER='left_overlay' try the navigation and cover options.
+    if let Ok(v) = std::env::var("BB_NAV") { l.nav = serde_json::from_str(&v).unwrap(); }
+    if let Ok(v) = std::env::var("BB_MENU") { l.show_menu = v == "1"; }
     l.cover = Some(Cover {
         subtitle: "Human factors".into(),
         description: "Why accidents rarely have a single cause, and how layered defences stop most problems before they reach people.".into(),
         image: a.get(2).filter(|f| !f.is_empty()).map(|_| "cover".to_string()),
+        style: std::env::var("BB_COVER").ok().and_then(|k| CoverStyle::from_key(&k)).unwrap_or_default(),
         ..Default::default()
     });
     let sec = |id: &str, title: &str, summary: &str, blocks| Section { id: id.into(), title: title.into(), summary: summary.into(), blocks };

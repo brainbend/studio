@@ -13511,6 +13511,22 @@ mod tests {
     }
 
     #[test]
+    fn gui_the_navigation_options_are_in_project_settings_and_the_ai_can_set_them() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "nav_style": "compact", "search": true, "sequential": true, "mark_complete": true, "progress_style": "circle", "show_menu": true })).unwrap();
+        {
+            let n = &a.lesson_ref().nav;
+            assert_eq!((n.style, n.search, n.sequential, n.mark_complete, n.progress), (brainbend_doc::lesson::NavStyle::Compact, true, true, true, brainbend_doc::lesson::ProgressStyle::Circle));
+        }
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "nav_style": "sideways" })).is_err(), "an unknown style is refused");
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Navigation").is_some(), "the group is in Project Settings");
+    }
+
+    #[test]
     fn shot_list_modes() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
         let mk = |a: App| {
