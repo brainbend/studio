@@ -363,8 +363,10 @@ impl App {
                             p.rect_filled(r, 3.0, fill);
                             p.text(egui::pos2(r.center().x, r.top() + 12.0), egui::Align2::CENTER_CENTER, icon.to_string(), egui::FontId::new(14.0, ribbon::icons()), accent);
                             if !first.is_empty() {
-                                let g = p.layout(short(&first, 40), egui::FontId::proportional(8.0), weak, r.width() - 8.0);
-                                p.galley(egui::pos2(r.left() + 4.0, r.top() + 24.0), g, weak);
+                                let mut job = egui::text::LayoutJob::simple(first.clone(), egui::FontId::proportional(8.0), weak, r.width() - 8.0);
+                                job.wrap.max_rows = 2;
+                                let g = p.layout_job(job);
+                                p.with_clip_rect(r.shrink(1.0)).galley(egui::pos2(r.left() + 4.0, r.top() + 24.0), g, weak);
                             }
                         }
                     });
@@ -499,8 +501,9 @@ impl App {
                 });
                 ui.add_space(12.0);
             }
-            let card_w = 340.0_f32;
-            let per_row = (((w + 16.0) / (card_w + 16.0)).floor() as usize).max(1);
+            // One card to a row, like the page: the sections read from the top down in the order learners meet them.
+            let card_w = (w - 8.0).clamp(340.0, 760.0);
+            let per_row = 1;
             let catalog = BlockKind::catalog();
             let n_sections = lesson.sections.len();
             // The cover first, then the sections, in rows that fit the page and are centered, as the Scene View packs its scenes.
@@ -529,7 +532,7 @@ impl App {
                                         }).response.on_hover_text("Open the cover or turn its banner on or off");
                                     });
                                 });
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(card_w - 26.0, 110.0), egui::Sense::hover());
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(card_w - 26.0, 130.0), egui::Sense::hover());
                                 keep_out.push(rect);
                                 let c = lesson.cover.clone().unwrap_or_default();
                                 let img = c.image.as_deref().and_then(|k| self.texture(ctx, k));
@@ -587,6 +590,8 @@ impl App {
                                             ui.menu_button(egui::RichText::new(ribbon::CARET.to_string()).family(ribbon::icons()), |ui| menu(ui)).response.on_hover_text("Open, rename, move or delete this section");
                                         });
                                     });
+                                    // The summary as it will read on the card of the published page; it is written in the section's tab.
+                                    if !s.summary.trim().is_empty() { ui.label(egui::RichText::new(short(&s.summary, 160)).weak()); }
                                     ui.add_space(4.0);
                                     if s.blocks.is_empty() { ui.weak("No blocks yet."); }
                                     ui.horizontal_wrapped(|ui| {
@@ -609,8 +614,11 @@ impl App {
                                                 p.text(egui::pos2(rect.center().x, rect.top() + 12.0), egui::Align2::CENTER_CENTER, block_icon(&b.kind).to_string(), egui::FontId::new(14.0, ribbon::icons()), accent);
                                                 if !first.is_empty() {
                                                     let weak = ui.visuals().weak_text_color();
-                                                    let g = p.layout(short(&first, 30), egui::FontId::proportional(8.0), weak, rect.width() - 8.0);
-                                                    p.galley(egui::pos2(rect.left() + 4.0, rect.top() + 24.0), g, weak);
+                                                    // At most two lines, cut off with an ellipsis and never drawn outside the tile.
+                                                    let mut job = egui::text::LayoutJob::simple(first.clone(), egui::FontId::proportional(8.0), weak, rect.width() - 8.0);
+                                                    job.wrap.max_rows = 2;
+                                                    let g = p.layout_job(job);
+                                                    p.with_clip_rect(rect.shrink(1.0)).galley(egui::pos2(rect.left() + 4.0, rect.top() + 24.0), g, weak);
                                                 }
                                             }
                                             p.rect_stroke(rect, 3.0, if on { egui::Stroke::new(2.0, accent) } else if resp.hovered() { egui::Stroke::new(1.0, accent) } else { egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color) }, egui::StrokeKind::Inside);
@@ -635,7 +643,7 @@ impl App {
                     }
                 });
             }
-            if ui.button("+ Add section").clicked() { add = true; }
+            ui.horizontal(|ui| { ui.add_space(((w - card_w) / 2.0).max(0.0)); if ui.button("+ Add section").clicked() { add = true; } });
             ui.add_space(24.0);
         });
         if let Some(i) = rename_req.or(rename_dbl) { renaming = Some(i); self.snapshot(); }
