@@ -149,6 +149,11 @@ main{flex:1;min-width:0;outline:0;padding-bottom:clamp(60px,10vw,140px)}
 .wl-mnext-in span{display:block;font-size:.8rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
 .wl-mnext-in strong{display:block;font:700 1.2rem var(--heading-font),Montserrat,Arial,sans-serif}
 
+/* blocks fade in as they scroll into view (the player adds .anim only when it is wanted and motion is allowed) */
+.anim .wl-block{opacity:0;transform:translateY(22px);transition:opacity .55s ease,transform .55s ease}
+.anim .wl-block.in{opacity:1;transform:none}
+@media print{.anim .wl-block{opacity:1;transform:none}}
+
 /* ---- section header styles --------------------------------------------------------------------------- */
 .wl-mh-centered .wl-mhead-in{text-align:center}
 .wl-mh-centered .wl-msummary,.wl-mh-centered .wl-mprog{margin-left:auto;margin-right:auto}

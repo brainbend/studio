@@ -13532,7 +13532,8 @@ mod tests {
         let mut a = App::default();
         a.new_lesson_project(ProjectKind::WebLesson);
         assert_eq!(a.lesson_ref().header_style, brainbend_doc::lesson::HeaderStyle::Band);
-        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": "picture" })).unwrap();
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": "picture", "animate_blocks": true })).unwrap();
+        assert!(a.lesson_ref().animate_blocks);
         assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": "zigzag" })).is_err());
         a.mcp_run_lesson("set_section_picture", &serde_json::json!({ "section": 1, "placeholder": "A team in hard hats" })).unwrap();
         let key = a.lesson_ref().sections[0].image.clone().expect("the section has a header picture");

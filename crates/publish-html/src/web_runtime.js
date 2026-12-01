@@ -208,6 +208,13 @@
   // navigation and progress options: the style of the menu, search, section order, marking sections done, how progress shows
   var N = L.nav || {};
   var seq = !!N.sequential, canMark = !!N.mark_complete;
+  // blocks fade in as they scroll into view (not for a learner who asks for less motion, and not where there is no IntersectionObserver)
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var animate = !!L.animate_blocks && !reduce && 'IntersectionObserver' in window;
+  var ao = animate ? new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); ao.unobserve(e.target); } });
+  }, { threshold: 0.08, rootMargin: '0px 0px -6% 0px' }) : null;
+  if (animate) document.body.classList.add('anim');
   document.body.dataset.progress = N.progress || 'bar';
   view.classList.add('nav-' + (N.style || 'sidebar'));
   // progress as a ring or as a complete / incomplete badge sits beside the bar, and CSS shows the one chosen
@@ -276,6 +283,7 @@
       var node = render(b, flat++);
       var wrap = el('div', 'wl-block wl-k-' + kindOf(b).toLowerCase()); wrap.dataset.bid = b.id; wrap.appendChild(node);
       sec.appendChild(wrap);
+      if (ao) { ao.observe(wrap); wrap.addEventListener('focusin', function () { wrap.classList.add('in'); }); }
       blocks.push({ id: b.id, si: si, bi: bi, key: kindOf(b), data: dataOf(b), node: wrap });
     });
     // a learner who may mark a section complete does it here, after its last block

@@ -1459,6 +1459,9 @@ impl App {
                         });
                     });
                     ui.weak("The title, summary and progress at the top of each section. Picture uses the picture chosen in a section's Properties.");
+                    ui.add_space(4.0);
+                    changed |= ui.checkbox(&mut l.animate_blocks, "Blocks fade in as learners scroll").changed();
+                    ui.weak("Learners who ask their device for less motion see no animation.");
                 }
             });
             crate::ribbon::format_panel::section(ui, "banner", "Cover", false, |ui| {

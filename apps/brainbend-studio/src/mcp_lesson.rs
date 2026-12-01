@@ -83,7 +83,7 @@ impl App {
                 done(json!({
                     "name": p.name, "kind": p.kind.label(), "sections": l.sections.len(), "blocks": l.sections.iter().map(|s| s.blocks.len()).sum::<usize>(),
                     "pass_mark_percent": p.pass_mark, "unsaved_changes": self.dirty, "saved_at": self.path.as_ref().map(|p| p.display().to_string()),
-                    "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "header_style": l.header_style.key(), "navigation": json!({ "on": l.show_menu, "style": l.nav.style.key(), "search": l.nav.search, "sequential": l.nav.sequential, "mark_complete": l.nav.mark_complete, "progress": l.nav.progress.key() }), "completion": l.completion.label(),
+                    "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "header_style": l.header_style.key(), "animate_blocks": l.animate_blocks, "navigation": json!({ "on": l.show_menu, "style": l.nav.style.key(), "search": l.nav.search, "sequential": l.nav.sequential, "mark_complete": l.nav.mark_complete, "progress": l.nav.progress.key() }), "completion": l.completion.label(),
                     "note": "This is a Web Lesson: use get_lesson, add_section and add_block, not the slide tools."
                 }))
             }
@@ -111,6 +111,7 @@ impl App {
                 let show_menu = bool_arg(a, "show_menu")?;
                 let (subtitle, description) = (text_arg(a, "subtitle")?, text_arg(a, "description")?);
                 let start_button = bool_arg(a, "start_button")?;
+                let animate = bool_arg(a, "animate_blocks")?;
                 let header_style = match text_arg(a, "header_style")? {
                     None => None,
                     Some(k) => Some(HeaderStyle::from_key(k.trim()).ok_or_else(|| format!("`header_style` must be one of {}, not {k:?}.", HeaderStyle::ALL.map(|s| s.key()).join(", ")))?),
@@ -134,8 +135,8 @@ impl App {
                     None => None, Some("all_viewed") => Some(Completion::AllViewed), Some("checks_passed") => Some(Completion::ChecksPassed), Some("both") => Some(Completion::Both),
                     Some(o) => return Err(format!("`completion` must be all_viewed, checks_passed or both, not {o:?}.")),
                 };
-                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), header_style.is_some(), cover_style.is_some(), search.is_some(), sequential.is_some(), mark_complete.is_some(), nav_style.is_some(), progress_style.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
-                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, header_style, nav_style, search, sequential, mark_complete, progress_style, primary_color, secondary_color, pass_mark or completion.".into());
+                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), animate.is_some(), header_style.is_some(), cover_style.is_some(), search.is_some(), sequential.is_some(), mark_complete.is_some(), nav_style.is_some(), progress_style.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
+                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, animate_blocks, header_style, nav_style, search, sequential, mark_complete, progress_style, primary_color, secondary_color, pass_mark or completion.".into());
                 }
                 self.snapshot();
                 let p = self.project.as_mut().unwrap();
@@ -146,6 +147,7 @@ impl App {
                 if let Some(v) = show_menu { l.show_menu = v; }
                 if let Some(c) = completion { l.completion = c; }
                 if let Some(v) = header_style { l.header_style = v; }
+                if let Some(v) = animate { l.animate_blocks = v; }
                 if let Some(v) = search { l.nav.search = v; }
                 if let Some(v) = sequential { l.nav.sequential = v; }
                 if let Some(v) = mark_complete { l.nav.mark_complete = v; }

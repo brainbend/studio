@@ -26,6 +26,7 @@ fn main() {
     // BB_NAV='{"style":"compact","search":true,...}' and BB_COVER='left_overlay' try the navigation and cover options.
     if let Ok(v) = std::env::var("BB_NAV") { l.nav = serde_json::from_str(&v).unwrap(); }
     if let Ok(v) = std::env::var("BB_HEADER") { l.header_style = HeaderStyle::from_key(&v).unwrap_or_default(); }
+    if let Ok(v) = std::env::var("BB_ANIM") { l.animate_blocks = v == "1"; }
     if let Ok(v) = std::env::var("BB_MENU") { l.show_menu = v == "1"; }
     l.cover = Some(Cover {
         subtitle: "Human factors".into(),

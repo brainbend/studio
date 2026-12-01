@@ -325,6 +325,9 @@ pub struct WebLesson {
     /// The look of each section's header.
     #[serde(default)]
     pub header_style: HeaderStyle,
+    /// Blocks fade in as they scroll into view. Off for a learner who prefers reduced motion, whatever this says.
+    #[serde(default)]
+    pub animate_blocks: bool,
 }
 
 /// The navigation of a published web lesson. (Whether it shows at all is `WebLesson::show_menu`.)
@@ -408,6 +411,7 @@ impl WebLesson {
             secondary: None,
             nav: Navigation::default(),
             header_style: HeaderStyle::default(),
+            animate_blocks: false,
         }
     }
 
@@ -587,9 +591,10 @@ mod tests {
         let l = WebLesson::starter();
         let mut v = serde_json::to_value(&l).unwrap();
         v.as_object_mut().unwrap().remove("header_style");
+        v.as_object_mut().unwrap().remove("animate_blocks");
         v["sections"][0].as_object_mut().unwrap().remove("image");
         let back: WebLesson = serde_json::from_value(v).unwrap();
-        assert_eq!((back.header_style, back.sections[0].image.clone()), (HeaderStyle::Band, None));
+        assert_eq!((back.header_style, back.sections[0].image.clone(), back.animate_blocks), (HeaderStyle::Band, None, false));
         for st in HeaderStyle::ALL { assert_eq!(HeaderStyle::from_key(st.key()), Some(st)); assert_eq!(HeaderStyle::from_key(st.label()), Some(st)); }
     }
 
