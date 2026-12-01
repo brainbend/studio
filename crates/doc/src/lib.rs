@@ -2185,6 +2185,7 @@ impl Project {
         out.extend(self.resources.iter().filter_map(|r| r.asset.as_deref()));
         if let Some(l) = &self.lesson {
             for (_, _, b) in l.blocks() { out.extend(b.kind.assets()); }
+            for sec in &l.sections { if let Some(a) = sec.image.as_deref() { out.insert(a); } }
             if let Some(a) = l.cover.as_ref().and_then(|c| c.image.as_deref()) { out.insert(a); }
             if let Some(a) = l.cover.as_ref().and_then(|c| c.logo.as_deref()) { out.insert(a); }
         }

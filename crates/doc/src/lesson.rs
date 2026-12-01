@@ -204,6 +204,34 @@ pub struct Section {
     #[serde(default)]
     pub summary: String,
     pub blocks: Vec<Block>,
+    /// A picture for the section's header, used by the Picture header style.
+    #[serde(default)]
+    pub image: Option<String>,
+}
+
+/// How each section's header (its title, summary and progress) looks.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeaderStyle {
+    /// Left-aligned on a soft band.
+    #[default]
+    Band,
+    /// Centered on a soft band.
+    Centered,
+    /// White text on the lesson's dark color.
+    Bold,
+    /// White text over the section's picture (the dark color when it has none).
+    Picture,
+    /// Just the title, with a rule under it, on the page itself.
+    Minimal,
+}
+
+impl HeaderStyle {
+    pub const ALL: [HeaderStyle; 5] = [Self::Band, Self::Centered, Self::Bold, Self::Picture, Self::Minimal];
+    pub fn label(self) -> &'static str { match self { Self::Band => "Band", Self::Centered => "Centered band", Self::Bold => "Bold (dark)", Self::Picture => "Picture", Self::Minimal => "Minimal" } }
+    pub fn key(self) -> &'static str { match self { Self::Band => "band", Self::Centered => "centered", Self::Bold => "bold", Self::Picture => "picture", Self::Minimal => "minimal" } }
+    pub fn from_key(k: &str) -> Option<HeaderStyle> { Self::ALL.into_iter().find(|s| s.key() == k || s.label().eq_ignore_ascii_case(k)) }
 }
 
 /// The title banner at the top of the lesson.
@@ -294,6 +322,9 @@ pub struct WebLesson {
     /// How learners move between sections and how their progress shows.
     #[serde(default)]
     pub nav: Navigation,
+    /// The look of each section's header.
+    #[serde(default)]
+    pub header_style: HeaderStyle,
 }
 
 /// The navigation of a published web lesson. (Whether it shows at all is `WebLesson::show_menu`.)
@@ -367,6 +398,7 @@ impl WebLesson {
                     Block { id: "block-1".into(), kind: BlockKind::Heading { text: "Why this matters".into(), level: 2 } },
                     Block { id: "block-2".into(), kind: BlockKind::Text { text: "Tell learners what this lesson covers and why it matters.".into() } },
                 ],
+                image: None,
             }],
             completion: Completion::default(),
             show_menu: true,
@@ -375,6 +407,7 @@ impl WebLesson {
             primary: None,
             secondary: None,
             nav: Navigation::default(),
+            header_style: HeaderStyle::default(),
         }
     }
 
@@ -548,6 +581,17 @@ pub fn markdown_hint() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lesson_saved_before_header_styles_keeps_its_band() {
+        let l = WebLesson::starter();
+        let mut v = serde_json::to_value(&l).unwrap();
+        v.as_object_mut().unwrap().remove("header_style");
+        v["sections"][0].as_object_mut().unwrap().remove("image");
+        let back: WebLesson = serde_json::from_value(v).unwrap();
+        assert_eq!((back.header_style, back.sections[0].image.clone()), (HeaderStyle::Band, None));
+        for st in HeaderStyle::ALL { assert_eq!(HeaderStyle::from_key(st.key()), Some(st)); assert_eq!(HeaderStyle::from_key(st.label()), Some(st)); }
+    }
 
     #[test]
     fn a_lesson_saved_before_navigation_options_keeps_its_sidebar_and_bar() {

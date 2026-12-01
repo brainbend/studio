@@ -25,6 +25,7 @@ fn main() {
     l.secondary = a.get(4).filter(|s| !s.is_empty()).map(|s| hexc(s));
     // BB_NAV='{"style":"compact","search":true,...}' and BB_COVER='left_overlay' try the navigation and cover options.
     if let Ok(v) = std::env::var("BB_NAV") { l.nav = serde_json::from_str(&v).unwrap(); }
+    if let Ok(v) = std::env::var("BB_HEADER") { l.header_style = HeaderStyle::from_key(&v).unwrap_or_default(); }
     if let Ok(v) = std::env::var("BB_MENU") { l.show_menu = v == "1"; }
     l.cover = Some(Cover {
         subtitle: "Human factors".into(),
@@ -33,7 +34,7 @@ fn main() {
         style: std::env::var("BB_COVER").ok().and_then(|k| CoverStyle::from_key(&k)).unwrap_or_default(),
         ..Default::default()
     });
-    let sec = |id: &str, title: &str, summary: &str, blocks| Section { id: id.into(), title: title.into(), summary: summary.into(), blocks };
+    let sec = |id: &str, title: &str, summary: &str, blocks| Section { id: id.into(), title: title.into(), summary: summary.into(), blocks, image: None };
     l.sections = vec![
         sec("s1", "Why accidents happen", "Active failures, latent conditions and why blaming one person misses the point.", vec![
             b("h1", BlockKind::Heading { text: "Rarely one cause".into(), level: 2 }),
@@ -56,5 +57,6 @@ fn main() {
             b("end", BlockKind::Text { text: "Thanks for completing the lesson.".into() }),
         ]),
     ];
+    if p.assets.contains_key("cover") { for sec in &mut p.lesson.as_mut().unwrap().sections { sec.image = Some("cover".into()); } }
     brainbend_publish_html::export(&p, std::path::Path::new(&a[0])).unwrap();
 }

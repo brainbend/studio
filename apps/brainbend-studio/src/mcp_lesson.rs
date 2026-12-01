@@ -83,7 +83,7 @@ impl App {
                 done(json!({
                     "name": p.name, "kind": p.kind.label(), "sections": l.sections.len(), "blocks": l.sections.iter().map(|s| s.blocks.len()).sum::<usize>(),
                     "pass_mark_percent": p.pass_mark, "unsaved_changes": self.dirty, "saved_at": self.path.as_ref().map(|p| p.display().to_string()),
-                    "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "navigation": json!({ "on": l.show_menu, "style": l.nav.style.key(), "search": l.nav.search, "sequential": l.nav.sequential, "mark_complete": l.nav.mark_complete, "progress": l.nav.progress.key() }), "completion": l.completion.label(),
+                    "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "header_style": l.header_style.key(), "navigation": json!({ "on": l.show_menu, "style": l.nav.style.key(), "search": l.nav.search, "sequential": l.nav.sequential, "mark_complete": l.nav.mark_complete, "progress": l.nav.progress.key() }), "completion": l.completion.label(),
                     "note": "This is a Web Lesson: use get_lesson, add_section and add_block, not the slide tools."
                 }))
             }
@@ -111,6 +111,10 @@ impl App {
                 let show_menu = bool_arg(a, "show_menu")?;
                 let (subtitle, description) = (text_arg(a, "subtitle")?, text_arg(a, "description")?);
                 let start_button = bool_arg(a, "start_button")?;
+                let header_style = match text_arg(a, "header_style")? {
+                    None => None,
+                    Some(k) => Some(HeaderStyle::from_key(k.trim()).ok_or_else(|| format!("`header_style` must be one of {}, not {k:?}.", HeaderStyle::ALL.map(|s| s.key()).join(", ")))?),
+                };
                 let (search, sequential, mark_complete) = (bool_arg(a, "search")?, bool_arg(a, "sequential")?, bool_arg(a, "mark_complete")?);
                 let nav_style = match text_arg(a, "nav_style")? {
                     None => None,
@@ -130,8 +134,8 @@ impl App {
                     None => None, Some("all_viewed") => Some(Completion::AllViewed), Some("checks_passed") => Some(Completion::ChecksPassed), Some("both") => Some(Completion::Both),
                     Some(o) => return Err(format!("`completion` must be all_viewed, checks_passed or both, not {o:?}.")),
                 };
-                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), cover_style.is_some(), search.is_some(), sequential.is_some(), mark_complete.is_some(), nav_style.is_some(), progress_style.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
-                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, nav_style, search, sequential, mark_complete, progress_style, primary_color, secondary_color, pass_mark or completion.".into());
+                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), header_style.is_some(), cover_style.is_some(), search.is_some(), sequential.is_some(), mark_complete.is_some(), nav_style.is_some(), progress_style.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
+                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, header_style, nav_style, search, sequential, mark_complete, progress_style, primary_color, secondary_color, pass_mark or completion.".into());
                 }
                 self.snapshot();
                 let p = self.project.as_mut().unwrap();
@@ -141,6 +145,7 @@ impl App {
                 if let Some(v) = show_toc { l.show_toc = v; }
                 if let Some(v) = show_menu { l.show_menu = v; }
                 if let Some(c) = completion { l.completion = c; }
+                if let Some(v) = header_style { l.header_style = v; }
                 if let Some(v) = search { l.nav.search = v; }
                 if let Some(v) = sequential { l.nav.sequential = v; }
                 if let Some(v) = mark_complete { l.nav.mark_complete = v; }
@@ -164,7 +169,7 @@ impl App {
                 let at = match a.get("after") { None | Some(Value::Null) => count, Some(_) => section_arg(a, "after", count)? + 1 };
                 let id = self.new_id("section");
                 self.snapshot();
-                self.lesson_mut().sections.insert(at, Section { id: id.clone(), title: title.trim().to_string(), summary, blocks: vec![] });
+                self.lesson_mut().sections.insert(at, Section { id: id.clone(), title: title.trim().to_string(), summary, blocks: vec![], image: None });
                 self.lesson_shown(at, None);
                 self.status = format!("AI tool: added section {}", at + 1);
                 done(json!({ "number": at + 1, "id": id, "title": title.trim() }))
@@ -269,6 +274,18 @@ impl App {
                 self.toc_pick = web_tabs::TocPick::Nothing;
                 self.status = "AI tool: set the banner picture".into();
                 done(json!({ "banner_picture": "set", "picture_pixels": [pic.w, pic.h], "credit": credit }))
+            }
+            "set_section_picture" => {
+                let i = section_arg(a, "section", count)?;
+                let (pic, name, credit) = self.lesson_picture(a)?;
+                let key = self.new_id("asset");
+                self.snapshot();
+                let p = self.project.as_mut().unwrap();
+                p.assets.insert(key.clone(), brainbend_doc::Asset { name, mime: pic.mime.into(), bytes: pic.bytes, file: None });
+                p.lesson.as_mut().unwrap().sections[i].image = Some(key);
+                self.lesson_shown(i, None);
+                self.status = format!("AI tool: set the header picture of section {}", i + 1);
+                done(json!({ "section": i + 1, "header_picture": "set", "shown_when": "the lesson's header_style is picture", "picture_pixels": [pic.w, pic.h], "credit": credit }))
             }
             // The slide tools: say what to use instead.
             other => Err(format!("{other} works on slides, and this is a Web Lesson. Use get_lesson to see it, add_section and add_block to build it, update_section and update_block to change it (read and patch work on any part of the file).")),
@@ -418,5 +435,5 @@ fn download_media(url: &str, video: bool) -> Result<std::path::PathBuf, String> 
 
 /// The tools of a Web Lesson, by name.
 pub(super) fn is_lesson_tool(name: &str) -> bool {
-    matches!(name, "add_picture" | "add_video" | "add_audio" | "set_banner_picture" | "get_project" | "get_lesson" | "block_kinds" | "set_lesson" | "add_section" | "update_section" | "move_section" | "delete_section" | "add_block" | "update_block" | "move_block" | "delete_block")
+    matches!(name, "add_picture" | "add_video" | "add_audio" | "set_banner_picture" | "set_section_picture" | "get_project" | "get_lesson" | "block_kinds" | "set_lesson" | "add_section" | "update_section" | "move_section" | "delete_section" | "add_block" | "update_block" | "move_block" | "delete_block")
 }

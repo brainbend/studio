@@ -261,7 +261,9 @@
   L.sections.forEach(function (s, si) {
     lastHeading = 1;   // the module title is the h1
     var sec = el('section', 'wl-section'); sec.id = 'sec-' + si; sec.hidden = true;
-    var head = el('header', 'wl-mhead'), hin = el('div', 'wl-mhead-in');
+    var hs = L.header_style || 'band';
+    var head = el('header', 'wl-mhead wl-mh-' + hs + (hs === 'bold' || hs === 'picture' ? ' wl-mh-dark' : '')), hin = el('div', 'wl-mhead-in');
+    if (hs === 'picture' && s.image && url(s.image)) { head.style.backgroundImage = 'url("' + url(s.image) + '")'; head.classList.add('has-img'); }
     if (!single) hin.appendChild(el('p', 'wl-eyebrow', 'Module ' + (si + 1) + ' of ' + L.sections.length));
     var h = el('h1', 'wl-section-title', s.title); h.id = 'sec-title-' + si; h.tabIndex = -1;
     sec.setAttribute('aria-labelledby', h.id); hin.appendChild(h);

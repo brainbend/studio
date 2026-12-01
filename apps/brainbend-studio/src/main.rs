@@ -13527,6 +13527,44 @@ mod tests {
     }
 
     #[test]
+    fn gui_section_header_styles_are_set_in_project_settings_and_by_the_ai_and_a_section_can_have_a_picture() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        assert_eq!(a.lesson_ref().header_style, brainbend_doc::lesson::HeaderStyle::Band);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": "picture" })).unwrap();
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": "zigzag" })).is_err());
+        a.mcp_run_lesson("set_section_picture", &serde_json::json!({ "section": 1, "placeholder": "A team in hard hats" })).unwrap();
+        let key = a.lesson_ref().sections[0].image.clone().expect("the section has a header picture");
+        assert!(a.project.as_ref().unwrap().referenced_assets().contains(key.as_str()), "the picture is kept when saving");
+        let mut fresh = App::default();
+        fresh.new_lesson_project(ProjectKind::WebLesson);
+        let mut hf = harness(fresh);
+        hf.run_steps(4);
+        assert!(hf.query_by_label("Sections").is_some(), "the group is in Project Settings");
+        let mut h = harness(a);
+        h.run_steps(2);
+        h.state_mut().undo();
+        h.run_steps(2);
+        assert!(h.state().lesson_ref().sections[0].image.is_none(), "undo takes the picture back");
+    }
+
+    #[test]
+    fn shot_web_header_styles() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        for st in brainbend_doc::lesson::HeaderStyle::ALL {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.web_open_section(0);
+            a.mcp_run_lesson("set_section_picture", &serde_json::json!({ "section": 1, "placeholder": "A team in hard hats", "shape": "wide" })).unwrap();
+            a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": st.key() })).unwrap();
+            let mut h = harness(a);
+            h.run_steps(6);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("header-{}.png", st.key()))).unwrap();
+        }
+    }
+
+    #[test]
     fn shot_list_modes() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
         let mk = |a: App| {

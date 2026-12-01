@@ -12,6 +12,7 @@ enum LessonAsset {
     Audio,
     CoverImage,
     CoverLogo,
+    SectionImage,
     QuestionImage,
     QuestionAudio,
 }
@@ -171,7 +172,7 @@ impl App {
         let l = self.lesson_mut();
         let n = l.sections.len() + 1;
         let at = (sec + 1).min(l.sections.len());
-        l.sections.insert(at, Section { id, title: format!("Section {n}"), summary: String::new(), blocks: vec![] });
+        l.sections.insert(at, Section { id, title: format!("Section {n}"), summary: String::new(), blocks: vec![], image: None });
         self.sec = at;
         self.blk = None;
     }
@@ -623,6 +624,8 @@ impl App {
         let shown = self.sec.min(lesson.sections.len().saturating_sub(1));
         let Some(original) = lesson.sections.get(shown).cloned() else { return };
         let mut s = original.clone();
+        let header = lesson.header_style;
+        let header_tex = if header == HeaderStyle::Picture { s.image.as_deref().and_then(|k| self.texture(ctx, k)) } else { None };
         let before = Snap::of(self.project.as_ref().unwrap());
         let mut pick: Option<(usize, Option<usize>)> = None;
         // What a block's right-click menu asked for: (section, block, 0 move up, 1 move down, 2 duplicate, 3 delete).
@@ -635,24 +638,53 @@ impl App {
             ui.visuals_mut().hyperlink_color = lk.accent_text;
             ui.visuals_mut().selection.bg_fill = lk.accent.gamma_multiply(0.45);
             let avail = ui.available_width();
-            // The title band: the section's title and summary on a soft ground, as at the top of a module page.
+            // The header, in the style chosen for the lesson: the section's title and summary on a band, on the dark color, over a picture, or bare.
             let band = ui.painter().add(egui::Shape::Noop);
             let top = ui.cursor().top();
             let colw = (avail - 40.0).clamp(120.0, 800.0);
             let pad = ((avail - colw) / 2.0).max(0.0);
+            let dark_header = matches!(header, HeaderStyle::Bold | HeaderStyle::Picture);
+            let (title_c, summary_c) = if dark_header { (egui::Color32::WHITE, egui::Color32::WHITE.gamma_multiply(0.85)) } else { (lk.text, lk.muted) };
+            let center = header == HeaderStyle::Centered;
+            let tall = header == HeaderStyle::Picture;
             ui.horizontal_top(|ui| {
                 ui.add_space(pad);
                 ui.vertical(|ui| {
                     ui.set_width(colw);
-                    ui.add_space(36.0);
-                    styled_edit(ui, egui::Id::new(("lp-title", &s.id)), &mut s.title, 38.0, lk.text, true, false, "Section title", lk.muted, false, false);
-                    styled_edit(ui, egui::Id::new(("lp-summary", &s.id)), &mut s.summary, 18.0, lk.muted, false, false, "A sentence or two about this section", lk.muted, false, true);
-                    ui.add_space(32.0);
+                    ui.add_space(if tall { 84.0 } else { 36.0 });
+                    styled_edit(ui, egui::Id::new(("lp-title", &s.id)), &mut s.title, 38.0, title_c, true, false, "Section title", summary_c, center, false);
+                    if header == HeaderStyle::Minimal {
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(64.0, 5.0), egui::Sense::hover());
+                        ui.painter().rect_filled(r, 3.0, lk.accent);
+                        ui.add_space(6.0);
+                    }
+                    styled_edit(ui, egui::Id::new(("lp-summary", &s.id)), &mut s.summary, 18.0, summary_c, false, false, "A sentence or two about this section", summary_c, center, true);
+                    ui.add_space(if header == HeaderStyle::Minimal { 8.0 } else { 32.0 });
                 });
             });
             let bottom = ui.cursor().top();
             let band_rect = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), top), egui::pos2(ui.max_rect().left() + avail, bottom));
-            ui.painter().set(band, egui::Shape::Vec(vec![egui::Shape::rect_filled(band_rect, 0.0, lk.soft), egui::Shape::line_segment([band_rect.left_bottom(), band_rect.right_bottom()], egui::Stroke::new(1.0, lk.line))]));
+            let shapes = match header {
+                HeaderStyle::Band | HeaderStyle::Centered => vec![egui::Shape::rect_filled(band_rect, 0.0, lk.soft), egui::Shape::line_segment([band_rect.left_bottom(), band_rect.right_bottom()], egui::Stroke::new(1.0, lk.line))],
+                HeaderStyle::Minimal => vec![],
+                HeaderStyle::Bold | HeaderStyle::Picture => {
+                    let (a, b) = (lk.dark, mixc(lk.dark, lk.accent, 0.72));
+                    let mut m = egui::epaint::Mesh::default();
+                    m.colored_vertex(band_rect.left_top(), a); m.colored_vertex(band_rect.right_top(), mixc(a, b, 0.5)); m.colored_vertex(band_rect.right_bottom(), b); m.colored_vertex(band_rect.left_bottom(), mixc(a, b, 0.5));
+                    m.add_triangle(0, 1, 2); m.add_triangle(0, 2, 3);
+                    let mut v = vec![egui::Shape::mesh(m)];
+                    if let Some(t) = header_tex.as_ref() {
+                        let [tw, th] = t.size().map(|x| x as f32);
+                        let k = (band_rect.width() / tw).max(band_rect.height() / th);
+                        let (fw, fh) = (band_rect.width() / (tw * k), band_rect.height() / (th * k));
+                        let uv = egui::Rect::from_min_max(egui::pos2((1.0 - fw) / 2.0, (1.0 - fh) / 2.0), egui::pos2((1.0 + fw) / 2.0, (1.0 + fh) / 2.0));
+                        v.push(egui::Shape::image(t.id(), band_rect, uv, egui::Color32::WHITE));
+                        v.push(egui::Shape::rect_filled(band_rect, 0.0, egui::Color32::from_black_alpha(130)));
+                    }
+                    v
+                }
+            };
+            ui.painter().set(band, egui::Shape::Vec(shapes));
             if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(band_rect) { pick = Some((shown, None)); }
             ui.add_space(32.0);
             let count = s.blocks.len();
@@ -1272,6 +1304,11 @@ impl App {
                     ui.strong(format!("Section {}", sec + 1));
                     ui.add_space(4.0);
                     ui.weak("Write the title and summary at the top of the page.");
+                    self::sec(ui, "header-picture", "Header picture", false, |ui| {
+                        asset_row(ui, "Picture", s.image.as_deref(), &names, &mut want, LessonAsset::SectionImage, "Choose picture…");
+                        if s.image.is_some() && ui.small_button("Remove").clicked() { s.image = None; changed = true; }
+                        ui.weak("Shown behind the title when the lesson's section header style is Picture.");
+                    });
                     self::sec(ui, "arrange", "Arrange", false, |ui| {
                         ui.horizontal(|ui| {
                             if ui.add_enabled(sec > 0, egui::Button::new("Move up")).clicked() { section_action = Some(0); }
@@ -1310,7 +1347,7 @@ impl App {
     /// Ask for a file and store it in the selected block (or the cover).
     fn pick_lesson_asset(&mut self, w: LessonAsset) {
         let key = match w {
-            LessonAsset::Image | LessonAsset::CoverImage | LessonAsset::CoverLogo | LessonAsset::QuestionImage => self.load_image_asset().map(|(k, _, _, _)| k),
+            LessonAsset::Image | LessonAsset::CoverImage | LessonAsset::CoverLogo | LessonAsset::SectionImage | LessonAsset::QuestionImage => self.load_image_asset().map(|(k, _, _, _)| k),
             LessonAsset::Video => self.load_media(&["mp4", "m4v", "webm"], "Video").map(|(k, _)| k),
             LessonAsset::Captions => self.load_media(&["vtt"], "Captions").map(|(k, _)| k),
             LessonAsset::Audio | LessonAsset::QuestionAudio => self.load_media(&["mp3", "wav", "ogg", "m4a"], "Audio").map(|(k, _)| k),
@@ -1319,6 +1356,10 @@ impl App {
         self.snapshot();
         let (sec, blk) = (self.sec, self.blk);
         let l = self.lesson_mut();
+        if w == LessonAsset::SectionImage {
+            if let Some(sec) = l.sections.get_mut(sec) { sec.image = Some(key); }
+            return;
+        }
         if matches!(w, LessonAsset::CoverImage | LessonAsset::CoverLogo) {
             if let Some(c) = l.cover.as_mut() { if w == LessonAsset::CoverLogo { c.logo = Some(key); } else { c.image = Some(key); } }
             return;
@@ -1407,6 +1448,17 @@ impl App {
                             for st in ProgressStyle::ALL { if ui.selectable_label(l.nav.progress == st, st.label()).clicked() { l.nav.progress = st; changed = true; } }
                         });
                     });
+                }
+            });
+            crate::ribbon::format_panel::section(ui, "sections", "Sections", false, |ui| {
+                if let Some(l) = p.lesson.as_mut() {
+                    ui.horizontal(|ui| {
+                        ui.label("Header style");
+                        combo("header-style").selected_text(l.header_style.label()).show_ui(ui, |ui| {
+                            for st in HeaderStyle::ALL { if ui.selectable_label(l.header_style == st, st.label()).clicked() { l.header_style = st; changed = true; } }
+                        });
+                    });
+                    ui.weak("The title, summary and progress at the top of each section. Picture uses the picture chosen in a section's Properties.");
                 }
             });
             crate::ribbon::format_panel::section(ui, "banner", "Cover", false, |ui| {
