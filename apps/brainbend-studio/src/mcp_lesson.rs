@@ -83,7 +83,7 @@ impl App {
                 done(json!({
                     "name": p.name, "kind": p.kind.label(), "sections": l.sections.len(), "blocks": l.sections.iter().map(|s| s.blocks.len()).sum::<usize>(),
                     "pass_mark_percent": p.pass_mark, "unsaved_changes": self.dirty, "saved_at": self.path.as_ref().map(|p| p.display().to_string()),
-                    "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "header_style": l.header_style.key(), "animate_blocks": l.animate_blocks, "navigation": json!({ "on": l.show_menu, "style": l.nav.style.key(), "search": l.nav.search, "sequential": l.nav.sequential, "mark_complete": l.nav.mark_complete, "progress": l.nav.progress.key() }), "completion": l.completion.label(),
+                    "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "fonts": json!({ "headings": p.theme.heading_font, "content": p.theme.body_font }), "has_logo": l.logo.is_some(), "header_style": l.header_style.key(), "animate_blocks": l.animate_blocks, "navigation": json!({ "on": l.show_menu, "style": l.nav.style.key(), "search": l.nav.search, "sequential": l.nav.sequential, "mark_complete": l.nav.mark_complete, "progress": l.nav.progress.key() }), "completion": l.completion.label(),
                     "note": "This is a Web Lesson: use get_lesson, add_section and add_block, not the slide tools."
                 }))
             }
@@ -112,6 +112,7 @@ impl App {
                 let (subtitle, description) = (text_arg(a, "subtitle")?, text_arg(a, "description")?);
                 let start_button = bool_arg(a, "start_button")?;
                 let animate = bool_arg(a, "animate_blocks")?;
+                let (heading_font, body_font) = (super::mcp_design::font_arg(a, "heading_font")?, super::mcp_design::font_arg(a, "body_font")?);
                 let header_style = match text_arg(a, "header_style")? {
                     None => None,
                     Some(k) => Some(HeaderStyle::from_key(k.trim()).ok_or_else(|| format!("`header_style` must be one of {}, not {k:?}.", HeaderStyle::ALL.map(|s| s.key()).join(", ")))?),
@@ -135,13 +136,19 @@ impl App {
                     None => None, Some("all_viewed") => Some(Completion::AllViewed), Some("checks_passed") => Some(Completion::ChecksPassed), Some("both") => Some(Completion::Both),
                     Some(o) => return Err(format!("`completion` must be all_viewed, checks_passed or both, not {o:?}.")),
                 };
-                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), animate.is_some(), header_style.is_some(), cover_style.is_some(), search.is_some(), sequential.is_some(), mark_complete.is_some(), nav_style.is_some(), progress_style.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
-                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, animate_blocks, header_style, nav_style, search, sequential, mark_complete, progress_style, primary_color, secondary_color, pass_mark or completion.".into());
+                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), animate.is_some(), heading_font.is_some(), body_font.is_some(), header_style.is_some(), cover_style.is_some(), search.is_some(), sequential.is_some(), mark_complete.is_some(), nav_style.is_some(), progress_style.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
+                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, animate_blocks, heading_font, body_font, header_style, nav_style, search, sequential, mark_complete, progress_style, primary_color, secondary_color, pass_mark or completion.".into());
                 }
                 self.snapshot();
                 let p = self.project.as_mut().unwrap();
                 if let Some(t) = title.filter(|t| !t.trim().is_empty()) { p.name = t.trim().to_string(); }
                 if let Some(n) = pass { p.pass_mark = n.round() as u32; }
+                if heading_font.is_some() || body_font.is_some() {
+                    let mut t = p.theme.clone();
+                    if let Some(f) = heading_font { t.heading_font = f; }
+                    if let Some(f) = body_font { t.body_font = f; }
+                    p.set_theme(t.named());
+                }
                 let l = p.lesson.as_mut().unwrap();
                 if let Some(v) = show_toc { l.show_toc = v; }
                 if let Some(v) = show_menu { l.show_menu = v; }
@@ -276,6 +283,16 @@ impl App {
                 self.toc_pick = web_tabs::TocPick::Nothing;
                 self.status = "AI tool: set the banner picture".into();
                 done(json!({ "banner_picture": "set", "picture_pixels": [pic.w, pic.h], "credit": credit }))
+            }
+            "set_logo" => {
+                let (pic, name, credit) = self.lesson_picture(a)?;
+                let key = self.new_id("asset");
+                self.snapshot();
+                let p = self.project.as_mut().unwrap();
+                p.assets.insert(key.clone(), brainbend_doc::Asset { name, mime: pic.mime.into(), bytes: pic.bytes, file: None });
+                p.lesson.as_mut().unwrap().logo = Some(key);
+                self.status = "AI tool: set the logo".into();
+                done(json!({ "logo": "set", "picture_pixels": [pic.w, pic.h], "credit": credit }))
             }
             "set_section_picture" => {
                 let i = section_arg(a, "section", count)?;
@@ -437,5 +454,5 @@ fn download_media(url: &str, video: bool) -> Result<std::path::PathBuf, String> 
 
 /// The tools of a Web Lesson, by name.
 pub(super) fn is_lesson_tool(name: &str) -> bool {
-    matches!(name, "add_picture" | "add_video" | "add_audio" | "set_banner_picture" | "set_section_picture" | "get_project" | "get_lesson" | "block_kinds" | "set_lesson" | "add_section" | "update_section" | "move_section" | "delete_section" | "add_block" | "update_block" | "move_block" | "delete_block")
+    matches!(name, "add_picture" | "add_video" | "add_audio" | "set_banner_picture" | "set_section_picture" | "set_logo" | "get_project" | "get_lesson" | "block_kinds" | "set_lesson" | "add_section" | "update_section" | "move_section" | "delete_section" | "add_block" | "update_block" | "move_block" | "delete_block")
 }

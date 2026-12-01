@@ -27,6 +27,10 @@ fn main() {
     if let Ok(v) = std::env::var("BB_NAV") { l.nav = serde_json::from_str(&v).unwrap(); }
     if let Ok(v) = std::env::var("BB_HEADER") { l.header_style = HeaderStyle::from_key(&v).unwrap_or_default(); }
     if let Ok(v) = std::env::var("BB_ANIM") { l.animate_blocks = v == "1"; }
+    if std::env::var("BB_LOGO").is_ok() { l.logo = Some("cover".into()); }
+    if let Ok(v) = std::env::var("BB_HEADING_FONT") { p.theme.heading_font = v; }
+    if let Ok(v) = std::env::var("BB_BODY_FONT") { p.theme.body_font = v; }
+    let l = p.lesson.as_mut().unwrap();
     if let Ok(v) = std::env::var("BB_MENU") { l.show_menu = v == "1"; }
     l.cover = Some(Cover {
         subtitle: "Human factors".into(),

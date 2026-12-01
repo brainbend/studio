@@ -246,8 +246,8 @@ pub struct Cover {
     /// How the title page is laid out.
     #[serde(default)]
     pub style: CoverStyle,
-    /// A small logo above the title.
-    #[serde(default)]
+    /// Where the logo was kept before it became the lesson's own (`WebLesson::logo`). Read from old files, never written.
+    #[serde(default, skip_serializing)]
     pub logo: Option<String>,
     /// A Start / Continue button on the title page. Off, learners choose the section they want from its card.
     #[serde(default = "default_true")]
@@ -328,6 +328,9 @@ pub struct WebLesson {
     /// Blocks fade in as they scroll into view. Off for a learner who prefers reduced motion, whatever this says.
     #[serde(default)]
     pub animate_blocks: bool,
+    /// The lesson's logo: on the title page and in the bar at the top of each section.
+    #[serde(default)]
+    pub logo: Option<String>,
 }
 
 /// The navigation of a published web lesson. (Whether it shows at all is `WebLesson::show_menu`.)
@@ -390,6 +393,13 @@ impl ProgressStyle {
 }
 
 impl WebLesson {
+    /// Bring an older file up to date: a logo kept on the cover becomes the lesson's.
+    pub fn migrate(&mut self) {
+        if let Some(c) = self.cover.as_mut() {
+            if let Some(l) = c.logo.take() { if self.logo.is_none() { self.logo = Some(l); } }
+        }
+    }
+
     /// A starter lesson: one section with a heading and a paragraph.
     pub fn starter() -> Self {
         WebLesson {
@@ -412,6 +422,7 @@ impl WebLesson {
             nav: Navigation::default(),
             header_style: HeaderStyle::default(),
             animate_blocks: false,
+            logo: None,
         }
     }
 
@@ -614,6 +625,10 @@ mod tests {
     fn a_cover_saved_before_styles_looks_as_it_did_and_every_style_has_a_name() {
         let c: Cover = serde_json::from_str(r#"{"subtitle":"a","description":"b","image":null}"#).unwrap();
         assert_eq!((c.style, c.start_button, c.logo.is_none()), (CoverStyle::SplitRight, true, true));
+        let mut l = WebLesson::starter();
+        l.cover = Some(Cover { logo: Some("mark".into()), ..Default::default() });
+        l.migrate();
+        assert_eq!((l.logo.as_deref(), l.cover.unwrap().logo), (Some("mark"), None), "a logo kept on the cover becomes the lesson's");
         for st in CoverStyle::ALL {
             assert_eq!(CoverStyle::from_key(st.key()), Some(st));
             assert_eq!(CoverStyle::from_key(st.label()), Some(st));

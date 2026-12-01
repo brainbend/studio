@@ -29,7 +29,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visi
 .wl-hero{background:var(--hero);color:var(--on-dark);position:relative;overflow:hidden;min-height:min(78vh,820px);min-height:min(78svh,820px);display:flex;align-items:center}
 .wl-hero::before{content:"";position:absolute;right:-12%;top:-30%;width:60vmax;height:60vmax;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--accent2) 55%,transparent),transparent 65%);opacity:.5;pointer-events:none}
 .wl-hero-in{position:relative;width:100%;max-width:1240px;margin:0 auto;padding:clamp(48px,9vw,120px) clamp(20px,5vw,64px);display:grid;grid-template-columns:minmax(0,1fr);gap:clamp(28px,5vw,64px);align-items:center}
-.wl-hero-in:has(img:not([hidden])){grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr)}
+.wl-hero-in:has(#hero-img:not([hidden])){grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr)}
 .wl-eyebrow{margin:0 0 1em;font-weight:700;font-size:.85rem;letter-spacing:.14em;text-transform:uppercase;color:var(--accent-text)}
 .wl-hero .wl-eyebrow{color:var(--eyebrow)}
 .wl-hero h1{font-size:clamp(2.2rem,1rem + 5.2vw,4.6rem);line-height:1.05;margin:0 0 .4em;outline:0;letter-spacing:-.01em}
@@ -59,8 +59,9 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visi
 .wl-done h2{margin:0 0 .2em;font-size:1.5rem}.wl-done p{margin:0}.wl-done p:empty{display:none}
 
 /* cover layouts: the default (split right) is the grid above; the others change where the text and picture sit */
-.wl-hero-logo{display:block;max-height:56px;max-width:220px;object-fit:contain;margin:0 0 1.4em}
+.wl-hero .wl-hero-logo{display:block;width:auto;height:auto;max-height:56px;max-width:220px;object-fit:contain;margin:0 0 1.4em;border-radius:0;box-shadow:none}
 .wl-hero-actions.no-start{display:none}
+.wl-top-logo{flex:none;height:32px;max-width:150px;object-fit:contain}
 .wl-cover-centered .wl-hero-in,.wl-cover-left .wl-hero-in,.wl-cover-centered-overlay .wl-hero-in,.wl-cover-left-overlay .wl-hero-in{grid-template-columns:minmax(0,1fr)!important}
 .wl-cover-centered .wl-hero-text,.wl-cover-centered-overlay .wl-hero-text{text-align:center;margin:0 auto}
 .wl-cover-centered .wl-hero-logo,.wl-cover-centered-overlay .wl-hero-logo{margin-left:auto;margin-right:auto}
@@ -72,7 +73,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visi
 .wl-hero.has-bg::before{inset:0;right:0;top:0;width:auto;height:auto;border-radius:0;opacity:1;background:linear-gradient(90deg,rgba(0,0,0,.62),rgba(0,0,0,.45))}
 .wl-hero.has-bg.wl-cover-centered-overlay::before{background:rgba(0,0,0,.55)}
 .wl-cover-split-image-left .wl-hero-in,.wl-cover-split-image-right .wl-hero-in{max-width:none;padding:0;gap:0;align-items:stretch;min-height:inherit}
-.wl-cover-split-image-left .wl-hero-in:has(img:not([hidden])),.wl-cover-split-image-right .wl-hero-in:has(img:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.wl-cover-split-image-left .wl-hero-in:has(#hero-img:not([hidden])),.wl-cover-split-image-right .wl-hero-in:has(#hero-img:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .wl-cover-split-image-left .wl-hero-text,.wl-cover-split-image-right .wl-hero-text{padding:clamp(40px,7vw,96px) clamp(20px,5vw,64px);align-self:center}
 .wl-cover-split-image-left .wl-hero img#hero-img,.wl-cover-split-image-right .wl-hero img#hero-img{max-height:none;height:100%;min-height:360px;border-radius:0;box-shadow:none;object-fit:cover}
 .wl-cover-split-image-left .wl-hero img#hero-img{order:-1}
@@ -215,8 +216,8 @@ body[data-progress=status] .wl-bar>span:not(.wl-badge),body[data-progress=status
 @media(max-width:760px){
  :root{--top:54px}
  .wl-hero{min-height:0}
- .wl-hero-in,.wl-hero-in:has(img:not([hidden])){grid-template-columns:minmax(0,1fr)}
- .wl-hero img{order:-1;max-height:240px}
+ .wl-hero-in,.wl-hero-in:has(#hero-img:not([hidden])){grid-template-columns:minmax(0,1fr)}
+ .wl-hero #hero-img{order:-1;max-height:240px}
  .wl-hero-actions .wl-btn{width:100%;text-align:center}
  .wl-imagetext{grid-template-columns:1fr}.wl-imagetext.right img{order:0}
  .wl-bar span{display:none}

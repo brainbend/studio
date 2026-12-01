@@ -46,7 +46,7 @@ fn spans_label(ui: &mut egui::Ui, spans: &[Span], size: f32, prefix: &str) {
     let accent = ui.visuals().hyperlink_color;
     let mut job = egui::text::LayoutJob::default();
     let fmt = |bold: bool, italic: bool, col: egui::Color32, link: bool| egui::text::TextFormat {
-        font_id: egui::FontId::proportional(size),
+        font_id: page_font(ui.ctx(), false, bold, size),
         color: col,
         italics: italic,
         underline: if link { egui::Stroke::new(1.0, col) } else { egui::Stroke::NONE },
@@ -459,6 +459,7 @@ impl App {
         let (name, theme) = { let p = self.project.as_ref().unwrap(); (p.name.clone(), p.theme.clone()) };
         let accent = { let c = theme.color(4); egui::Color32::from_rgb(c.0, c.1, c.2) };
         let dark = { let d = theme.color(2); egui::Color32::from_rgb(d.0, d.1, d.2) };
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-fonts"), (theme.heading_font.clone(), theme.body_font.clone())));
         let mut open: Option<usize> = None;
         let mut pick: Option<usize> = None;
         // Edits made on the cards (section, title, summary), what was asked of a card's menu (section, 0 up, 1 down, 2 delete) and the + Add section button.
@@ -485,7 +486,7 @@ impl App {
                         ui.add_space(12.0);
                     }
                     let c = lesson.cover.clone().unwrap_or_default();
-                    if let Some(e) = self.cover_preview(ui, ctx, w, &c, &name, dark) { cover_edit = Some(e); }
+                    if let Some(e) = self.cover_preview(ui, ctx, w, &c, lesson.logo.as_deref(), &name, dark) { cover_edit = Some(e); }
                     ui.add_space(16.0);
                     for (si, s) in lesson.sections.iter().enumerate() {
                         let selected = self.toc_pick == web_tabs::TocPick::Card && self.sec == si;
@@ -549,10 +550,10 @@ impl App {
     }
 
     /// The title page's cover in the layout it will have, its words edited where they stand. Returns the title, subtitle and description when one was typed in.
-    fn cover_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, w: f32, c: &Cover, name: &str, dark: egui::Color32) -> Option<(String, String, String)> {
+    fn cover_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, w: f32, c: &Cover, logo_key: Option<&str>, name: &str, dark: egui::Color32) -> Option<(String, String, String)> {
         use CoverStyle::*;
         let img = c.image.as_deref().and_then(|k| self.texture(ctx, k));
-        let logo = c.logo.as_deref().and_then(|k| self.texture(ctx, k));
+        let logo = logo_key.and_then(|k| self.texture(ctx, k));
         let overlay = matches!(c.style, CenteredOverlay | LeftOverlay) && img.is_some();
         let stacked = matches!(c.style, Centered | Left) && img.is_some();
         let split = matches!(c.style, SplitLeft | SplitRight | SplitImageLeft | SplitImageRight) && img.is_some();
@@ -621,6 +622,7 @@ impl App {
         let lesson = self.lesson_ref().clone();
         let theme = self.project.as_ref().unwrap().theme.clone();
         let lk = Look::of(&theme, &lesson);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-fonts"), (theme.heading_font.clone(), theme.body_font.clone())));
         let shown = self.sec.min(lesson.sections.len().saturating_sub(1));
         let Some(original) = lesson.sections.get(shown).cloned() else { return };
         let mut s = original.clone();
@@ -1001,11 +1003,20 @@ impl Look {
     }
 }
 
+/// The lesson's own fonts for the page being drawn (set at the start of the Table of Contents and of a section): headings use the heading
+/// font, everything else the content font, as the published page does. An empty name leaves egui's own font.
+fn page_font(ctx: &egui::Context, heading: bool, bold: bool, size: f32) -> egui::FontId {
+    let (h, b): (String, String) = ctx.data(|d| d.get_temp(egui::Id::new("lesson-fonts"))).unwrap_or_default();
+    let name = if heading { h } else { b };
+    if name.is_empty() { return egui::FontId::proportional(size); }
+    egui::FontId::new(size, crate::font_store::family_styled(&name, bold))
+}
+
 /// A line or a few lines of text that are edited where they stand: no box, the page's own size and weight.
 #[allow(clippy::too_many_arguments)]
 fn styled_edit(ui: &mut egui::Ui, id: egui::Id, text: &mut String, size: f32, color: egui::Color32, bold: bool, italic: bool, hint: &str, hint_color: egui::Color32, center: bool, multiline: bool) -> egui::Response {
     let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
-        let mut job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), egui::FontId::proportional(size), color, wrap);
+        let mut job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), page_font(ui.ctx(), bold, bold, size), color, wrap);
         for s in &mut job.sections {
             s.format.italics = italic;
             if bold { s.format.coords = egui::epaint::text::VariationCoords::new([(b"wght", 700.0)]); }
@@ -1044,11 +1055,11 @@ fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, text: &mut St
 /// A button of the page: a pill in the accent color whose label is edited on it.
 fn pill(ui: &mut egui::Ui, id: egui::Id, label: &mut String, lk: &Look) {
     ui.vertical_centered(|ui| {
-        let font = egui::FontId::proportional(17.0);
+        let font = page_font(ui.ctx(), false, true, 17.0);
         let tw = ui.fonts_mut(|f| f.layout_no_wrap(if label.is_empty() { "Button".into() } else { label.clone() }, font, lk.on_accent).size().x);
         egui::Frame::new().fill(lk.accent).corner_radius(255).inner_margin(egui::Margin::symmetric(32, 12)).show(ui, |ui| {
             let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
-                let mut job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), egui::FontId::proportional(17.0), lk.on_accent, wrap);
+                let mut job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), page_font(ui.ctx(), false, true, 17.0), lk.on_accent, wrap);
                 for s in &mut job.sections { s.format.coords = egui::epaint::text::VariationCoords::new([(b"wght", 700.0)]); }
                 ui.fonts_mut(|f| f.layout_job(job))
             };
@@ -1361,7 +1372,7 @@ impl App {
             return;
         }
         if matches!(w, LessonAsset::CoverImage | LessonAsset::CoverLogo) {
-            if let Some(c) = l.cover.as_mut() { if w == LessonAsset::CoverLogo { c.logo = Some(key); } else { c.image = Some(key); } }
+            if w == LessonAsset::CoverLogo { l.logo = Some(key); } else if let Some(c) = l.cover.as_mut() { c.image = Some(key); }
             return;
         }
         let Some(b) = blk.and_then(|b| l.sections.get_mut(sec).and_then(|s| s.blocks.get_mut(b))) else { return };
@@ -1399,6 +1410,25 @@ impl App {
                         if ui.selectable_label(p.theme.name == t.name, &t.name).clicked() { p.theme = t; changed = true; }
                     }
                 });
+                // The fonts of headings and of the rest: the same choices as in a media lesson (bundled, Google Fonts or installed), sent out with the lesson.
+                let mut next = p.theme.clone();
+                let mut moved = false;
+                for (label, id) in [("Headings", "web-heading-font"), ("Content", "web-body-font")] {
+                    ui.horizontal(|ui| {
+                        ui.add_sized([70.0, 24.0], egui::Label::new(label));
+                        let font = if id == "web-heading-font" { &mut next.heading_font } else { &mut next.body_font };
+                        moved |= crate::font_store::font_menu(ui, id, font, 190.0);
+                    });
+                }
+                if moved { p.set_theme(next.named()); changed = true; }
+                if let Some(l) = p.lesson.as_mut() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("Logo: {}", if l.logo.is_some() { "chosen" } else { "none" }));
+                        if ui.button("Choose logo…").clicked() { want_logo = true; }
+                        if l.logo.is_some() && ui.small_button("Remove").clicked() { l.logo = None; changed = true; }
+                    });
+                    ui.weak("The logo shows on the cover and in the bar above each section.");
+                }
                 if let Some(l) = p.lesson.as_mut() {
                     for (label, slot, idx) in [("Primary color (buttons, progress)", &mut l.primary, 4usize), ("Secondary color (highlights)", &mut l.secondary, 5)] {
                         ui.horizontal(|ui| {
@@ -1481,11 +1511,6 @@ impl App {
                             ui.label(format!("{}: {}", if overlay { "Background picture" } else { "Cover picture" }, if c.image.is_some() { "chosen" } else { "none" }));
                             if ui.button("Choose picture…").clicked() { want_cover = true; }
                             if c.image.is_some() && ui.small_button("Remove").clicked() { c.image = None; changed = true; }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(format!("Logo: {}", if c.logo.is_some() { "chosen" } else { "none" }));
-                            if ui.button("Choose logo…").clicked() { want_logo = true; }
-                            if c.logo.is_some() && ui.small_button("Remove").clicked() { c.logo = None; changed = true; }
                         });
                         changed |= ui.checkbox(&mut c.start_button, "Show a Start button").changed();
                         ui.weak("Off, learners choose the section they want from its card.");

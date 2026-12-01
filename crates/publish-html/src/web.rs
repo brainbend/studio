@@ -37,7 +37,7 @@ const WEB_PAGE: &str = r##"<!doctype html>
 <div id="module" class="wl-module" hidden>
 <header class="wl-top">
 <button id="back-btn" type="button" class="wl-ghost"><span aria-hidden="true">&#8249;</span> Overview</button>
-<div class="wl-title">%TITLE%</div>
+<img id="top-logo" class="wl-top-logo" alt="" hidden><div class="wl-title">%TITLE%</div>
 <div class="wl-bar"><div class="wl-bar-track" id="bar-box" role="progressbar" aria-label="Module progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="bar"></div></div><span id="bar-text">0%</span></div>
 <button id="menu-btn" type="button" class="wl-ghost" aria-expanded="false" aria-controls="menu">Modules</button>
 </header>

@@ -249,7 +249,10 @@
   var hero = document.getElementById('hero');
   var coverStyle = cover.style || 'split_right';
   hero.classList.add('wl-cover-' + coverStyle.replace(/_/g, '-'));
-  if (cover.logo && url(cover.logo)) { var hl = document.getElementById('hero-logo'); hl.src = url(cover.logo); hl.hidden = false; }
+  if (L.logo && url(L.logo)) {
+    var hl = document.getElementById('hero-logo'), tl = document.getElementById('top-logo');
+    hl.src = url(L.logo); hl.hidden = false; tl.src = url(L.logo); tl.hidden = false;
+  }
   if (/overlay/.test(coverStyle) && cover.image && url(cover.image)) {
     // the picture fills the page behind the text, so it is not also shown as a picture
     hero.style.backgroundImage = 'url("' + url(cover.image) + '")'; hero.classList.add('has-bg');

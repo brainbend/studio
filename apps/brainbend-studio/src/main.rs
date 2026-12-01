@@ -13566,6 +13566,38 @@ mod tests {
     }
 
     #[test]
+    fn gui_brand_holds_the_fonts_and_the_logo_and_the_ai_can_set_them() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "heading_font": "Montserrat", "body_font": "Open Sans" })).unwrap();
+        let t = &a.project.as_ref().unwrap().theme;
+        assert_eq!((t.heading_font.as_str(), t.body_font.as_str()), ("Montserrat", "Open Sans"));
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "heading_font": "Definitely Not A Font" })).is_err(), "a font that is not there is refused");
+        a.mcp_run_lesson("set_logo", &serde_json::json!({ "placeholder": "Company logo", "shape": "wide" })).unwrap();
+        let key = a.lesson_ref().logo.clone().expect("a logo");
+        assert!(a.project.as_ref().unwrap().referenced_assets().contains(key.as_str()), "the logo is kept when saving");
+        a.undo();
+        assert!(a.lesson_ref().logo.is_none(), "undo takes the logo back");
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Brand").is_some());
+        assert!(h.query_by_label("Headings").is_some() && h.query_by_label("Content").is_some(), "the font choices are in Brand");
+    }
+
+    #[test]
+    fn shot_web_brand_fonts() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "heading_font": "Oswald", "body_font": "Lora" })).unwrap();
+        let mut h = harness(a);
+        h.run_steps(12);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("brand-fonts.png")).unwrap();
+    }
+
+    #[test]
     fn shot_list_modes() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
         let mk = |a: App| {

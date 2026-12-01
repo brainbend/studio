@@ -2187,7 +2187,7 @@ impl Project {
             for (_, _, b) in l.blocks() { out.extend(b.kind.assets()); }
             for sec in &l.sections { if let Some(a) = sec.image.as_deref() { out.insert(a); } }
             if let Some(a) = l.cover.as_ref().and_then(|c| c.image.as_deref()) { out.insert(a); }
-            if let Some(a) = l.cover.as_ref().and_then(|c| c.logo.as_deref()) { out.insert(a); }
+            if let Some(a) = l.logo.as_deref() { out.insert(a); }
         }
         for s in &self.slides {
             if let SlideKind::Question(q) = &s.kind {
@@ -2264,6 +2264,7 @@ impl Project {
         self.normalize_scenes();
         self.ensure_layouts();
         self.retire_heading_one();
+        if let Some(l) = self.lesson.as_mut() { l.migrate(); }
         for s in self.slides.iter_mut() {
             if s.layers.is_empty() {
                 s.layers.push(Layer { id: format!("{}-base", s.id), name: "Base layer".into(), objects: vec![], duration_ms: None, modal: true, hide_others: false, pause_base: false, group_names: Default::default(), focus_order: vec![] });
