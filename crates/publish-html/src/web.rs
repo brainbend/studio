@@ -17,8 +17,9 @@ const WEB_PAGE: &str = r##"<!doctype html>
 <body>
 <a class="skip" href="#main">Skip to the lesson</a>
 <div id="home" class="wl-home">
-<header class="wl-hero"><div class="wl-hero-in">
+<header class="wl-hero" id="hero"><div class="wl-hero-in">
 <div class="wl-hero-text">
+<img id="hero-logo" class="wl-hero-logo" alt="" hidden>
 <p class="wl-eyebrow" id="hero-sub" hidden></p>
 <h1 id="hero-title" tabindex="-1"></h1>
 <p class="wl-hero-desc" id="hero-desc" hidden></p>

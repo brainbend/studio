@@ -11,6 +11,7 @@ enum LessonAsset {
     Captions,
     Audio,
     CoverImage,
+    CoverLogo,
     QuestionImage,
     QuestionAudio,
 }
@@ -483,16 +484,7 @@ impl App {
                         ui.add_space(12.0);
                     }
                     let c = lesson.cover.clone().unwrap_or_default();
-                    egui::Frame::new().fill(dark).corner_radius(4).inner_margin(24).show(ui, |ui| {
-                        ui.set_width(w - 48.0);
-                        let on = egui::Color32::WHITE;
-                        let dim = on.gamma_multiply(0.6);
-                        let (mut n, mut sub, mut desc) = (name.clone(), c.subtitle.clone(), c.description.clone());
-                        let a = styled_edit(ui, egui::Id::new("toc-name"), &mut n, 32.0, on, true, false, "Lesson title", dim, false, false);
-                        let b = styled_edit(ui, egui::Id::new("toc-sub"), &mut sub, 18.0, on, false, false, "Subtitle", dim, false, false);
-                        let d = styled_edit(ui, egui::Id::new("toc-desc"), &mut desc, 15.0, on, false, false, "A short paragraph about the lesson", dim, false, true);
-                        if a.changed() || b.changed() || d.changed() { cover_edit = Some((n, sub, desc)); }
-                    });
+                    if let Some(e) = self.cover_preview(ui, ctx, w, &c, &name, dark) { cover_edit = Some(e); }
                     ui.add_space(16.0);
                     for (si, s) in lesson.sections.iter().enumerate() {
                         let selected = self.toc_pick == web_tabs::TocPick::Card && self.sec == si;
@@ -553,6 +545,73 @@ impl App {
         if turn_on { self.snapshot(); self.lesson_mut().show_toc = true; }
         if let Some(si) = pick { self.sec = si; self.blk = None; self.toc_pick = web_tabs::TocPick::Card; }
         if let Some(si) = open { self.web_open_section(si); }
+    }
+
+    /// The title page's cover in the layout it will have, its words edited where they stand. Returns the title, subtitle and description when one was typed in.
+    fn cover_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, w: f32, c: &Cover, name: &str, dark: egui::Color32) -> Option<(String, String, String)> {
+        use CoverStyle::*;
+        let img = c.image.as_deref().and_then(|k| self.texture(ctx, k));
+        let logo = c.logo.as_deref().and_then(|k| self.texture(ctx, k));
+        let overlay = matches!(c.style, CenteredOverlay | LeftOverlay) && img.is_some();
+        let stacked = matches!(c.style, Centered | Left) && img.is_some();
+        let split = matches!(c.style, SplitLeft | SplitRight | SplitImageLeft | SplitImageRight) && img.is_some();
+        let bleed = matches!(c.style, SplitImageLeft | SplitImageRight);
+        let centered = matches!(c.style, Centered | CenteredOverlay);
+        let pic_left = matches!(c.style, SplitLeft | SplitImageLeft);
+        let text_h = 250.0 + if logo.is_some() { 52.0 } else { 0.0 } + if c.start_button { 52.0 } else { 0.0 };
+        let h = if stacked { text_h + 190.0 } else { text_h };
+        let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(w, h));
+        let mut cu = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        cu.painter().rect_filled(rect, 4.0, dark);
+        // A picture fills a frame, the middle of it showing when it does not fit.
+        let fill = |ui: &mut egui::Ui, tex: &egui::TextureHandle, r: egui::Rect, radius: u8| {
+            let [tw, th] = tex.size().map(|v| v as f32);
+            let k = (r.width() / tw).max(r.height() / th);
+            let (fw, fh) = (r.width() / (tw * k), r.height() / (th * k));
+            let uv = egui::Rect::from_min_max(egui::pos2((1.0 - fw) / 2.0, (1.0 - fh) / 2.0), egui::pos2((1.0 + fw) / 2.0, (1.0 + fh) / 2.0));
+            ui.put(r, egui::Image::new(tex).uv(uv).maintain_aspect_ratio(false).fit_to_exact_size(r.size()).corner_radius(radius));
+        };
+        let mut text_rect = rect.shrink2(egui::vec2(36.0, 24.0));
+        if let Some(t) = img.as_ref() {
+            if overlay {
+                fill(&mut cu, t, rect, 4);
+                cu.painter().rect_filled(rect, 4.0, egui::Color32::from_black_alpha(140));
+            } else if stacked {
+                let pic = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.bottom() - 100.0), egui::vec2((w * 0.6).min(520.0), 170.0));
+                fill(&mut cu, t, pic, 14);
+                text_rect = egui::Rect::from_min_max(text_rect.min, egui::pos2(text_rect.max.x, rect.top() + text_h));
+            } else if split {
+                let half = w / 2.0;
+                let (left, right) = (egui::Rect::from_min_size(rect.min, egui::vec2(half, h)), egui::Rect::from_min_size(rect.min + egui::vec2(half, 0.0), egui::vec2(half, h)));
+                let (pic, side) = if pic_left { (left, right) } else { (right, left) };
+                if bleed { fill(&mut cu, t, pic, 0); } else { fill(&mut cu, t, pic.shrink(24.0), 14); }
+                text_rect = side.shrink2(egui::vec2(28.0, 24.0));
+            }
+        }
+        let on = egui::Color32::WHITE;
+        let dim = on.gamma_multiply(0.6);
+        let (mut n, mut sub, mut desc) = (name.to_string(), c.subtitle.clone(), c.description.clone());
+        let mut edited = [false; 3];
+        cu.scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| {
+            if let Some(l) = logo.as_ref() {
+                let size = l.size_vec2() * (40.0 / l.size_vec2().y.max(1.0));
+                let r = ui.allocate_space(egui::vec2(text_rect.width(), 48.0)).1;
+                let at = if centered { egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 20.0), size) } else { egui::Rect::from_min_size(r.min, size) };
+                ui.put(at, egui::Image::new(l).fit_to_exact_size(size));
+            }
+            edited[0] = styled_edit(ui, egui::Id::new("toc-name"), &mut n, 32.0, on, true, false, "Lesson title", dim, centered, false).changed();
+            edited[1] = styled_edit(ui, egui::Id::new("toc-sub"), &mut sub, 18.0, on, false, false, "Subtitle", dim, centered, false).changed();
+            edited[2] = styled_edit(ui, egui::Id::new("toc-desc"), &mut desc, 15.0, on, false, false, "A short paragraph about the lesson", dim, centered, true).changed();
+            if c.start_button {
+                ui.add_space(14.0);
+                let (r, _) = ui.allocate_exact_size(egui::vec2(text_rect.width(), 40.0), egui::Sense::hover());
+                let pill = if centered { egui::Rect::from_center_size(r.center(), egui::vec2(170.0, 40.0)) } else { egui::Rect::from_min_size(r.min, egui::vec2(170.0, 40.0)) };
+                ui.painter().rect_filled(pill, 20.0, egui::Color32::WHITE);
+                ui.painter().text(pill.center(), egui::Align2::CENTER_CENTER, "Start the lesson", egui::FontId::proportional(15.0), egui::Color32::from_rgb(20, 24, 30));
+            }
+        });
+        ui.allocate_rect(rect, egui::Sense::hover());
+        edited.iter().any(|e| *e).then_some((n, sub, desc))
     }
 
     /// The section as it will look when published: the lesson's own colors and layout, and every piece of text edited where it stands.
@@ -1251,7 +1310,7 @@ impl App {
     /// Ask for a file and store it in the selected block (or the cover).
     fn pick_lesson_asset(&mut self, w: LessonAsset) {
         let key = match w {
-            LessonAsset::Image | LessonAsset::CoverImage | LessonAsset::QuestionImage => self.load_image_asset().map(|(k, _, _, _)| k),
+            LessonAsset::Image | LessonAsset::CoverImage | LessonAsset::CoverLogo | LessonAsset::QuestionImage => self.load_image_asset().map(|(k, _, _, _)| k),
             LessonAsset::Video => self.load_media(&["mp4", "m4v", "webm"], "Video").map(|(k, _)| k),
             LessonAsset::Captions => self.load_media(&["vtt"], "Captions").map(|(k, _)| k),
             LessonAsset::Audio | LessonAsset::QuestionAudio => self.load_media(&["mp3", "wav", "ogg", "m4a"], "Audio").map(|(k, _)| k),
@@ -1260,8 +1319,8 @@ impl App {
         self.snapshot();
         let (sec, blk) = (self.sec, self.blk);
         let l = self.lesson_mut();
-        if w == LessonAsset::CoverImage {
-            if let Some(c) = l.cover.as_mut() { c.image = Some(key); }
+        if matches!(w, LessonAsset::CoverImage | LessonAsset::CoverLogo) {
+            if let Some(c) = l.cover.as_mut() { if w == LessonAsset::CoverLogo { c.logo = Some(key); } else { c.image = Some(key); } }
             return;
         }
         let Some(b) = blk.and_then(|b| l.sections.get_mut(sec).and_then(|s| s.blocks.get_mut(b))) else { return };
@@ -1288,42 +1347,12 @@ impl App {
         let _ = ctx;
         let before = Snap::of(self.project.as_ref().unwrap());
         let mut want_cover = false;
+        let mut want_logo = false;
         let mut changed = false;
         {
             let p = self.project.as_mut().unwrap();
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 10u8));
-            crate::ribbon::format_panel::section(ui, "lesson", "SCORM Grading", true, |ui| {
-                ui.label("The lesson counts as complete when");
-                if let Some(l) = p.lesson.as_mut() {
-                    for c in Completion::ALL { if ui.radio_value(&mut l.completion, c, c.label()).changed() { changed = true; } }
-                }
-                ui.horizontal(|ui| {
-                    ui.label("Pass mark for knowledge checks");
-                    changed |= ui.add(egui::DragValue::new(&mut p.pass_mark).range(0..=100).suffix("%")).changed();
-                });
-            });
-            crate::ribbon::format_panel::section(ui, "toc", "Table of contents", false, |ui| {
-                if let Some(l) = p.lesson.as_mut() {
-                    changed |= ui.checkbox(&mut l.show_toc, "Open on the table of contents").changed();
-                    ui.weak("Off, learners start in the first section.");
-                    changed |= ui.checkbox(&mut l.show_menu, "Show the section menu").changed();
-                }
-            });
-            crate::ribbon::format_panel::section(ui, "banner", "Title banner", false, |ui| {
-                if let Some(l) = p.lesson.as_mut() {
-                    let mut has_cover = l.cover.is_some();
-                    if ui.checkbox(&mut has_cover, "Show a title banner").changed() { l.cover = has_cover.then(Cover::default); changed = true; }
-                    if let Some(c) = l.cover.as_mut() {
-                        ui.weak("Write the subtitle and description on the table of contents.");
-                        ui.horizontal(|ui| {
-                            ui.label(format!("Banner picture: {}", if c.image.is_some() { "chosen" } else { "none" }));
-                            if ui.button("Choose picture…").clicked() { want_cover = true; }
-                            if c.image.is_some() && ui.small_button("Remove").clicked() { c.image = None; changed = true; }
-                        });
-                    }
-                }
-            });
-            crate::ribbon::format_panel::section(ui, "colors", "Colors and fonts", false, |ui| {
+            crate::ribbon::format_panel::section(ui, "brand", "Brand", true, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for t in Theme::presets() {
                         if ui.selectable_label(p.theme.name == t.name, &t.name).clicked() { p.theme = t; changed = true; }
@@ -1341,9 +1370,55 @@ impl App {
                     }
                 }
             });
+            crate::ribbon::format_panel::section(ui, "lesson", "SCORM Grading", false, |ui| {
+                ui.label("The lesson counts as complete when");
+                if let Some(l) = p.lesson.as_mut() {
+                    for c in Completion::ALL { if ui.radio_value(&mut l.completion, c, c.label()).changed() { changed = true; } }
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Pass mark for knowledge checks");
+                    changed |= ui.add(egui::DragValue::new(&mut p.pass_mark).range(0..=100).suffix("%")).changed();
+                });
+            });
+            crate::ribbon::format_panel::section(ui, "toc", "Table of contents", false, |ui| {
+                if let Some(l) = p.lesson.as_mut() {
+                    changed |= ui.checkbox(&mut l.show_toc, "Open on the table of contents").changed();
+                    ui.weak("Off, learners start in the first section.");
+                    changed |= ui.checkbox(&mut l.show_menu, "Show the section menu").changed();
+                }
+            });
+            crate::ribbon::format_panel::section(ui, "banner", "Cover", false, |ui| {
+                if let Some(l) = p.lesson.as_mut() {
+                    let mut has_cover = l.cover.is_some();
+                    if ui.checkbox(&mut has_cover, "Show a title banner").changed() { l.cover = has_cover.then(Cover::default); changed = true; }
+                    if let Some(c) = l.cover.as_mut() {
+                        ui.weak("Write the subtitle and description on the table of contents.");
+                        ui.horizontal(|ui| {
+                            ui.label("Layout");
+                            combo("cover-style").selected_text(c.style.label()).show_ui(ui, |ui| {
+                                for st in CoverStyle::ALL { if ui.selectable_label(c.style == st, st.label()).clicked() { c.style = st; changed = true; } }
+                            });
+                        });
+                        let overlay = matches!(c.style, CoverStyle::CenteredOverlay | CoverStyle::LeftOverlay);
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{}: {}", if overlay { "Background picture" } else { "Cover picture" }, if c.image.is_some() { "chosen" } else { "none" }));
+                            if ui.button("Choose picture…").clicked() { want_cover = true; }
+                            if c.image.is_some() && ui.small_button("Remove").clicked() { c.image = None; changed = true; }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Logo: {}", if c.logo.is_some() { "chosen" } else { "none" }));
+                            if ui.button("Choose logo…").clicked() { want_logo = true; }
+                            if c.logo.is_some() && ui.small_button("Remove").clicked() { c.logo = None; changed = true; }
+                        });
+                        changed |= ui.checkbox(&mut c.start_button, "Show a Start button").changed();
+                        ui.weak("Off, learners choose the section they want from its card.");
+                    }
+                }
+            });
         }
         if changed { self.undo.push(before); self.redo.clear(); self.dirty = true; }
         if want_cover { self.pick_lesson_asset(LessonAsset::CoverImage); }
+        if want_logo { self.pick_lesson_asset(LessonAsset::CoverLogo); }
     }
 }
 

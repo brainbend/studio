@@ -217,7 +217,18 @@
   document.getElementById('hero-title').textContent = P.name;
   textOrHide('hero-sub', cover.subtitle); textOrHide('hero-desc', cover.description);
   if (cover.image && url(cover.image)) { var hi = document.getElementById('hero-img'); hi.src = url(cover.image); hi.hidden = false; }
+  // the cover's layout, its logo, and whether it has a Start button
+  var hero = document.getElementById('hero');
+  var coverStyle = cover.style || 'split_right';
+  hero.classList.add('wl-cover-' + coverStyle.replace(/_/g, '-'));
+  if (cover.logo && url(cover.logo)) { var hl = document.getElementById('hero-logo'); hl.src = url(cover.logo); hl.hidden = false; }
+  if (/overlay/.test(coverStyle) && cover.image && url(cover.image)) {
+    // the picture fills the page behind the text, so it is not also shown as a picture
+    hero.style.backgroundImage = 'url("' + url(cover.image) + '")'; hero.classList.add('has-bg');
+    document.getElementById('hero-img').hidden = true;
+  }
   var startBtn = document.getElementById('start');
+  if (cover.start_button === false) { startBtn.hidden = true; document.querySelector('.wl-hero-actions').classList.add('no-start'); }
   var skip = document.querySelector('.skip');
   skip.addEventListener('click', function (ev) {
     ev.preventDefault();

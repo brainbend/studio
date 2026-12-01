@@ -208,13 +208,68 @@ pub struct Section {
 
 /// The title banner at the top of the lesson.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cover {
     pub subtitle: String,
     /// A short paragraph under the title on the title page.
     #[serde(default)]
     pub description: String,
     pub image: Option<String>,
+    /// How the title page is laid out.
+    #[serde(default)]
+    pub style: CoverStyle,
+    /// A small logo above the title.
+    #[serde(default)]
+    pub logo: Option<String>,
+    /// A Start / Continue button on the title page. Off, learners choose the section they want from its card.
+    #[serde(default = "default_true")]
+    pub start_button: bool,
+}
+
+impl Default for Cover {
+    fn default() -> Self { Cover { subtitle: String::new(), description: String::new(), image: None, style: CoverStyle::default(), logo: None, start_button: true } }
+}
+
+/// The layouts of the title page. The side in a split names where the picture goes; in the overlay styles the picture fills the page behind the text.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoverStyle {
+    /// Text in the middle, the picture under it.
+    Centered,
+    /// The picture fills the page, the text in the middle over it.
+    CenteredOverlay,
+    /// Text at the left, the picture under it.
+    Left,
+    /// The picture fills the page, the text at the left over it.
+    LeftOverlay,
+    /// The picture, inset, at the left; the text beside it.
+    SplitLeft,
+    /// The picture, inset, at the right; the text beside it.
+    #[default]
+    SplitRight,
+    /// The picture fills the left half, edge to edge.
+    SplitImageLeft,
+    /// The picture fills the right half, edge to edge.
+    SplitImageRight,
+}
+
+impl CoverStyle {
+    pub const ALL: [CoverStyle; 8] = [Self::Centered, Self::CenteredOverlay, Self::Left, Self::LeftOverlay, Self::SplitLeft, Self::SplitRight, Self::SplitImageLeft, Self::SplitImageRight];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Centered => "Centered", Self::CenteredOverlay => "Centered overlay", Self::Left => "Left", Self::LeftOverlay => "Left overlay",
+            Self::SplitLeft => "Split left", Self::SplitRight => "Split right", Self::SplitImageLeft => "Split image left", Self::SplitImageRight => "Split image right",
+        }
+    }
+    /// The name the published page uses.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Centered => "centered", Self::CenteredOverlay => "centered_overlay", Self::Left => "left", Self::LeftOverlay => "left_overlay",
+            Self::SplitLeft => "split_left", Self::SplitRight => "split_right", Self::SplitImageLeft => "split_image_left", Self::SplitImageRight => "split_image_right",
+        }
+    }
+    pub fn from_key(k: &str) -> Option<CoverStyle> { Self::ALL.into_iter().find(|s| s.key() == k || s.label().eq_ignore_ascii_case(k)) }
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -430,6 +485,18 @@ pub fn markdown_hint() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cover_saved_before_styles_looks_as_it_did_and_every_style_has_a_name() {
+        let c: Cover = serde_json::from_str(r#"{"subtitle":"a","description":"b","image":null}"#).unwrap();
+        assert_eq!((c.style, c.start_button, c.logo.is_none()), (CoverStyle::SplitRight, true, true));
+        for st in CoverStyle::ALL {
+            assert_eq!(CoverStyle::from_key(st.key()), Some(st));
+            assert_eq!(CoverStyle::from_key(st.label()), Some(st));
+            let back: Cover = serde_json::from_str(&serde_json::to_string(&Cover { style: st, ..Default::default() }).unwrap()).unwrap();
+            assert_eq!(back.style, st);
+        }
+    }
 
     #[test]
     fn a_new_web_lesson_has_a_section_and_survives_json() {

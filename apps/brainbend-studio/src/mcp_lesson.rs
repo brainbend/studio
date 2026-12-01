@@ -92,7 +92,7 @@ impl App {
                 let l = p.lesson.as_ref().unwrap();
                 done(json!({
                     "title": p.name, "opens_on_table_of_contents": l.show_toc, "section_menu": l.show_menu, "completion": l.completion.label(), "pass_mark_percent": p.pass_mark,
-                    "banner": l.cover.as_ref().map(|c| json!({ "subtitle": c.subtitle, "description": c.description, "has_picture": c.image.is_some() })),
+                    "banner": l.cover.as_ref().map(|c| json!({ "subtitle": c.subtitle, "description": c.description, "has_picture": c.image.is_some(), "style": c.style.key(), "has_logo": c.logo.is_some(), "start_button": c.start_button })),
                     "sections": l.sections.iter().enumerate().map(|(i, s)| describe_section(i, s)).collect::<Vec<_>>(),
                     "files": p.assets.iter().map(|(k, a)| json!({ "id": k, "name": a.name })).collect::<Vec<_>>(),
                 }))
@@ -110,14 +110,19 @@ impl App {
                 let show_toc = bool_arg(a, "show_toc")?;
                 let show_menu = bool_arg(a, "show_menu")?;
                 let (subtitle, description) = (text_arg(a, "subtitle")?, text_arg(a, "description")?);
+                let start_button = bool_arg(a, "start_button")?;
+                let cover_style = match text_arg(a, "cover_style")? {
+                    None => None,
+                    Some(k) => Some(CoverStyle::from_key(k.trim()).ok_or_else(|| format!("`cover_style` must be one of {}, not {k:?}.", CoverStyle::ALL.map(|s| s.key()).join(", ")))?),
+                };
                 let (primary, secondary) = (color_arg(a, "primary_color")?, color_arg(a, "secondary_color")?);
                 let pass = num_arg(a, "pass_mark", 0.0, 100.0)?;
                 let completion = match text_arg(a, "completion")?.as_deref() {
                     None => None, Some("all_viewed") => Some(Completion::AllViewed), Some("checks_passed") => Some(Completion::ChecksPassed), Some("both") => Some(Completion::Both),
                     Some(o) => return Err(format!("`completion` must be all_viewed, checks_passed or both, not {o:?}.")),
                 };
-                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
-                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, primary_color, secondary_color, pass_mark or completion.".into());
+                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), cover_style.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
+                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, primary_color, secondary_color, pass_mark or completion.".into());
                 }
                 self.snapshot();
                 let p = self.project.as_mut().unwrap();
@@ -129,8 +134,10 @@ impl App {
                 if let Some(c) = completion { l.completion = c; }
                 if primary.is_some() { l.primary = primary; }
                 if secondary.is_some() { l.secondary = secondary; }
-                if subtitle.is_some() || description.is_some() {
+                if subtitle.is_some() || description.is_some() || start_button.is_some() || cover_style.is_some() {
                     let c = l.cover.get_or_insert_with(Cover::default);
+                    if let Some(v) = start_button { c.start_button = v; }
+                    if let Some(v) = cover_style { c.style = v; }
                     if let Some(s) = subtitle { c.subtitle = s; }
                     if let Some(d) = description { c.description = d; }
                 }

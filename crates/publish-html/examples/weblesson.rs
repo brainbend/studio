@@ -23,7 +23,7 @@ fn main() {
         let v = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap();
         l.primary = Some(Rgba(v(0), v(2), v(4), 255));
     }
-    l.cover = Some(Cover { subtitle: "Stay safe at work".into(), description: "Learn the habits that keep you and your team safe on the job.".into(), image: None });
+    l.cover = Some(Cover { subtitle: "Stay safe at work".into(), description: "Learn the habits that keep you and your team safe on the job.".into(), image: None, ..Default::default() });
     l.sections = vec![
         Section { id: "s1".into(), title: "Basics".into(), summary: "Why safety matters and the core ideas.".into(), blocks: vec![
             b("h1", BlockKind::Heading { text: "Why it matters".into(), level: 2 }),

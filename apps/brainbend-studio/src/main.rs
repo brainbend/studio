@@ -12979,7 +12979,7 @@ mod tests {
         // Its side panel holds the Project settings, and the chosen card's Properties too.
         assert!(h.query_by_label("Project Settings").is_some(), "the Project Settings tab is there");
         assert!(h.query_by_label("Properties").is_none());
-        assert!(h.query_by_label("SCORM Grading").is_some() && h.query_by_label("Title banner").is_some() && h.query_by_label("Colors and fonts").is_some(), "with the lesson's settings in groups");
+        assert!(h.query_by_label("SCORM Grading").is_some() && h.query_by_label("Cover").is_some() && h.query_by_label("Brand").is_some(), "with the lesson's settings in groups");
         open_bars(&h, 10, &["toc"]);
         h.run_steps(12);
         assert!(h.query_by_label("Open on the table of contents").is_some(), "a group opens to its settings");
@@ -13494,6 +13494,20 @@ mod tests {
         h.state_mut().undo();
         h.run_steps(2);
         assert!(!last(&h).contains("Twice."), "undo takes it back");
+    }
+
+    #[test]
+    fn shot_web_cover_styles() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        for (n, st) in brainbend_doc::lesson::CoverStyle::ALL.into_iter().enumerate() {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.mcp_run_lesson("set_banner_picture", &serde_json::json!({ "placeholder": "A team in hard hats", "shape": "wide" })).unwrap();
+            a.mcp_run_lesson("set_lesson", &serde_json::json!({ "title": "Stay safe", "subtitle": "Safety basics", "description": "Habits that keep your team safe.", "cover_style": st.key() })).unwrap();
+            let mut h = harness(a);
+            h.run_steps(6);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("cover-{n}-{}.png", st.key()))).unwrap();
+        }
     }
 
     #[test]

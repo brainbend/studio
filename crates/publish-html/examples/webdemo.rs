@@ -27,6 +27,7 @@ fn main() {
         subtitle: "Human factors".into(),
         description: "Why accidents rarely have a single cause, and how layered defences stop most problems before they reach people.".into(),
         image: a.get(2).filter(|f| !f.is_empty()).map(|_| "cover".to_string()),
+        ..Default::default()
     });
     let sec = |id: &str, title: &str, summary: &str, blocks| Section { id: id.into(), title: title.into(), summary: summary.into(), blocks };
     l.sections = vec![

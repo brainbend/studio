@@ -2186,6 +2186,7 @@ impl Project {
         if let Some(l) = &self.lesson {
             for (_, _, b) in l.blocks() { out.extend(b.kind.assets()); }
             if let Some(a) = l.cover.as_ref().and_then(|c| c.image.as_deref()) { out.insert(a); }
+            if let Some(a) = l.cover.as_ref().and_then(|c| c.logo.as_deref()) { out.insert(a); }
         }
         for s in &self.slides {
             if let SlideKind::Question(q) = &s.kind {
