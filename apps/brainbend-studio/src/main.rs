@@ -12883,6 +12883,29 @@ mod tests {
     }
 
     #[test]
+    fn gui_a_block_can_be_sent_to_another_section_from_its_menu() {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        let kind = brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).next().unwrap();
+        a.add_block(kind.clone());
+        a.add_block(kind);
+        a.add_section();
+        a.web_open_section(0);
+        let id = a.lesson_ref().sections[0].blocks[0].id.clone();
+        let (n0, n1) = (a.lesson_ref().sections[0].blocks.len(), a.lesson_ref().sections[1].blocks.len());
+        a.send_block_to_section((0, 0), 1);
+        let l = a.lesson_ref();
+        assert_eq!(l.sections[0].blocks.len(), n0 - 1, "it left its section");
+        assert_eq!(l.sections[1].blocks.len(), n1 + 1, "it arrived in the other");
+        assert_eq!(l.sections[1].blocks.last().unwrap().id, id, "at the end");
+        assert_eq!(a.sec, 0, "you stay in the section you were in");
+        assert_eq!(a.blk, Some(0), "on the block that took its place");
+        a.undo();
+        assert_eq!(a.lesson_ref().sections[0].blocks.len(), n0, "undo puts it back");
+    }
+
+    #[test]
     fn gui_f2_renames_and_delete_removes_in_the_web_outline() {
         use egui_kittest::kittest::Queryable;
         let mut a = App::default();

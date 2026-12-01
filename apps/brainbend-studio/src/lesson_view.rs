@@ -261,6 +261,16 @@ impl App {
         self.blk = Some(at);
     }
 
+    /// Send a block to the end of another section and stay where you were, on the block that took its place.
+    pub(super) fn send_block_to_section(&mut self, from: (usize, usize), to_sec: usize) {
+        if to_sec == from.0 { return; }
+        let end = self.lesson_ref().sections.get(to_sec).map_or(0, |s| s.blocks.len());
+        self.move_block_to(from, to_sec, end);
+        let left = self.lesson_ref().sections.get(from.0).map_or(0, |s| s.blocks.len());
+        self.sec = from.0;
+        self.blk = if left == 0 { None } else { Some(from.1.min(left - 1)) };
+    }
+
     /// Move a section so that it sits at place `to` (counted before it is taken out).
     pub(super) fn move_section_to(&mut self, from: usize, to: usize) {
         let n = self.lesson_ref().sections.len();
@@ -284,7 +294,7 @@ impl App {
         let mut pick: Option<(usize, Option<usize>)> = None;
         let mut pick_cover = false;
         // What was asked of a row by its menu or a double-click.
-        enum Do { Rename(usize), MoveSec(i32), DeleteSec, MoveBlk(i32), Duplicate, DeleteBlk }
+        enum Do { Rename(usize), MoveSec(i32), DeleteSec, MoveBlk(i32), ToSection(usize), Duplicate, DeleteBlk }
         let mut act: Option<((usize, Option<usize>), Do)> = None;
         let rename_id = egui::Id::new("outline-rename");
         let mut renaming: Option<usize> = ui.data(|d| d.get_temp(rename_id));
@@ -378,6 +388,13 @@ impl App {
                         if ui.add_enabled(bi > 0, egui::Button::new("Move up")).clicked() { act = Some(((si, Some(bi)), Do::MoveBlk(-1))); ui.close(); }
                         if ui.add_enabled(bi + 1 < s.blocks.len(), egui::Button::new("Move down")).clicked() { act = Some(((si, Some(bi)), Do::MoveBlk(1))); ui.close(); }
                         if ui.button("Duplicate").clicked() { act = Some(((si, Some(bi)), Do::Duplicate)); ui.close(); }
+                        if lesson.sections.len() > 1 {
+                            ui.menu_button("Move to section", |ui| {
+                                for (ti, t) in lesson.sections.iter().enumerate().filter(|(ti, _)| *ti != si) {
+                                    if ui.button(format!("{}. {}", ti + 1, short(&t.title, 28))).clicked() { act = Some(((si, Some(bi)), Do::ToSection(ti))); ui.close(); }
+                                }
+                            });
+                        }
                         ui.separator();
                         if ui.add(egui::Button::new("Delete").shortcut_text("Del")).clicked() { act = Some(((si, Some(bi)), Do::DeleteBlk)); ui.close(); }
                     });
@@ -423,6 +440,7 @@ impl App {
                 Do::MoveSec(d) => self.move_section(d),
                 Do::DeleteSec => self.delete_section(),
                 Do::MoveBlk(d) => self.move_block(d),
+                Do::ToSection(t) => if let Some(bi) = b { self.send_block_to_section((s, bi), t); },
                 Do::Duplicate => self.duplicate_block(),
                 Do::DeleteBlk => self.delete_block(),
             }
@@ -820,7 +838,7 @@ impl App {
         let mut pick: Option<(usize, Option<usize>)> = None;
         let mut want_pic = false;
         // What a block's right-click menu asked for: (section, block, 0 move up, 1 move down, 2 duplicate, 3 delete).
-        let mut act: Option<(usize, usize, u8)> = None;
+        let mut act: Option<(usize, usize, usize)> = None;
         let menu_id = egui::Id::new("lesson-block-menu");
         ui.painter().rect_filled(ui.max_rect(), 0.0, lk.page);
         let mut menu_at: Option<(usize, egui::Pos2)> = None;
@@ -936,12 +954,20 @@ impl App {
         let open: Option<(usize, egui::Pos2)> = ctx.data(|d| d.get_temp(menu_id));
         if let Some((bi, at)) = open {
             let count = s.blocks.len();
+            let sections: Vec<String> = self.lesson_ref().sections.iter().map(|x| x.title.clone()).collect();
             let area = egui::Area::new(menu_id.with("area")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(130.0);
                     if ui.add_enabled(bi > 0, egui::Button::new("Move up")).clicked() { act = Some((shown, bi, 0)); }
                     if ui.add_enabled(bi + 1 < count, egui::Button::new("Move down")).clicked() { act = Some((shown, bi, 1)); }
                     if ui.button("Duplicate").clicked() { act = Some((shown, bi, 2)); }
+                    if sections.len() > 1 {
+                        ui.separator();
+                        ui.label(egui::RichText::new("Move to section").weak().size(11.0));
+                        for (ti, title) in sections.iter().enumerate().filter(|(ti, _)| *ti != shown) {
+                            if ui.button(format!("{}. {}", ti + 1, short(title, 28))).clicked() { act = Some((shown, bi, 10 + ti)); }
+                        }
+                    }
                     ui.separator();
                     if ui.add(egui::Button::new("Delete").shortcut_text("Del")).clicked() { act = Some((shown, bi, 3)); }
                 });
@@ -961,7 +987,7 @@ impl App {
         if let Some((si, b, what)) = act {
             self.sec = si;
             self.blk = Some(b);
-            match what { 0 => self.move_block(-1), 1 => self.move_block(1), 2 => self.duplicate_block(), _ => self.delete_block() }
+            match what { 0 => self.move_block(-1), 1 => self.move_block(1), 2 => self.duplicate_block(), 3 => self.delete_block(), t => self.send_block_to_section((si, b), t - 10) }
         }
     }
 
