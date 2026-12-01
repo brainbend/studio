@@ -601,8 +601,8 @@ impl App {
                                         (count(&|k| matches!(k, BlockKind::Video { .. })), "video", "videos"),
                                         (count(&|k| matches!(k, BlockKind::Audio { .. })), "audio clip", "audio clips"),
                                     ] { if n > 0 { parts.push(format!("{n} {}", if n == 1 { one } else { many })); } }
-                                    ui.label(egui::RichText::new(parts.join("  ·  ")).size(12.0).color(accent));
-                                    ui.add_space(4.0);
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    if !s.blocks.is_empty() { ui.label(egui::RichText::new(parts.join("  ·  ")).size(12.0).color(accent)); }
                                     // The blocks in order, one to a row: its kind and the first of its words, and a small picture for a picture block.
                                     let more_id = egui::Id::new(("toc-more", &s.id));
                                     let expanded: bool = ctx.data(|d| d.get_temp(more_id)).unwrap_or(false);
