@@ -12979,7 +12979,7 @@ mod tests {
         // Its side panel holds the Project settings, and the chosen card's Properties too.
         assert!(h.query_by_label("Project Settings").is_some(), "the Project Settings tab is there");
         assert!(h.query_by_label("Properties").is_none());
-        assert!(h.query_by_label("Lesson").is_some() && h.query_by_label("Title banner").is_some() && h.query_by_label("Colors and fonts").is_some(), "with the lesson's settings in groups");
+        assert!(h.query_by_label("SCORM Grading").is_some() && h.query_by_label("Title banner").is_some() && h.query_by_label("Colors and fonts").is_some(), "with the lesson's settings in groups");
         open_bars(&h, 10, &["toc"]);
         h.run_steps(12);
         assert!(h.query_by_label("Open on the table of contents").is_some(), "a group opens to its settings");
@@ -13129,7 +13129,7 @@ mod tests {
             h.state_mut().set_area(P_PROJECT, area);
             h.run_steps(4);
             assert_eq!(h.state().area_of(P_PROJECT), area);
-            assert!(h.query_by_label("Lesson").is_some(), "its settings show {area:?}");
+            assert!(h.query_by_label("SCORM Grading").is_some(), "its settings show {area:?}");
         }
         h.state_mut().web_open_section(0);
         h.run_steps(4);

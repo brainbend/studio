@@ -1292,8 +1292,7 @@ impl App {
         {
             let p = self.project.as_mut().unwrap();
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 10u8));
-            crate::ribbon::format_panel::section(ui, "lesson", "Lesson", true, |ui| {
-                changed |= single(ui, "Lesson title", &mut p.name);
+            crate::ribbon::format_panel::section(ui, "lesson", "SCORM Grading", true, |ui| {
                 ui.label("The lesson counts as complete when");
                 if let Some(l) = p.lesson.as_mut() {
                     for c in Completion::ALL { if ui.radio_value(&mut l.completion, c, c.label()).changed() { changed = true; } }
@@ -1315,9 +1314,7 @@ impl App {
                     let mut has_cover = l.cover.is_some();
                     if ui.checkbox(&mut has_cover, "Show a title banner").changed() { l.cover = has_cover.then(Cover::default); changed = true; }
                     if let Some(c) = l.cover.as_mut() {
-                        changed |= single(ui, "Banner subtitle", &mut c.subtitle);
-                        ui.label("Description (under the title)");
-                        changed |= ui.add(egui::TextEdit::multiline(&mut c.description).desired_rows(3).desired_width(f32::INFINITY)).changed();
+                        ui.weak("Write the subtitle and description on the table of contents.");
                         ui.horizontal(|ui| {
                             ui.label(format!("Banner picture: {}", if c.image.is_some() { "chosen" } else { "none" }));
                             if ui.button("Choose picture…").clicked() { want_cover = true; }
