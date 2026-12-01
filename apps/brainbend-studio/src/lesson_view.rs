@@ -465,6 +465,7 @@ impl App {
         let mut add = false;
         let before = Snap::of(self.project.as_ref().unwrap());
         let mut turn_on = false;
+        let mut cover_edit: Option<(String, String, String)> = None;
         egui::ScrollArea::vertical().id_salt("lesson-toc").auto_shrink([false, false]).show(ui, |ui| {
             let w = ui.available_width().min(760.0);
             let pad = ((ui.available_width() - w) / 2.0).max(0.0);
@@ -485,9 +486,12 @@ impl App {
                     egui::Frame::new().fill(dark).corner_radius(4).inner_margin(24).show(ui, |ui| {
                         ui.set_width(w - 48.0);
                         let on = egui::Color32::WHITE;
-                        ui.label(egui::RichText::new(&name).size(30.0).strong().color(on));
-                        if !c.subtitle.is_empty() { ui.label(egui::RichText::new(&c.subtitle).size(16.0).color(on)); }
-                        if !c.description.is_empty() { ui.label(egui::RichText::new(&c.description).size(14.0).color(on)); }
+                        let dim = on.gamma_multiply(0.6);
+                        let (mut n, mut sub, mut desc) = (name.clone(), c.subtitle.clone(), c.description.clone());
+                        let a = styled_edit(ui, egui::Id::new("toc-name"), &mut n, 32.0, on, true, false, "Lesson title", dim, false, false);
+                        let b = styled_edit(ui, egui::Id::new("toc-sub"), &mut sub, 18.0, on, false, false, "Subtitle", dim, false, false);
+                        let d = styled_edit(ui, egui::Id::new("toc-desc"), &mut desc, 15.0, on, false, false, "A short paragraph about the lesson", dim, false, true);
+                        if a.changed() || b.changed() || d.changed() { cover_edit = Some((n, sub, desc)); }
                     });
                     ui.add_space(16.0);
                     for (si, s) in lesson.sections.iter().enumerate() {
@@ -523,6 +527,17 @@ impl App {
                 });
             });
         });
+        if let Some((n, sub, desc)) = cover_edit {
+            let editing = ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some());
+            if !(self.edit_open && editing) { self.undo.push(Snap::of(self.project.as_ref().unwrap())); self.redo.clear(); }
+            self.edit_open = true;
+            self.dirty = true;
+            self.project.as_mut().unwrap().name = n;
+            let l = self.lesson_mut();
+            let c = l.cover.get_or_insert_with(Default::default);
+            c.subtitle = sub;
+            c.description = desc;
+        }
         if !edits.is_empty() {
             let editing = ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some());
             if !(self.edit_open && editing) { self.undo.push(before); self.redo.clear(); }
@@ -540,111 +555,284 @@ impl App {
         if let Some(si) = open { self.web_open_section(si); }
     }
 
-    /// A close-enough picture of the published lesson; the real page is one click away in Preview.
+    /// The section as it will look when published: the lesson's own colors and layout, and every piece of text edited where it stands.
+    /// Pictures, links and settings are chosen in Properties; the words are written here.
     fn lesson_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let lesson = self.lesson_ref().clone();
-        let (name, theme) = { let p = self.project.as_ref().unwrap(); (p.name.clone(), p.theme.clone()) };
-        let accent = { let c = theme.color(4); egui::Color32::from_rgb(c.0, c.1, c.2) };
+        let theme = self.project.as_ref().unwrap().theme.clone();
+        let lk = Look::of(&theme, &lesson);
+        let shown = self.sec.min(lesson.sections.len().saturating_sub(1));
+        let Some(original) = lesson.sections.get(shown).cloned() else { return };
+        let mut s = original.clone();
+        let before = Snap::of(self.project.as_ref().unwrap());
         let mut pick: Option<(usize, Option<usize>)> = None;
         // What a block's right-click menu asked for: (section, block, 0 move up, 1 move down, 2 duplicate, 3 delete).
         let mut act: Option<(usize, usize, u8)> = None;
-        let shown = self.sec;
+        let menu_id = egui::Id::new("lesson-block-menu");
+        ui.painter().rect_filled(ui.max_rect(), 0.0, lk.page);
+        let mut menu_at: Option<(usize, egui::Pos2)> = None;
         egui::ScrollArea::vertical().id_salt("lesson-preview").auto_shrink([false, false]).show(ui, |ui| {
-            let w = ui.available_width().min(760.0);
-            let pad = ((ui.available_width() - w) / 2.0).max(0.0);
+            ui.visuals_mut().override_text_color = Some(lk.text);
+            ui.visuals_mut().hyperlink_color = lk.accent_text;
+            ui.visuals_mut().selection.bg_fill = lk.accent.gamma_multiply(0.45);
+            let avail = ui.available_width();
+            // The title band: the section's title and summary on a soft ground, as at the top of a module page.
+            let band = ui.painter().add(egui::Shape::Noop);
+            let top = ui.cursor().top();
+            let colw = (avail - 40.0).clamp(120.0, 800.0);
+            let pad = ((avail - colw) / 2.0).max(0.0);
             ui.horizontal_top(|ui| {
                 ui.add_space(pad);
                 ui.vertical(|ui| {
-                    ui.set_width(w);
-                    ui.add_space(12.0);
-                    // A section's tab shows that section alone.
-                    for (si, s) in lesson.sections.iter().enumerate().filter(|(si, _)| *si == shown) {
-                        let r = ui.add(egui::Label::new(egui::RichText::new(if s.title.is_empty() { "(untitled section)" } else { &s.title }).size(24.0).strong()).sense(egui::Sense::click()));
-                        if r.clicked() { pick = Some((si, None)); }
-                        if !s.summary.is_empty() { ui.label(egui::RichText::new(&s.summary).size(14.0).color(ui.visuals().weak_text_color())); }
-                        ui.add_space(8.0);
-                        for (bi, b) in s.blocks.iter().enumerate() {
-                            let selected = self.sec == si && self.blk == Some(bi);
-                            let stroke = if selected { egui::Stroke::new(2.0, accent) } else { egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color) };
-                            let frame = egui::Frame::new().stroke(stroke).corner_radius(4).inner_margin(10).show(ui, |ui| {
-                                ui.set_width(w - 22.0);
-                                self.block_preview(ui, ctx, &b.kind, accent);
-                            });
-                            let resp = ui.interact(frame.response.rect, egui::Id::new(("block-click", si, bi)), egui::Sense::click());
-                            if resp.clicked() || resp.secondary_clicked() { pick = Some((si, Some(bi))); }
-                            let count = s.blocks.len();
-                            resp.context_menu(|ui| {
-                                if ui.add_enabled(bi > 0, egui::Button::new("Move up")).clicked() { act = Some((si, bi, 0)); ui.close(); }
-                                if ui.add_enabled(bi + 1 < count, egui::Button::new("Move down")).clicked() { act = Some((si, bi, 1)); ui.close(); }
-                                if ui.button("Duplicate").clicked() { act = Some((si, bi, 2)); ui.close(); }
-                                ui.separator();
-                                if ui.add(egui::Button::new("Delete").shortcut_text("Del")).clicked() { act = Some((si, bi, 3)); ui.close(); }
-                            });
-                            ui.add_space(8.0);
-                        }
-                        if s.blocks.is_empty() { ui.weak("This section has no blocks. Use + Add block."); }
-                        ui.add_space(24.0);
-                    }
+                    ui.set_width(colw);
+                    ui.add_space(36.0);
+                    styled_edit(ui, egui::Id::new(("lp-title", &s.id)), &mut s.title, 38.0, lk.text, true, false, "Section title", lk.muted, false, false);
+                    styled_edit(ui, egui::Id::new(("lp-summary", &s.id)), &mut s.summary, 18.0, lk.muted, false, false, "A sentence or two about this section", lk.muted, false, true);
+                    ui.add_space(32.0);
                 });
             });
+            let bottom = ui.cursor().top();
+            let band_rect = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), top), egui::pos2(ui.max_rect().left() + avail, bottom));
+            ui.painter().set(band, egui::Shape::Vec(vec![egui::Shape::rect_filled(band_rect, 0.0, lk.soft), egui::Shape::line_segment([band_rect.left_bottom(), band_rect.right_bottom()], egui::Stroke::new(1.0, lk.line))]));
+            if ui.input(|i| i.pointer.primary_pressed()) && ui.rect_contains_pointer(band_rect) { pick = Some((shown, None)); }
+            ui.add_space(32.0);
+            let count = s.blocks.len();
+            for bi in 0..count {
+                let kind_tag = std::mem::discriminant(&s.blocks[bi].kind);
+                let _ = kind_tag;
+                let wide = matches!(s.blocks[bi].kind, BlockKind::Image { .. } | BlockKind::Video { .. } | BlockKind::ImageText { .. } | BlockKind::Items { .. });
+                let full = matches!(s.blocks[bi].kind, BlockKind::Statement { .. });
+                let w = if full { avail } else { (avail - 40.0).clamp(120.0, if wide { 1040.0 } else { 800.0 }) };
+                let pad = ((avail - w) / 2.0).max(0.0);
+                let selected = self.blk == Some(bi);
+                let mut rect = egui::Rect::NOTHING;
+                ui.horizontal_top(|ui| {
+                    ui.add_space(pad);
+                    let r = ui.vertical(|ui| {
+                        ui.set_width(w);
+                        let block = &mut s.blocks[bi];
+                        self.block_preview(ui, ctx, block, &lk, w);
+                    });
+                    rect = r.response.rect;
+                });
+                // The choice of a block, and its menu, work anywhere on it, its text included.
+                let hit = rect.expand2(egui::vec2(8.0, 6.0));
+                let over = ui.rect_contains_pointer(hit);
+                if over && ui.input(|i| i.pointer.primary_pressed()) { pick = Some((shown, Some(bi))); }
+                if over && ui.input(|i| i.pointer.secondary_clicked()) { pick = Some((shown, Some(bi))); menu_at = ui.input(|i| i.pointer.interact_pos()).map(|p| (bi, p)); }
+                if selected { ui.painter().rect_stroke(hit, 4.0, egui::Stroke::new(2.0, lk.accent), egui::StrokeKind::Outside); }
+                else if over { ui.painter().rect_stroke(hit, 4.0, egui::Stroke::new(1.0, lk.line), egui::StrokeKind::Outside); }
+                ui.add_space(28.0);
+            }
+            if count == 0 { ui.vertical_centered(|ui| { ui.label(egui::RichText::new("This section has no blocks yet. Use the bar above to add one.").color(lk.muted)); }); }
+            ui.add_space(60.0);
         });
-        if let Some((s, b)) = pick { self.sec = s; self.blk = b; }
-        if let Some((s, b, what)) = act {
-            self.sec = s;
+        if let Some(m) = menu_at { ctx.data_mut(|d| d.insert_temp(menu_id, m)); }
+        let open: Option<(usize, egui::Pos2)> = ctx.data(|d| d.get_temp(menu_id));
+        if let Some((bi, at)) = open {
+            let count = s.blocks.len();
+            let area = egui::Area::new(menu_id.with("area")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_min_width(130.0);
+                    if ui.add_enabled(bi > 0, egui::Button::new("Move up")).clicked() { act = Some((shown, bi, 0)); }
+                    if ui.add_enabled(bi + 1 < count, egui::Button::new("Move down")).clicked() { act = Some((shown, bi, 1)); }
+                    if ui.button("Duplicate").clicked() { act = Some((shown, bi, 2)); }
+                    ui.separator();
+                    if ui.add(egui::Button::new("Delete").shortcut_text("Del")).clicked() { act = Some((shown, bi, 3)); }
+                });
+            });
+            let outside = ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_interact_pos().is_some_and(|p| !area.response.rect.contains(p));
+            if act.is_some() || outside && menu_at.is_none() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) { ctx.data_mut(|d| d.remove_temp::<(usize, egui::Pos2)>(menu_id)); }
+        }
+        if s != original {
+            let editing = ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some());
+            if !(self.edit_open && editing) { self.undo.push(before); self.redo.clear(); }
+            self.edit_open = true;
+            self.dirty = true;
+            if let Some(slot) = self.lesson_mut().sections.get_mut(shown) { *slot = s; }
+        }
+        if let Some((si, b)) = pick { self.sec = si; self.blk = b; }
+        if let Some((si, b, what)) = act {
+            self.sec = si;
             self.blk = Some(b);
             match what { 0 => self.move_block(-1), 1 => self.move_block(1), 2 => self.duplicate_block(), _ => self.delete_block() }
         }
     }
 
-    fn block_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, kind: &BlockKind, accent: egui::Color32) {
-        let text = ui.visuals().text_color();
-        let weak = ui.visuals().weak_text_color();
-        let note = |ui: &mut egui::Ui, s: &str| { ui.label(egui::RichText::new(s).color(weak).italics()); };
-        match kind {
-            BlockKind::Heading { text: t, level } => { ui.label(egui::RichText::new(t).size(match level { 1 => 26.0, 2 => 21.0, _ => 17.0 }).strong()); }
-            BlockKind::Text { text: t } => show_markdown(ui, t, 15.0),
-            BlockKind::Image { asset, alt, caption, crop, .. } => {
-                self.picture(ui, ctx, asset.as_deref(), *crop, "No picture chosen", 520.0);
-                if !alt.is_empty() { note(ui, &format!("Alt text: {alt}")); }
-                if !caption.is_empty() { ui.label(egui::RichText::new(caption).size(13.0).color(weak)); }
+    /// One block as the published page shows it, its words editable in place.
+    fn block_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, block: &mut Block, lk: &Look, w: f32) {
+        let bid = block.id.clone();
+        let fid = |part: &str, i: usize| egui::Id::new(("lp", &bid, part.to_string(), i));
+        let note = |ui: &mut egui::Ui, s: &str| { ui.label(egui::RichText::new(s).color(lk.muted).italics().size(14.0)); };
+        // A grey stand-in for a video or audio file, which only the player can show.
+        let stand_in = |ui: &mut egui::Ui, h: f32, what: &str| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
+            ui.painter().rect_filled(r, 14.0, lk.dark);
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, what, egui::FontId::proportional(16.0), lk.on_dark);
+        };
+        match &mut block.kind {
+            BlockKind::Heading { text, level } => {
+                let size = match *level { 1 => 36.0, 2 => 28.0, _ => 21.0 };
+                styled_edit(ui, fid("t", 0), text, size, lk.text, true, false, "Heading", lk.muted, false, false);
             }
-            BlockKind::ImageText { asset, text: t, image_right, crop, .. } => {
+            BlockKind::Text { text } => { rich_edit(ui, ctx, fid("t", 0), text, 18.0, "Write your text here", lk); }
+            BlockKind::Image { asset, caption, width, crop, .. } => {
+                let max = match width { ImageWidth::Full => w, ImageWidth::Medium => 620.0_f32.min(w), ImageWidth::Small => 380.0_f32.min(w) };
+                let crop = *crop;
+                ui.vertical_centered(|ui| {
+                    self.picture(ui, ctx, asset.as_deref(), crop, "No picture chosen. Choose one in Properties.", max, lk);
+                });
+                styled_edit(ui, fid("c", 0), caption, 15.0, lk.muted, false, false, "Add a caption", lk.muted, false, false);
+            }
+            BlockKind::ImageText { asset, text, image_right, crop, .. } => {
+                let (asset, image_right, crop) = (asset.clone(), *image_right, *crop);
                 ui.columns(2, |cols| {
-                    let (a, b) = if *image_right { (1, 0) } else { (0, 1) };
-                    cols[b].vertical(|ui| self.picture(ui, ctx, asset.as_deref(), *crop, "No picture chosen", 240.0));
-                    show_markdown(&mut cols[a], t, 15.0);
+                    let (a, b) = if image_right { (1, 0) } else { (0, 1) };
+                    cols[b].vertical(|ui| self.picture(ui, ctx, asset.as_deref(), crop, "No picture chosen. Choose one in Properties.", w / 2.0, lk));
+                    rich_edit(&mut cols[a], ctx, fid("t", 0), text, 18.0, "Describe the picture here", lk);
                 });
             }
-            BlockKind::Video { asset, caption, .. } => { note(ui, &format!("Video: {}", self.asset_name(asset.as_deref()))); if !caption.is_empty() { ui.label(caption); } }
-            BlockKind::Audio { asset, caption } => { note(ui, &format!("Audio: {}", self.asset_name(asset.as_deref()))); if !caption.is_empty() { ui.label(caption); } }
-            BlockKind::Button { label, .. } => { ui.vertical_centered(|ui| { ui.add(egui::Button::new(egui::RichText::new(label).strong().color(egui::Color32::WHITE)).fill(accent).corner_radius(18).min_size(egui::vec2(120.0, 32.0))); }); }
+            BlockKind::Video { asset, caption, .. } => {
+                stand_in(ui, (w * 9.0 / 16.0).min(420.0), &format!("▶  Video: {}", self.asset_name(asset.as_deref())));
+                styled_edit(ui, fid("c", 0), caption, 15.0, lk.muted, false, false, "Add a caption", lk.muted, false, false);
+            }
+            BlockKind::Audio { asset, caption } => {
+                stand_in(ui, 56.0, &format!("♪  Audio: {}", self.asset_name(asset.as_deref())));
+                styled_edit(ui, fid("c", 0), caption, 15.0, lk.muted, false, false, "Add a caption", lk.muted, false, false);
+            }
+            BlockKind::Button { label, .. } => { pill(ui, fid("t", 0), label, lk); }
             BlockKind::Continue { label } => {
-                ui.vertical_centered(|ui| { ui.add(egui::Button::new(egui::RichText::new(label).strong().color(egui::Color32::WHITE)).fill(accent).corner_radius(18).min_size(egui::vec2(120.0, 32.0))); });
-                note(ui, "Everything below stays hidden until the learner presses Continue.");
+                pill(ui, fid("t", 0), label, lk);
+                ui.vertical_centered(|ui| note(ui, "Everything below stays hidden until the learner presses Continue."));
             }
-            BlockKind::Divider => { ui.separator(); }
-            BlockKind::Spacer => { ui.add_space(30.0); }
-            BlockKind::Quote { text: t, by } => {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(4.0, 40.0), egui::Sense::hover());
-                    ui.painter().rect_filled(r, 2.0, accent);
-                    ui.vertical(|ui| { ui.label(egui::RichText::new(t).italics().size(17.0)); if !by.is_empty() { ui.label(egui::RichText::new(format!("— {by}")).color(weak)); } });
+            BlockKind::Divider => {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 14.0), egui::Sense::hover());
+                ui.painter().line_segment([r.left_center(), r.right_center()], egui::Stroke::new(2.0, lk.line));
+            }
+            BlockKind::Spacer => { ui.add_space(48.0); }
+            BlockKind::Quote { text, by } => {
+                let top = ui.cursor().top();
+                ui.horizontal_top(|ui| {
+                    ui.add_space(34.0);
+                    ui.vertical(|ui| {
+                        styled_edit(ui, fid("t", 0), text, 24.0, lk.text, false, true, "A quotation", lk.muted, false, true);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("—").color(lk.muted).size(16.0));
+                            styled_edit(ui, fid("by", 0), by, 16.0, lk.muted, false, false, "Said by", lk.muted, false, false);
+                        });
+                    });
                 });
+                let bottom = ui.min_rect().bottom();
+                let x = ui.min_rect().left();
+                ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + 6.0, bottom)), 3.0, lk.accent2);
             }
-            BlockKind::Statement { text: t } => { ui.vertical_centered(|ui| { ui.label(egui::RichText::new(t).size(22.0).strong().color(text)); }); }
+            BlockKind::Statement { text } => {
+                let band = ui.painter().add(egui::Shape::Noop);
+                let top = ui.cursor().top();
+                ui.add_space(48.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(((w - 800.0) / 2.0).max(24.0));
+                    ui.vertical(|ui| {
+                        ui.set_width((w - 48.0).min(800.0));
+                        styled_edit(ui, fid("t", 0), text, 30.0, lk.on_accent, true, false, "The one thing to remember", lk.on_accent.gamma_multiply(0.6), true, true);
+                    });
+                });
+                ui.add_space(48.0);
+                let r = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), top), egui::pos2(ui.max_rect().left() + w, ui.cursor().top()));
+                ui.painter().set(band, egui::Shape::rect_filled(r, 0.0, lk.accent));
+            }
             BlockKind::Items { style, items } => {
-                ui.label(egui::RichText::new(style.label()).small().color(weak));
-                for (i, it) in items.iter().enumerate() {
-                    let head = match style { ItemsStyle::Process => format!("{}. {}", i + 1, it.title), ItemsStyle::Accordion => format!("▸ {}", it.title), _ => it.title.clone() };
-                    ui.label(egui::RichText::new(head).strong());
-                    if i == 0 || matches!(style, ItemsStyle::Process | ItemsStyle::Timeline) { show_markdown(ui, &it.body, 14.0); }
+                let style = *style;
+                let n = items.len();
+                let active_id = fid("tab", 0);
+                let mut active: usize = ctx.data(|d| d.get_temp(active_id)).unwrap_or(0);
+                if active >= n { active = 0; }
+                match style {
+                    ItemsStyle::Tabs => {
+                        ui.horizontal_wrapped(|ui| {
+                            for (i, it) in items.iter_mut().enumerate() {
+                                let on = i == active;
+                                ui.vertical(|ui| {
+                                    let width = (ui.fonts_mut(|f| f.layout_no_wrap(it.title.clone(), egui::FontId::proportional(17.0), lk.text).size().x) + 24.0).max(70.0);
+                                    let r = ui.add(egui::TextEdit::singleline(&mut it.title).id(fid("it", i)).frame(egui::Frame::NONE).font(egui::FontId::proportional(17.0)).text_color(if on { lk.accent_text } else { lk.text }).hint_text("Tab").desired_width(width).horizontal_align(egui::Align::Center));
+                                    if r.has_focus() || r.clicked() { active = i; }
+                                    let (u, _) = ui.allocate_exact_size(egui::vec2(width + 8.0, 4.0), egui::Sense::hover());
+                                    if on { ui.painter().rect_filled(u, 0.0, lk.accent); }
+                                });
+                            }
+                        });
+                        let line = ui.cursor().top();
+                        ui.painter().line_segment([egui::pos2(ui.min_rect().left(), line), egui::pos2(ui.min_rect().left() + w, line)], egui::Stroke::new(2.0, lk.line));
+                        ui.add_space(14.0);
+                        if let Some(it) = items.get_mut(active) { rich_edit(ui, ctx, fid("ib", active), &mut it.body, 18.0, "Add the details here", lk); }
+                    }
+                    ItemsStyle::Flashcards => {
+                        let cols = if w > 700.0 { 3 } else { 2 };
+                        for row in 0..n.div_ceil(cols) {
+                            ui.columns(cols, |cs| {
+                                for c in 0..cols {
+                                    let i = row * cols + c;
+                                    let Some(it) = items.get_mut(i) else { continue };
+                                    egui::Frame::new().fill(lk.soft).stroke(egui::Stroke::new(2.0, lk.accent)).corner_radius(14).inner_margin(16).show(&mut cs[c], |ui| {
+                                        ui.set_min_height(110.0);
+                                        ui.set_width(ui.available_width());
+                                        styled_edit(ui, fid("it", i), &mut it.title, 18.0, lk.text, true, false, "Front of card", lk.muted, true, true);
+                                        ui.add_space(6.0);
+                                        styled_edit(ui, fid("ib", i), &mut it.body, 15.0, lk.muted, false, false, "Back of card", lk.muted, true, true);
+                                    });
+                                }
+                            });
+                            ui.add_space(10.0);
+                        }
+                    }
+                    _ => {
+                        let timeline = style == ItemsStyle::Timeline;
+                        let top = ui.cursor().top();
+                        for (i, it) in items.iter_mut().enumerate() {
+                            let card = matches!(style, ItemsStyle::Accordion);
+                            let body = |ui: &mut egui::Ui, it: &mut Item| {
+                                styled_edit(ui, fid("it", i), &mut it.title, 19.0, if timeline { lk.accent_text } else { lk.text }, true, false, if timeline { "Date or label" } else { "Title" }, lk.muted, false, false);
+                                rich_edit(ui, ctx, fid("ib", i), &mut it.body, 17.0, "Add the details here", lk);
+                            };
+                            if card {
+                                egui::Frame::new().fill(lk.soft).stroke(egui::Stroke::new(1.0, lk.line)).corner_radius(14).inner_margin(egui::Margin::symmetric(20, 14)).show(ui, |ui| { ui.set_width(ui.available_width()); body(ui, it); });
+                                ui.add_space(10.0);
+                            } else {
+                                ui.horizontal_top(|ui| {
+                                    if matches!(style, ItemsStyle::Process) {
+                                        let (r, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+                                        ui.painter().circle_filled(r.center(), 22.0, lk.accent);
+                                        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, format!("{}", i + 1), egui::FontId::proportional(18.0), lk.on_accent);
+                                        ui.add_space(8.0);
+                                    } else { ui.add_space(26.0); }
+                                    ui.vertical(|ui| { ui.set_width(ui.available_width()); body(ui, it); });
+                                });
+                                ui.add_space(14.0);
+                            }
+                        }
+                        if timeline {
+                            let x = ui.min_rect().left() + 8.0;
+                            ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + 3.0, ui.cursor().top())), 0.0, lk.accent);
+                        }
+                    }
                 }
+                ctx.data_mut(|d| d.insert_temp(active_id, active));
             }
             BlockKind::KnowledgeCheck(q) => {
-                ui.label(egui::RichText::new("Knowledge check").small().color(weak));
-                ui.label(egui::RichText::new(&q.prompt).strong().size(16.0));
-                for c in &q.choices { ui.label(format!("{}  {}", if q.multiple { "☐" } else { "○" }, c.text)); }
-                if !matches!(q.style, QuestionStyle::Choice) { note(ui, "Shown in the published lesson; edit it in Properties."); }
+                egui::Frame::new().fill(lk.soft).stroke(egui::Stroke::new(1.0, lk.line)).corner_radius(14).inner_margin(24).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(egui::RichText::new("KNOWLEDGE CHECK").size(12.0).strong().color(lk.accent_text));
+                    styled_edit(ui, fid("q", 0), &mut q.prompt, 20.0, lk.text, true, false, "Ask the question", lk.muted, false, true);
+                    ui.add_space(6.0);
+                    let mark = if q.multiple { "☐" } else { "○" };
+                    for (i, c) in q.choices.iter_mut().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(mark).size(18.0).color(lk.muted));
+                            styled_edit(ui, fid("ch", i), &mut c.text, 17.0, lk.text, false, false, "Choice", lk.muted, false, false);
+                        });
+                    }
+                    if !matches!(q.style, QuestionStyle::Choice) { ui.add_space(4.0); note(ui, "This style is shown fully in the published lesson. Set it up in Properties."); }
+                });
             }
         }
     }
@@ -653,7 +841,8 @@ impl App {
         key.and_then(|k| self.project.as_ref().and_then(|p| p.assets.get(k))).map(|a| a.name.clone()).unwrap_or_else(|| "none chosen".into())
     }
 
-    fn picture(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, asset: Option<&str>, crop: Option<[f32; 4]>, empty: &str, max_w: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn picture(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, asset: Option<&str>, crop: Option<[f32; 4]>, empty: &str, max_w: f32, lk: &Look) {
         match asset.and_then(|k| self.texture(ctx, k)) {
             Some(tex) => match crop {
                 // Only the kept part shows, at the size it would have if the picture were not cropped.
@@ -663,13 +852,118 @@ impl App {
                     let (nw, nh) = (tw * cw, th * ch);
                     let k = (max_w.min(ui.available_width()) / nw.max(1.0)).min(1.0);
                     let uv = egui::Rect::from_min_max(egui::pos2(c[0], c[1]), egui::pos2(1.0 - c[2], 1.0 - c[3]));
-                    ui.add(egui::Image::new(&tex).uv(uv).fit_to_exact_size(egui::vec2(nw * k, nh * k)).corner_radius(4));
+                    ui.add(egui::Image::new(&tex).uv(uv).fit_to_exact_size(egui::vec2(nw * k, nh * k)).corner_radius(14));
                 }
-                None => { ui.add(egui::Image::new(&tex).max_width(max_w.min(ui.available_width())).corner_radius(4)); }
+                None => { ui.add(egui::Image::new(&tex).max_width(max_w.min(ui.available_width())).corner_radius(14)); }
             },
-            None => { ui.label(egui::RichText::new(empty).italics().color(ui.visuals().weak_text_color())); }
+            None => {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(max_w.min(ui.available_width()), 160.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 14.0, lk.soft);
+                ui.painter().rect_stroke(r, 14.0, egui::Stroke::new(1.0, lk.line), egui::StrokeKind::Inside);
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, empty, egui::FontId::proportional(15.0), lk.muted);
+            }
         }
     }
+}
+
+/// The colors of the published page, worked out from the theme and the lesson's own primary and secondary colors.
+pub(crate) struct Look {
+    text: egui::Color32,
+    page: egui::Color32,
+    soft: egui::Color32,
+    line: egui::Color32,
+    muted: egui::Color32,
+    dark: egui::Color32,
+    on_dark: egui::Color32,
+    accent: egui::Color32,
+    accent2: egui::Color32,
+    on_accent: egui::Color32,
+    accent_text: egui::Color32,
+}
+
+fn c32(c: brainbend_doc::Rgba) -> egui::Color32 { egui::Color32::from_rgb(c.0, c.1, c.2) }
+
+/// `a` by the share `t`, the rest `b`: the page's `color-mix(in srgb, a t%, b)`.
+fn mixc(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let m = |x: u8, y: u8| (x as f32 * t + y as f32 * (1.0 - t)).round().clamp(0.0, 255.0) as u8;
+    egui::Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+}
+
+fn luma(c: egui::Color32) -> f32 { (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32) / 255.0 }
+
+impl Look {
+    pub(crate) fn of(theme: &brainbend_doc::Theme, lesson: &WebLesson) -> Look {
+        let text = c32(theme.color(0));
+        let page = c32(theme.color(1));
+        let dark = c32(theme.color(2));
+        let accent = c32(lesson.primary.unwrap_or(theme.color(4)));
+        let accent2 = c32(lesson.secondary.unwrap_or(theme.color(5)));
+        let ink = |bg: egui::Color32| if luma(bg) > 0.6 { egui::Color32::from_rgb(20, 24, 30) } else { egui::Color32::WHITE };
+        // Text in the accent color is darkened or lightened until it can be read on the page, as the published page does.
+        let mut accent_text = accent;
+        for step in 0..=10 {
+            let toward = if luma(page) > 0.5 { egui::Color32::BLACK } else { egui::Color32::WHITE };
+            accent_text = mixc(toward, accent, step as f32 / 10.0);
+            if (luma(accent_text) - luma(page)).abs() > 0.4 { break; }
+        }
+        Look { text, page, soft: mixc(text, page, 0.05), line: mixc(text, page, 0.14), muted: mixc(text, page, 0.72), dark, on_dark: ink(dark), accent, accent2, on_accent: ink(accent), accent_text }
+    }
+}
+
+/// A line or a few lines of text that are edited where they stand: no box, the page's own size and weight.
+#[allow(clippy::too_many_arguments)]
+fn styled_edit(ui: &mut egui::Ui, id: egui::Id, text: &mut String, size: f32, color: egui::Color32, bold: bool, italic: bool, hint: &str, hint_color: egui::Color32, center: bool, multiline: bool) -> egui::Response {
+    let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+        let mut job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), egui::FontId::proportional(size), color, wrap);
+        for s in &mut job.sections {
+            s.format.italics = italic;
+            if bold { s.format.coords = egui::epaint::text::VariationCoords::new([(b"wght", 700.0)]); }
+        }
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let hint = egui::RichText::new(hint).size(size).color(hint_color);
+    let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(1) } else { egui::TextEdit::singleline(text) };
+    let mut edit = edit.id(id).frame(egui::Frame::NONE).layouter(&mut layouter).hint_text(hint).desired_width(f32::INFINITY).text_color(color);
+    if center { edit = edit.horizontal_align(egui::Align::Center); }
+    ui.add(edit)
+}
+
+/// Text in the Markdown subset: shown as the page shows it, and a click turns it into the box where the marks are typed (with the Bold, Italic,
+/// Link and List buttons) until the pointer is pressed somewhere else.
+fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, text: &mut String, size: f32, hint: &str, lk: &Look) {
+    let state = id.with("editing");
+    let editing: bool = ctx.data(|d| d.get_temp(state)).unwrap_or(false);
+    if editing {
+        let field = egui::Id::new(("lesson-md", id));
+        let fresh: bool = ctx.data(|d| d.get_temp(state.with("fresh"))).unwrap_or(false);
+        if fresh { ctx.memory_mut(|m| m.request_focus(field)); ctx.data_mut(|d| d.insert_temp(state.with("fresh"), false)); }
+        let r = ui.scope(|ui| { md_edit(ui, id, text, 3); });
+        let pressed_outside = ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_interact_pos().is_some_and(|p| !r.response.rect.expand(2.0).contains(p));
+        if pressed_outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) { ctx.data_mut(|d| d.insert_temp(state, false)); }
+        return;
+    }
+    let top = ui.cursor().top();
+    if text.trim().is_empty() { ui.label(egui::RichText::new(hint).size(size).color(lk.muted)); } else { show_markdown(ui, text, size); }
+    let rect = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().left() + ui.available_width().max(1.0), ui.cursor().top().max(top + 8.0)));
+    let r = ui.interact(rect, id.with("click"), egui::Sense::click());
+    if r.hovered() { ctx.set_cursor_icon(egui::CursorIcon::Text); }
+    if r.clicked() { ctx.data_mut(|d| { d.insert_temp(state, true); d.insert_temp(state.with("fresh"), true); }); }
+}
+
+/// A button of the page: a pill in the accent color whose label is edited on it.
+fn pill(ui: &mut egui::Ui, id: egui::Id, label: &mut String, lk: &Look) {
+    ui.vertical_centered(|ui| {
+        let font = egui::FontId::proportional(17.0);
+        let tw = ui.fonts_mut(|f| f.layout_no_wrap(if label.is_empty() { "Button".into() } else { label.clone() }, font, lk.on_accent).size().x);
+        egui::Frame::new().fill(lk.accent).corner_radius(255).inner_margin(egui::Margin::symmetric(32, 12)).show(ui, |ui| {
+            let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
+                let mut job = egui::text::LayoutJob::simple(buf.as_str().to_owned(), egui::FontId::proportional(17.0), lk.on_accent, wrap);
+                for s in &mut job.sections { s.format.coords = egui::epaint::text::VariationCoords::new([(b"wght", 700.0)]); }
+                ui.fonts_mut(|f| f.layout_job(job))
+            };
+            ui.add(egui::TextEdit::singleline(label).id(id).frame(egui::Frame::NONE).layouter(&mut layouter).text_color(lk.on_accent).hint_text(egui::RichText::new("Button").color(lk.on_accent.gamma_multiply(0.6))).desired_width(tw.max(48.0) + 6.0).horizontal_align(egui::Align::Center));
+        });
+    });
 }
 
 /// A multi-line Markdown editor with small buttons for bold, italic, links and bullets.
@@ -774,7 +1068,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), scope));
     match kind {
         BlockKind::Heading { text, level } => {
-            sec(ui, "content", "Content", true, |ui| { changed |= single(ui, "Heading", text); });
+            let _ = &text;
             sec(ui, "appearance", "Appearance", false, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Size");
@@ -783,14 +1077,16 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
             });
         }
         BlockKind::Text { text } => {
-            sec(ui, "content", "Content", true, |ui| { changed |= md_edit(ui, id, text, 10); ui.weak(markdown_hint()); });
+            let _ = (&text, id);
+            ui.weak("Write and format the text on the page: click it to edit. ");
+            ui.weak(markdown_hint());
         }
         BlockKind::Image { asset, alt, caption, width, decorative, crop } => {
             sec(ui, "picture", "Picture", true, |ui| {
                 asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose picture…");
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);
             });
-            sec(ui, "content", "Caption", false, |ui| { changed |= single(ui, "Caption", caption); });
+            let _ = &caption;
             sec(ui, "appearance", "Appearance", false, |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Width");
@@ -807,13 +1103,13 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
                 asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose picture…");
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);
             });
-            sec(ui, "content", "Text", false, |ui| { changed |= md_edit(ui, id, text, 8); });
+            let _ = &text;
             sec(ui, "appearance", "Layout", false, |ui| { changed |= ui.checkbox(image_right, "Picture on the right").changed(); });
             sec(ui, "access", "Accessibility", false, |ui| { changed |= single(ui, "Alt text (describe the picture)", alt); });
         }
         BlockKind::Video { asset, captions, caption } => {
             sec(ui, "picture", "Video", true, |ui| { asset_row(ui, "Video", asset.as_deref(), names, want, LessonAsset::Video, "Choose video…"); });
-            sec(ui, "content", "Caption", false, |ui| { changed |= single(ui, "Caption", caption); });
+            let _ = &caption;
             sec(ui, "access", "Accessibility", false, |ui| {
                 asset_row(ui, "Captions", captions.as_deref(), names, want, LessonAsset::Captions, "Choose captions (.vtt)…");
                 if captions.is_some() && ui.small_button("Remove captions").clicked() { *captions = None; changed = true; }
@@ -821,33 +1117,26 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
         }
         BlockKind::Audio { asset, caption } => {
             sec(ui, "picture", "Audio", true, |ui| { asset_row(ui, "Audio", asset.as_deref(), names, want, LessonAsset::Audio, "Choose audio…"); });
-            sec(ui, "content", "Caption", false, |ui| { changed |= single(ui, "Caption", caption); });
+            let _ = &caption;
         }
         BlockKind::Button { label, url } => {
-            sec(ui, "content", "Content", true, |ui| { changed |= single(ui, "Label", label); });
+            let _ = &label;
             sec(ui, "link", "Link", true, |ui| {
                 changed |= single(ui, "Address (https:// or mailto:)", url);
                 if !(url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")) { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "The address must start with https://, http:// or mailto:."); }
             });
         }
         BlockKind::Continue { label } => {
-            sec(ui, "content", "Content", true, |ui| {
-                changed |= single(ui, "Button label", label);
-                ui.weak("Hides everything below until the learner presses the button.");
-            });
+            let _ = &label;
+            ui.weak("Hides everything below until the learner presses the button. Write its label on the button.");
         }
         BlockKind::Quote { text, by } => {
-            sec(ui, "content", "Content", true, |ui| {
-                ui.label("Quote");
-                changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(4).desired_width(f32::INFINITY)).changed();
-                changed |= single(ui, "Said by", by);
-            });
+            let _ = (&text, &by);
+            ui.weak("Write the quotation, and who said it, on the page.");
         }
         BlockKind::Statement { text } => {
-            sec(ui, "content", "Content", true, |ui| {
-                ui.label("Statement");
-                changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(3).desired_width(f32::INFINITY)).changed();
-            });
+            let _ = &text;
+            ui.weak("Write the statement on the page.");
         }
         BlockKind::Items { style, items } => {
             sec(ui, "appearance", "Layout", false, |ui| {
@@ -858,7 +1147,6 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
                     });
                 });
             });
-            let (title_label, body_label) = match style { ItemsStyle::Timeline => ("Date or label", "Details"), ItemsStyle::Flashcards => ("Front of card", "Back of card"), _ => ("Title", "Content") };
             sec(ui, "content", "Items", true, |ui| {
                 let mut remove = None;
                 let mut swap: Option<(usize, usize)> = None;
@@ -871,9 +1159,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
                         if ui.add_enabled(i + 1 < n, egui::Button::new("↓").small()).clicked() { swap = Some((i, i + 1)); }
                         if ui.small_button("Remove").clicked() { remove = Some(i); }
                     });
-                    changed |= single(ui, title_label, &mut it.title);
-                    ui.label(body_label);
-                    changed |= md_edit(ui, (id, i), &mut it.body, 4);
+                    ui.weak(short(&it.title, 40));
                 }
                 if let Some(i) = remove { items.remove(i); changed = true; }
                 if let Some((a, b)) = swap { items.swap(a, b); changed = true; }
@@ -926,11 +1212,7 @@ impl App {
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 9u8));
                     ui.strong(format!("Section {}", sec + 1));
                     ui.add_space(4.0);
-                    self::sec(ui, "content", "Content", true, |ui| {
-                        changed |= single(ui, "Title (shown in the menu)", &mut s.title);
-                        ui.label("Summary (shown on the title page)");
-                        changed |= ui.add(egui::TextEdit::multiline(&mut s.summary).desired_rows(3).desired_width(f32::INFINITY)).changed();
-                    });
+                    ui.weak("Write the title and summary at the top of the page.");
                     self::sec(ui, "arrange", "Arrange", false, |ui| {
                         ui.horizontal(|ui| {
                             if ui.add_enabled(sec > 0, egui::Button::new("Move up")).clicked() { section_action = Some(0); }

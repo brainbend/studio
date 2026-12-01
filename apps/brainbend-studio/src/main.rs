@@ -13453,22 +13453,47 @@ mod tests {
             h.run_steps(3);
         };
         // The quotation, in the middle of the page.
-        let at = h.query_all_by_label_contains("A quotation worth remembering").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
+        let at = h.query_all_by_value("A quotation worth remembering.").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
         right_click(&mut h, at);
         assert_eq!(h.state().blk, Some(start.len() - 2), "the right-click chooses the block");
         h.get_by_label("Duplicate").click();
         h.run_steps(3);
         assert_eq!(blocks(&h).len(), start.len() + 1, "Duplicate copies it");
-        let at = h.query_all_by_label_contains("A quotation worth remembering").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
+        let at = h.query_all_by_value("A quotation worth remembering.").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
         right_click(&mut h, at);
         h.get_by_label("Move up").click();
         h.run_steps(3);
         assert_eq!(h.state().blk, Some(start.len() - 3), "Move up moves the chosen block one place");
-        let at = h.query_all_by_label_contains("A quotation worth remembering").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
+        let at = h.query_all_by_value("A quotation worth remembering.").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
         right_click(&mut h, at);
         h.get_by_label_contains("Delete").click();
         h.run_steps(3);
         assert_eq!(blocks(&h).len(), start.len(), "Delete removes it");
+    }
+
+    #[test]
+    fn gui_the_words_of_a_web_lesson_are_edited_on_the_page_not_in_properties() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.add_block(brainbend_doc::lesson::BlockKind::Statement { text: "The one thing to remember.".into() });
+        let mut h = harness(a);
+        h.run_steps(4);
+        let field = h.query_all_by_value("The one thing to remember.").filter(|n| n.rect().center().x < 1180.0).next().expect("the statement on the page");
+        field.click();
+        h.run_steps(2);
+        h.event(egui::Event::Text(" Twice.".into()));
+        h.run_steps(3);
+        let last = |h: &egui_kittest::Harness<'_, App>| match &h.state().lesson_ref().sections[0].blocks.last().unwrap().kind { brainbend_doc::lesson::BlockKind::Statement { text } => text.clone(), _ => String::new() };
+        assert!(last(&h).contains("Twice."), "typing on the page changes the lesson: {}", last(&h));
+        assert!(h.state().dirty);
+        // Properties has no box for the same words.
+        let boxes = h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).chain(h.query_all_by_role(egui::accesskit::Role::TextInput)).filter(|n| egui_kittest::kittest::NodeT::accesskit_node(n).value().as_deref().is_some_and(|v| v.contains("Twice."))).count();
+        assert_eq!(boxes, 1, "the words are in one box only");
+        h.state_mut().undo();
+        h.run_steps(2);
+        assert!(!last(&h).contains("Twice."), "undo takes it back");
     }
 
     #[test]
@@ -13506,9 +13531,10 @@ mod tests {
         for (name, light) in [("web-lesson-dark.png", false), ("web-lesson-light.png", true)] {
             let mut a = App::default();
             a.new_lesson_project(ProjectKind::WebLesson);
+            a.web_open_section(0);
             a.show_menu_bar = true;
             a.show_insert_bar = true;
-            for k in brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).take(6) { a.add_block(k); }
+            for k in brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).take(13) { a.add_block(k); }
             a.blk = Some(1);
             let mut h = egui_kittest::Harness::builder()
                 .with_size(egui::vec2(1280.0, 830.0))
