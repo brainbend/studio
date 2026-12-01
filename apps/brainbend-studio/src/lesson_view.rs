@@ -592,41 +592,64 @@ impl App {
                                     });
                                     // The summary as it will read on the card of the published page; it is written in the section's tab.
                                     if !s.summary.trim().is_empty() { ui.label(egui::RichText::new(short(&s.summary, 160)).weak()); }
+                                    // What the section holds, in a line: its blocks and how many are questions, pictures and media.
+                                    let count = |f: &dyn Fn(&BlockKind) -> bool| s.blocks.iter().filter(|b| f(&b.kind)).count();
+                                    let mut parts = vec![format!("{} block{}", s.blocks.len(), if s.blocks.len() == 1 { "" } else { "s" })];
+                                    for (n, one, many) in [
+                                        (count(&|k| matches!(k, BlockKind::KnowledgeCheck(_))), "question", "questions"),
+                                        (count(&|k| matches!(k, BlockKind::Image { .. } | BlockKind::ImageText { .. })), "picture", "pictures"),
+                                        (count(&|k| matches!(k, BlockKind::Video { .. })), "video", "videos"),
+                                        (count(&|k| matches!(k, BlockKind::Audio { .. })), "audio clip", "audio clips"),
+                                    ] { if n > 0 { parts.push(format!("{n} {}", if n == 1 { one } else { many })); } }
+                                    ui.label(egui::RichText::new(parts.join("  ·  ")).size(12.0).color(accent));
                                     ui.add_space(4.0);
-                                    if s.blocks.is_empty() { ui.weak("No blocks yet."); }
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                                        for (bi, b) in s.blocks.iter().enumerate() {
-                                            let picture = match &b.kind { BlockKind::Image { asset, .. } | BlockKind::ImageText { asset, .. } => asset.clone(), _ => None };
-                                            let tex = picture.as_deref().and_then(|k| self.texture(ctx, k));
-                                            let first = b.kind.texts().into_iter().find(|t| !t.trim().is_empty()).unwrap_or_default();
-                                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(72.0, 48.0), egui::Sense::click());
-                                            keep_out.push(rect);
-                                            let on = selected && self.blk == Some(bi);
-                                            let p = ui.painter();
-                                            if let Some(t) = &tex {
-                                                let [tw, th] = t.size().map(|v| v as f32);
-                                                let k = (rect.width() / tw).max(rect.height() / th);
-                                                let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(rect.width() / (tw * k), rect.height() / (th * k)));
-                                                p.image(t.id(), rect, uv, egui::Color32::WHITE);
-                                            } else {
-                                                p.rect_filled(rect, 3.0, ui.visuals().extreme_bg_color);
-                                                p.text(egui::pos2(rect.center().x, rect.top() + 12.0), egui::Align2::CENTER_CENTER, block_icon(&b.kind).to_string(), egui::FontId::new(14.0, ribbon::icons()), accent);
-                                                if !first.is_empty() {
-                                                    let weak = ui.visuals().weak_text_color();
-                                                    // At most two lines, cut off with an ellipsis and never drawn outside the tile.
-                                                    let mut job = egui::text::LayoutJob::simple(first.clone(), egui::FontId::proportional(8.0), weak, rect.width() - 8.0);
-                                                    job.wrap.max_rows = 2;
-                                                    let g = p.layout_job(job);
-                                                    p.with_clip_rect(rect.shrink(1.0)).galley(egui::pos2(rect.left() + 4.0, rect.top() + 24.0), g, weak);
-                                                }
-                                            }
-                                            p.rect_stroke(rect, 3.0, if on { egui::Stroke::new(2.0, accent) } else if resp.hovered() { egui::Stroke::new(1.0, accent) } else { egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color) }, egui::StrokeKind::Inside);
-                                            let resp = resp.on_hover_text(b.kind.label());
-                                            if resp.double_clicked() { open_block = Some((si, bi)); }
-                                            else if resp.clicked() { pick_block = Some((si, bi)); }
+                                    // The blocks in order, one to a row: its kind and the first of its words, and a small picture for a picture block.
+                                    let more_id = egui::Id::new(("toc-more", &s.id));
+                                    let expanded: bool = ctx.data(|d| d.get_temp(more_id)).unwrap_or(false);
+                                    const SHOWN: usize = 6;
+                                    let limit = if expanded { s.blocks.len() } else { SHOWN.min(s.blocks.len()) };
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    for (bi, b) in s.blocks.iter().enumerate().take(limit) {
+                                        let picture = match &b.kind { BlockKind::Image { asset, .. } | BlockKind::ImageText { asset, .. } => asset.clone(), _ => None };
+                                        let tex = picture.as_deref().and_then(|k| self.texture(ctx, k));
+                                        let first = b.kind.texts().into_iter().find(|t| !t.trim().is_empty()).unwrap_or_default();
+                                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(card_w - 26.0, 28.0), egui::Sense::click());
+                                        keep_out.push(rect);
+                                        let on = selected && self.blk == Some(bi);
+                                        let weak = ui.visuals().weak_text_color();
+                                        let text_color = ui.visuals().text_color();
+                                        let p = ui.painter().with_clip_rect(rect);
+                                        if on { p.rect_filled(rect, 3.0, accent.gamma_multiply(0.25)); } else if resp.hovered() { p.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill); }
+                                        p.text(egui::pos2(rect.left() + 14.0, rect.center().y), egui::Align2::CENTER_CENTER, block_icon(&b.kind).to_string(), egui::FontId::new(14.0, ribbon::icons()), accent);
+                                        p.text(egui::pos2(rect.left() + 34.0, rect.center().y), egui::Align2::LEFT_CENTER, b.kind.label(), egui::FontId::proportional(13.0), text_color);
+                                        let words_x = rect.left() + 34.0 + 130.0;
+                                        let right_edge = rect.right() - if tex.is_some() { 46.0 } else { 6.0 };
+                                        if !first.is_empty() {
+                                            let mut job = egui::text::LayoutJob::simple_singleline(first.replace('\n', " "), egui::FontId::proportional(13.0), weak);
+                                            job.wrap.max_width = (right_edge - words_x).max(10.0);
+                                            job.wrap.max_rows = 1;
+                                            let g = p.layout_job(job);
+                                            p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(words_x, rect.top()), egui::pos2(right_edge, rect.bottom()))).galley(egui::pos2(words_x, rect.center().y - g.size().y / 2.0), g, weak);
                                         }
-                                    });
+                                        if let Some(t) = &tex {
+                                            let pic = egui::Rect::from_center_size(egui::pos2(rect.right() - 26.0, rect.center().y), egui::vec2(36.0, 22.0));
+                                            let [tw, th] = t.size().map(|v| v as f32);
+                                            let k = (pic.width() / tw).max(pic.height() / th);
+                                            let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(pic.width() / (tw * k), pic.height() / (th * k)));
+                                            p.image(t.id(), pic, uv, egui::Color32::WHITE);
+                                        }
+                                        let resp = if first.is_empty() { resp } else { resp.on_hover_text(short(&first, 200)) };
+                                        if resp.double_clicked() { open_block = Some((si, bi)); }
+                                        else if resp.clicked() { pick_block = Some((si, bi)); }
+                                    }
+                                    if s.blocks.len() > SHOWN {
+                                        let label = if expanded { "Show fewer".to_string() } else { format!("+ {} more", s.blocks.len() - SHOWN) };
+                                        let l = ui.add(egui::Label::new(egui::RichText::new(label).size(12.0).color(accent)).sense(egui::Sense::click()));
+                                        keep_out.push(l.rect);
+                                        if l.clicked() { ctx.data_mut(|d| d.insert_temp(more_id, !expanded)); }
+                                    } else if s.blocks.is_empty() {
+                                        ui.weak("No blocks yet.");
+                                    }
                                 }))
                             }
                         };

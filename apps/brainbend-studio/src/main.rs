@@ -13663,6 +13663,9 @@ mod tests {
         a.add_section();
         a.add_section();
         a.lesson_mut().sections[0].summary = "What this lesson covers and why it matters.".into();
+        a.sec = 1;
+        for k in brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).take(10) { a.add_block(k); }
+        a.sec = 0; a.blk = None;
         let mut h = harness(a);
         h.run_steps(8);
         h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("toc-cards.png")).unwrap();
