@@ -13846,6 +13846,14 @@ mod tests {
             let kind = brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).find(|k| matches!(k, brainbend_doc::lesson::BlockKind::Image { .. })).unwrap();
             a.add_block(kind);
         }, &["Appearance", "Accessibility"]);
+        shot("props-web-heading.png", &|a| { a.web_open_section(0); a.blk = Some(0); }, &[]);
+        let add_kind = |a: &mut App, f: &dyn Fn(&brainbend_doc::lesson::BlockKind) -> bool| {
+            a.web_open_section(0);
+            let kind = brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).find(|k| f(k)).unwrap();
+            a.add_block(kind);
+        };
+        shot("props-web-imagetext.png", &|a| add_kind(a, &|k| matches!(k, brainbend_doc::lesson::BlockKind::ImageText { .. })), &["Layout", "Accessibility"]);
+        shot("props-web-items.png", &|a| add_kind(a, &|k| matches!(k, brainbend_doc::lesson::BlockKind::Items { .. })), &["Layout"]);
     }
 
     #[test]

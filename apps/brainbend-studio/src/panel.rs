@@ -288,6 +288,42 @@ pub(crate) mod art {
             _ => { rule(p, egui::pos2(l + 5.0, t + 7.0), w * 0.45, ink, true); rule(p, egui::pos2(l + 5.0, t + 11.0), w - 10.0, ink, false); body(p, t + 12.0); }
         }
     }
+    /// A heading of the level given (1 to 3 for H2 to H4): a title line that is thicker and longer the bigger it is, over lines of text.
+    pub fn heading_level(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, level: u8) {
+        frame(p, r, ink);
+        let (thick, len) = match level { 1 => (4.0, 0.7), 2 => (3.0, 0.55), _ => (2.0, 0.4) };
+        p.line_segment([egui::pos2(r.left() + 5.0, r.top() + 8.0), egui::pos2(r.left() + 5.0 + r.width() * len, r.top() + 8.0)], egui::Stroke::new(thick, ink));
+        for i in 0..3 { rule(p, egui::pos2(r.left() + 5.0, r.top() + 16.0 + i as f32 * 5.0), r.width() * if i == 2 { 0.4 } else { 0.75 }, ink, false); }
+    }
+    /// A picture block at a fraction of the page's width, with its caption.
+    pub fn image_width(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, frac: f32) {
+        frame(p, r, ink);
+        let w = (r.width() - 10.0) * frac;
+        let pic = egui::Rect::from_center_size(egui::pos2(r.center().x, r.top() + 4.0 + 12.0), egui::vec2(w, 20.0));
+        p.rect_filled(pic, 1.0, ink.gamma_multiply(0.4));
+        rule(p, egui::pos2(r.center().x - w * 0.3, pic.bottom() + 4.0), w * 0.6, ink, false);
+    }
+    /// A picture beside text.
+    pub fn picture_side(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, right: bool) {
+        frame(p, r, ink);
+        let pw = r.width() * 0.4;
+        let pic_x = if right { r.right() - pw - 4.0 } else { r.left() + 4.0 };
+        p.rect_filled(egui::Rect::from_min_size(egui::pos2(pic_x, r.top() + 5.0), egui::vec2(pw, r.height() - 10.0)), 1.0, ink.gamma_multiply(0.4));
+        let tx = if right { r.left() + 5.0 } else { r.left() + pw + 9.0 };
+        for i in 0..4 { rule(p, egui::pos2(tx, r.top() + 8.0 + i as f32 * 5.0), r.width() * 0.45 - if i == 3 { 6.0 } else { 0.0 }, ink, i == 0); }
+    }
+    /// The layouts of a list of items.
+    pub fn items(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, kind: &str) {
+        frame(p, r, ink);
+        let (l, t, w, h) = (r.left(), r.top(), r.width(), r.height());
+        match kind {
+            "Accordion" => { for i in 0..3 { let y = t + 4.0 + i as f32 * 8.0 + if i > 0 { 6.0 } else { 0.0 }; p.rect_filled(egui::Rect::from_min_size(egui::pos2(l + 4.0, y), egui::vec2(w - 8.0, 5.0)), 1.0, ink.gamma_multiply(0.45)); if i == 0 { rule(p, egui::pos2(l + 6.0, y + 9.0), w * 0.6, ink, false); } } }
+            "Tabs" => { for i in 0..3 { p.rect_filled(egui::Rect::from_min_size(egui::pos2(l + 4.0 + i as f32 * (w - 8.0) / 3.0, t + 4.0), egui::vec2((w - 8.0) / 3.0 - 2.0, 6.0)), 1.0, ink.gamma_multiply(if i == 0 { 0.8 } else { 0.35 })); } for i in 0..2 { rule(p, egui::pos2(l + 6.0, t + 16.0 + i as f32 * 5.0), w * 0.7, ink, false); } }
+            "Process" => { for i in 0..3 { let y = t + 6.0 + i as f32 * 9.0; p.circle_filled(egui::pos2(l + 8.0, y), 3.0, ink); rule(p, egui::pos2(l + 15.0, y), w * 0.5, ink, false); } }
+            "Timeline" => { p.line_segment([egui::pos2(l + 8.0, t + 4.0), egui::pos2(l + 8.0, t + h - 4.0)], egui::Stroke::new(1.0, ink)); for i in 0..3 { let y = t + 6.0 + i as f32 * 9.0; p.circle_filled(egui::pos2(l + 8.0, y), 2.5, ink); rule(p, egui::pos2(l + 15.0, y), w * 0.5, ink, false); } }
+            _ => { p.rect_filled(egui::Rect::from_min_size(egui::pos2(l + 10.0, t + 8.0), egui::vec2(w * 0.5, h * 0.5)), 2.0, ink.gamma_multiply(0.3)); p.rect_stroke(egui::Rect::from_min_size(egui::pos2(l + 10.0, t + 8.0), egui::vec2(w * 0.5, h * 0.5)), 2.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside); p.rect_filled(egui::Rect::from_min_size(egui::pos2(l + 5.0, t + 3.0), egui::vec2(w * 0.5, h * 0.5)), 2.0, ink.gamma_multiply(0.55)); }
+        }
+    }
     /// A bar that fills.
     pub fn progress_bar(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
         let track = egui::Rect::from_center_size(r.center(), egui::vec2(r.width() - 6.0, 6.0));

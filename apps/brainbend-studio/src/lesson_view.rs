@@ -1380,9 +1380,8 @@ fn crop_row(ui: &mut egui::Ui, asset: Option<&str>, crop: &mut Option<[f32; 4]>,
         Some(_) => CROP_SHAPES.iter().find(|(_, r)| (r - ratio).abs() / r < 0.01).map(|(n, _)| *n).unwrap_or("Custom"),
     };
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.label("Crop to");
-        combo("block-crop").selected_text(current).show_ui(ui, |ui| {
+    panel::row(ui, "Crop To", "", |ui, cw| {
+        combo("block-crop").width(cw).selected_text(current).show_ui(ui, |ui| {
             if ui.selectable_label(crop.is_none(), "Whole picture").clicked() { *crop = None; changed = true; }
             for (name, r) in CROP_SHAPES {
                 if ui.selectable_label(current == name, name).clicked() { *crop = crop_for_ratio(iw, ih, r, fx, fy); changed = true; }
@@ -1395,11 +1394,11 @@ fn crop_row(ui: &mut egui::Ui, asset: Option<&str>, crop: &mut Option<[f32; 4]>,
         let (ratio, mut fx, mut fy) = crop_shape(iw, ih, c);
         let (mut px, mut py, mut moved) = (fx * 100.0, fy * 100.0, false);
         if cut_x {
-            ui.horizontal(|ui| { ui.label("Keep"); moved |= ui.add(egui::Slider::new(&mut px, 0.0..=100.0).suffix("%  from the left")).changed(); });
+            panel::row(ui, "Keep From Left", "", |ui, cw| { ui.spacing_mut().slider_width = (cw - 64.0).max(40.0); moved |= ui.add(egui::Slider::new(&mut px, 0.0..=100.0).suffix(" %")).changed(); });
             fx = px / 100.0;
         }
         if cut_y {
-            ui.horizontal(|ui| { ui.label("Keep"); moved |= ui.add(egui::Slider::new(&mut py, 0.0..=100.0).suffix("%  from the top")).changed(); });
+            panel::row(ui, "Keep From Top", "", |ui, cw| { ui.spacing_mut().slider_width = (cw - 64.0).max(40.0); moved |= ui.add(egui::Slider::new(&mut py, 0.0..=100.0).suffix(" %")).changed(); });
             fy = py / 100.0;
         }
         if moved {
@@ -1421,9 +1420,9 @@ fn asset_row(ui: &mut egui::Ui, label: &str, key: Option<&str>, names: &std::col
     remove
 }
 
-fn single(ui: &mut egui::Ui, label: &str, text: &mut String) -> bool {
-    ui.label(label);
-    ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY)).changed()
+/// A line of text in a row of its own: the label, and a field that fills the control column.
+fn single(ui: &mut egui::Ui, label: &str, hint: &str, text: &mut String) -> bool {
+    panel::row(ui, label, "", |ui, cw| ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(text).hint_text(hint)).changed())
 }
 
 /// One group of a block's properties: a bar that opens and closes, the same as the groups of a media lesson's Properties panel.
@@ -1455,14 +1454,20 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
     match kind {
         BlockKind::Heading { text, level } => {
             let _ = &text;
-            sec(ui, "appearance", "Appearance", false, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Level");
-                    for (n, label, tag) in [(1u8, "H2", "a main heading in the section"), (2, "H3", "a heading under an H2"), (3, "H4", "a heading under an H3")] {
-                        if ui.selectable_label(*level == n, label).on_hover_text(format!("Published as <{}>: {tag}. Bigger levels are larger on the page.", label.to_lowercase())).clicked() { *level = n; changed = true; }
-                    }
-                });
-                ui.weak("The section's title is the H1. Headings go down one level at a time: an H4 needs an H3 above it.");
+            sec(ui, "appearance", "Appearance", true, |ui| {
+                let (a1, a2, a3) = (
+                    |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::heading_level(p, r, c, 1),
+                    |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::heading_level(p, r, c, 2),
+                    |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::heading_level(p, r, c, 3),
+                );
+                let tiles = [
+                    panel::Tile { label: "H2", tip: "Published as H2: a main heading in the section", art: &a1 },
+                    panel::Tile { label: "H3", tip: "Published as H3: a heading under an H2", art: &a2 },
+                    panel::Tile { label: "H4", tip: "Published as H4: a heading under an H3", art: &a3 },
+                ];
+                let cur = (*level).clamp(1, 3) as usize - 1;
+                panel::stack(ui, "Level", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { *level = i as u8 + 1; changed = true; } });
+                panel::note(ui, "The section's title is the H1. Headings go down one level at a time: an H4 needs an H3 above it.");
             });
         }
         BlockKind::Text { text } => {
@@ -1477,14 +1482,23 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
             });
             let _ = &caption;
             sec(ui, "appearance", "Appearance", false, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Width");
-                    for (w, label) in [(ImageWidth::Full, "Full"), (ImageWidth::Medium, "Medium"), (ImageWidth::Small, "Small")] { if ui.selectable_label(*width == w, label).clicked() { *width = w; changed = true; } }
-                });
+                let (a1, a2, a3) = (
+                    |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::image_width(p, r, c, 1.0),
+                    |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::image_width(p, r, c, 0.7),
+                    |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::image_width(p, r, c, 0.45),
+                );
+                let tiles = [
+                    panel::Tile { label: "Full", tip: "As wide as the page", art: &a1 },
+                    panel::Tile { label: "Medium", tip: "About two thirds of the page", art: &a2 },
+                    panel::Tile { label: "Small", tip: "About half of the page", art: &a3 },
+                ];
+                let widths = [ImageWidth::Full, ImageWidth::Medium, ImageWidth::Small];
+                let cur = widths.iter().position(|w| w == width).unwrap_or(0);
+                panel::stack(ui, "Width", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { *width = widths[i]; changed = true; } });
             });
             sec(ui, "access", "Accessibility", false, |ui| {
-                changed |= ui.checkbox(decorative, "Decorative (screen readers skip it)").changed();
-                if !*decorative { changed |= single(ui, "Alt text (describe the picture)", alt); }
+                changed |= panel::toggle(ui, decorative, "Decorative", "Screen readers skip it");
+                if !*decorative { changed |= single(ui, "Alt Text", "Describe the picture", alt); }
             });
         }
         BlockKind::ImageText { asset, alt, text, image_right, crop } => {
@@ -1493,8 +1507,18 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);
             });
             let _ = &text;
-            sec(ui, "appearance", "Layout", false, |ui| { changed |= ui.checkbox(image_right, "Picture on the right").changed(); });
-            sec(ui, "access", "Accessibility", false, |ui| { changed |= single(ui, "Alt text (describe the picture)", alt); });
+            sec(ui, "appearance", "Layout", false, |ui| {
+                let (a1, a2) = (
+                    |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::picture_side(p, r, c, false),
+                    |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::picture_side(p, r, c, true),
+                );
+                let tiles = [
+                    panel::Tile { label: "Left", tip: "The picture at the left, the text beside it", art: &a1 },
+                    panel::Tile { label: "Right", tip: "The picture at the right, the text beside it", art: &a2 },
+                ];
+                panel::stack(ui, "Picture Position", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, *image_right as usize) { *image_right = i == 1; changed = true; } });
+            });
+            sec(ui, "access", "Accessibility", false, |ui| { changed |= single(ui, "Alt Text", "Describe the picture", alt); });
         }
         BlockKind::Video { asset, captions, caption } => {
             sec(ui, "picture", "Video", true, |ui| { if asset_row(ui, "Video", asset.as_deref(), names, want, LessonAsset::Video, "Choose Video…", true) { *asset = None; changed = true; } });
@@ -1510,7 +1534,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
         BlockKind::Button { label, url } => {
             let _ = &label;
             sec(ui, "link", "Link", true, |ui| {
-                changed |= single(ui, "Address (https:// or mailto:)", url);
+                changed |= single(ui, "Address", "https:// or mailto:", url);
                 if !(url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")) { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "The address must start with https://, http:// or mailto:."); }
             });
         }
@@ -1528,12 +1552,12 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
         }
         BlockKind::Items { style, items } => {
             sec(ui, "appearance", "Layout", false, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Layout");
-                    combo(("items-style", id)).selected_text(style.label()).show_ui(ui, |ui| {
-                        for s in ItemsStyle::ALL { if ui.selectable_label(*style == s, s.label()).clicked() { *style = s; changed = true; } }
-                    });
-                });
+                let arts: Vec<Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>> = ItemsStyle::ALL.iter().map(|st| { let k = st.label(); Box::new(move |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::items(p, r, c, k)) as Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)> }).collect();
+                let tips = ["One item open at a time, the rest folded", "A tab for each item", "Numbered steps", "Items along a line", "Cards that flip from the title to the body"];
+                let tiles: Vec<panel::Tile> = ItemsStyle::ALL.iter().enumerate().map(|(i, st)| panel::Tile { label: st.label(), tip: tips[i], art: arts[i].as_ref() }).collect();
+                let cur = ItemsStyle::ALL.iter().position(|s| s == style).unwrap_or(0);
+                let _ = id;
+                panel::stack(ui, "Style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { *style = ItemsStyle::ALL[i]; changed = true; } });
             });
             sec(ui, "content", "Items", true, |ui| {
                 let mut remove = None;
@@ -1551,7 +1575,8 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
                 }
                 if let Some(i) = remove { items.remove(i); changed = true; }
                 if let Some((a, b)) = swap { items.swap(a, b); changed = true; }
-                if ui.button("+ Add item").clicked() { items.push(Item { title: format!("Item {}", items.len() + 1), body: String::new() }); changed = true; }
+                ui.add_space(panel::GAP);
+                if panel::button(ui, "+ Add Item", "").clicked() { items.push(Item { title: format!("Item {}", items.len() + 1), body: String::new() }); changed = true; }
             });
         }
         BlockKind::KnowledgeCheck(q) => {
