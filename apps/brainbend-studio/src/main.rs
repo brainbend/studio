@@ -13797,6 +13797,58 @@ mod tests {
     }
 
     #[test]
+    fn every_panel_of_collapsible_groups_has_expand_all_and_collapse_all() {
+        use egui_kittest::kittest::Queryable;
+        // A web lesson: Project Settings on the Overview, and Properties for the cover, a section and a block.
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let mut h = harness(a);
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand all").next().is_some() && h.query_all_by_label("Collapse all").next().is_some(), "Project Settings of a web lesson");
+        h.state_mut().web_show_cover();
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand all").next().is_some(), "the cover's Properties");
+        h.state_mut().web_open_section(0);
+        h.state_mut().blk = None;
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand all").next().is_some(), "a section's Properties");
+        h.state_mut().blk = Some(0);
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand all").next().is_some(), "a block's Properties");
+        // A media lesson's Project Settings.
+        let mut m = App::default();
+        m.open_to_scene_view = true;
+        m.new_project();
+        let mut h = harness(m);
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand all").next().is_some(), "Project Settings of a media lesson");
+    }
+
+    /// A web lesson's section, cover and image-block Properties (BRAINBEND_SHOT_DIR: props-web-section.png, props-web-cover.png, props-web-image.png).
+    #[test]
+    fn shot_web_properties_panels() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        use egui_kittest::kittest::Queryable;
+        let shot = |name: &str, prep: &dyn Fn(&mut App), open: &[&str]| {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.one_section = false;
+            prep(&mut a);
+            let mut h = harness(a);
+            h.run_steps(8);
+            for g in open { h.get_by_label(g).click(); h.run_steps(6); }
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        };
+        shot("props-web-section.png", &|a| { a.web_open_section(0); a.blk = None; }, &["Picture", "Layout"]);
+        shot("props-web-cover.png", &|a| { a.web_show_cover(); }, &["Layout"]);
+        shot("props-web-image.png", &|a| {
+            a.web_open_section(0);
+            let kind = brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).find(|k| matches!(k, brainbend_doc::lesson::BlockKind::Image { .. })).unwrap();
+            a.add_block(kind);
+        }, &["Appearance", "Accessibility"]);
+    }
+
+    #[test]
     fn shot_web_toc_cards() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
         let mut a = App::default();

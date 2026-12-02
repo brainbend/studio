@@ -18,6 +18,22 @@ const BESIDE_MIN: f32 = 260.0;
 /// How wide the label column is in a panel `w` wide.
 fn label_width(w: f32) -> f32 { (w * 0.36).clamp(84.0, 132.0) }
 
+/// The top line of a panel that has collapsible groups: what the panel is about on the left, and Expand all and Collapse all at the far right,
+/// the same in every panel.
+pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.set_min_height(ROW_H);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ribbon::format_panel::expand_buttons(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(text).strong()).truncate());
+            });
+        });
+    });
+    ui.add_space(2.0);
+}
+
 /// A label and a control. `control` is given the width of the control column to fill.
 pub(crate) fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, control: impl FnOnce(&mut egui::Ui, f32) -> R) -> R {
     let w = ui.available_width();
@@ -79,7 +95,7 @@ pub(crate) fn note(ui: &mut egui::Ui, text: &str) {
 /// A button that fills the control column in a row of its own. Buttons that open a dialog end in "…".
 pub(crate) fn button(ui: &mut egui::Ui, text: &str, tip: &str) -> egui::Response {
     let w = ui.available_width();
-    let r = ui.add(egui::Button::new(text).min_size(egui::vec2(w, ROW_H)));
+    let r = ui.add(egui::Button::new(text).truncate().min_size(egui::vec2(w, ROW_H)));
     if tip.is_empty() { r } else { r.on_hover_text(tip) }
 }
 
@@ -120,6 +136,8 @@ pub(crate) struct Tile<'a> { pub label: &'a str, pub tip: &'a str, pub art: Art<
 
 const TILE_W: f32 = 64.0;
 const TILE_ART_H: f32 = 40.0;
+/// The room under a drawing for its name, which may run to two lines.
+const TILE_LABEL_H: f32 = 28.0;
 
 /// A visual picker: a tile with a small drawing for each option, wrapping to the width of the panel. Returns the one chosen.
 pub(crate) fn picker(ui: &mut egui::Ui, tiles: &[Tile<'_>], current: usize) -> Option<usize> {
@@ -128,14 +146,19 @@ pub(crate) fn picker(ui: &mut egui::Ui, tiles: &[Tile<'_>], current: usize) -> O
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for (i, t) in tiles.iter().enumerate() {
             let on = i == current;
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(TILE_W, TILE_ART_H + 22.0), egui::Sense::click());
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(TILE_W, TILE_ART_H + TILE_LABEL_H), egui::Sense::click());
             let v = ui.visuals();
-            let ink = if on { ribbon::ACCENT } else { v.widgets.inactive.fg_stroke.color.gamma_multiply(0.75) };
+            let ink = if on { ribbon::ACCENT } else { v.widgets.inactive.fg_stroke.color.gamma_multiply(0.9) };
             let fill = if resp.hovered() { v.widgets.hovered.bg_fill } else { v.widgets.inactive.bg_fill };
             let p = ui.painter();
             p.rect_filled(rect, 4.0, fill);
             (t.art)(p, egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 5.0), egui::vec2(TILE_W - 12.0, TILE_ART_H - 4.0)), ink);
-            p.text(egui::pos2(rect.center().x, rect.bottom() - 9.0), egui::Align2::CENTER_CENTER, t.label, egui::FontId::proportional(11.0), if on { v.text_color() } else { v.weak_text_color() });
+            let name_color = if on { v.strong_text_color() } else { v.text_color() };
+            let mut job = egui::text::LayoutJob::simple(t.label.to_string(), egui::FontId::proportional(10.5), name_color, TILE_W - 6.0);
+            job.halign = egui::Align::Center;
+            job.wrap.max_rows = 2;
+            let galley = p.layout_job(job);
+            p.galley(egui::pos2(rect.center().x, rect.top() + TILE_ART_H + 1.0 + (TILE_LABEL_H - 2.0 - galley.size().y) / 2.0), galley, name_color);
             let stroke = if on { egui::Stroke::new(2.0, ribbon::ACCENT) } else if resp.hovered() { egui::Stroke::new(1.0, ribbon::ACCENT_HOVER) } else { egui::Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color) };
             p.rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Inside);
             resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, t.label));
@@ -198,6 +221,44 @@ pub(crate) mod art {
         let page = egui::Rect::from_center_size(r.center(), size);
         p.rect_filled(page, 2.0, ink.gamma_multiply(0.25));
         p.rect_stroke(page, 2.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+    }
+    fn rule(p: &egui::Painter, a: egui::Pos2, w: f32, ink: egui::Color32, strong: bool) {
+        p.line_segment([a, a + egui::vec2(w, 0.0)], egui::Stroke::new(if strong { 2.0 } else { 1.0 }, ink.gamma_multiply(if strong { 1.0 } else { 0.7 })));
+    }
+    /// The cover styles: where the title and the picture sit on the title page.
+    pub fn cover(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, style: &str) {
+        frame(p, r, ink);
+        let pic = |p: &egui::Painter, rr: egui::Rect| p.rect_filled(rr, 1.0, ink.gamma_multiply(0.4));
+        let (l, t, w, h) = (r.left(), r.top(), r.width(), r.height());
+        match style {
+            "centered" => { rule(p, egui::pos2(l + w * 0.25, t + 6.0), w * 0.5, ink, true); rule(p, egui::pos2(l + w * 0.32, t + 11.0), w * 0.36, ink, false); pic(p, egui::Rect::from_min_size(egui::pos2(l + w * 0.2, t + 16.0), egui::vec2(w * 0.6, h - 20.0))); }
+            "centered_overlay" => { pic(p, r.shrink(1.0)); rule(p, egui::pos2(l + w * 0.25, t + h * 0.4), w * 0.5, ink, true); rule(p, egui::pos2(l + w * 0.32, t + h * 0.4 + 6.0), w * 0.36, ink, false); }
+            "left" => { rule(p, egui::pos2(l + 5.0, t + 6.0), w * 0.5, ink, true); rule(p, egui::pos2(l + 5.0, t + 11.0), w * 0.36, ink, false); pic(p, egui::Rect::from_min_size(egui::pos2(l + 5.0, t + 16.0), egui::vec2(w * 0.6, h - 20.0))); }
+            "left_overlay" => { pic(p, r.shrink(1.0)); rule(p, egui::pos2(l + 5.0, t + h * 0.4), w * 0.5, ink, true); rule(p, egui::pos2(l + 5.0, t + h * 0.4 + 6.0), w * 0.36, ink, false); }
+            "split_left" => { pic(p, egui::Rect::from_min_size(egui::pos2(l + 4.0, t + 4.0), egui::vec2(w * 0.4, h - 8.0))); rule(p, egui::pos2(l + w * 0.5, t + h * 0.35), w * 0.4, ink, true); rule(p, egui::pos2(l + w * 0.5, t + h * 0.35 + 6.0), w * 0.3, ink, false); }
+            "split_right" => { pic(p, egui::Rect::from_min_size(egui::pos2(l + w * 0.56, t + 4.0), egui::vec2(w * 0.4, h - 8.0))); rule(p, egui::pos2(l + 5.0, t + h * 0.35), w * 0.4, ink, true); rule(p, egui::pos2(l + 5.0, t + h * 0.35 + 6.0), w * 0.3, ink, false); }
+            "split_image_left" => { pic(p, egui::Rect::from_min_size(r.min + egui::vec2(1.0, 1.0), egui::vec2(w * 0.45, h - 2.0))); rule(p, egui::pos2(l + w * 0.52, t + h * 0.35), w * 0.4, ink, true); rule(p, egui::pos2(l + w * 0.52, t + h * 0.35 + 6.0), w * 0.3, ink, false); }
+            _ => { pic(p, egui::Rect::from_min_size(egui::pos2(l + w * 0.55, t + 1.0), egui::vec2(w * 0.45 - 1.0, h - 2.0))); rule(p, egui::pos2(l + 5.0, t + h * 0.35), w * 0.4, ink, true); rule(p, egui::pos2(l + 5.0, t + h * 0.35 + 6.0), w * 0.3, ink, false); }
+        }
+    }
+    /// The section header styles.
+    pub fn header(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, style: &str) {
+        frame(p, r, ink);
+        let (l, t, w) = (r.left(), r.top(), r.width());
+        let body = |p: &egui::Painter, from: f32| { for i in 0..3 { rule(p, egui::pos2(l + 5.0, from + 4.0 + i as f32 * 5.0), w * if i == 2 { 0.4 } else { 0.7 }, ink, false); } };
+        match style {
+            "band" => { p.rect_filled(egui::Rect::from_min_size(r.min + egui::vec2(1.0, 1.0), egui::vec2(w - 2.0, 14.0)), 1.0, ink.gamma_multiply(0.3)); rule(p, egui::pos2(l + 5.0, t + 8.0), w * 0.45, ink, true); body(p, t + 15.0); }
+            "centered" => { p.rect_filled(egui::Rect::from_min_size(r.min + egui::vec2(1.0, 1.0), egui::vec2(w - 2.0, 14.0)), 1.0, ink.gamma_multiply(0.3)); rule(p, egui::pos2(l + w * 0.28, t + 8.0), w * 0.44, ink, true); body(p, t + 15.0); }
+            "bold" => { p.rect_filled(egui::Rect::from_min_size(r.min + egui::vec2(1.0, 1.0), egui::vec2(w - 2.0, 14.0)), 1.0, ink.gamma_multiply(0.85)); rule(p, egui::pos2(l + 5.0, t + 8.0), w * 0.45, egui::Color32::WHITE, true); body(p, t + 15.0); }
+            "picture" => {
+                let band = egui::Rect::from_min_size(r.min + egui::vec2(1.0, 1.0), egui::vec2(w - 2.0, 15.0));
+                p.rect_filled(band, 1.0, ink.gamma_multiply(0.6));
+                p.add(egui::Shape::convex_polygon(vec![band.left_bottom(), band.left_bottom() + egui::vec2(w * 0.22, -8.0), band.left_bottom() + egui::vec2(w * 0.4, 0.0)], ink.gamma_multiply(0.9), egui::Stroke::NONE));
+                rule(p, egui::pos2(l + 5.0, t + 6.0), w * 0.4, egui::Color32::WHITE, true);
+                body(p, t + 16.0);
+            }
+            _ => { rule(p, egui::pos2(l + 5.0, t + 7.0), w * 0.45, ink, true); rule(p, egui::pos2(l + 5.0, t + 11.0), w - 10.0, ink, false); body(p, t + 12.0); }
+        }
     }
     /// A bar that fills.
     pub fn progress_bar(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {

@@ -301,6 +301,7 @@ impl App {
 
     /// The project's settings, in groups: the Project panel beside the Scene View and the Overview.
     pub(super) fn project_settings_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        crate::panel::heading(ui, "Project");
         if self.is_web_lesson() { self.lesson_settings_ui(ui, ctx); return; }
         ui.weak("These apply to every slide of the project.");
         ui.add_space(8.0);

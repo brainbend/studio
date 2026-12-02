@@ -535,7 +535,6 @@ impl App {
         let lesson = self.lesson_ref().clone();
         let (name, theme) = { let p = self.project.as_ref().unwrap(); (p.name.clone(), p.theme.clone()) };
         let accent = { let c = theme.color(4); egui::Color32::from_rgb(c.0, c.1, c.2) };
-        let dark = { let d = theme.color(2); egui::Color32::from_rgb(d.0, d.1, d.2) };
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-fonts"), (theme.heading_font.clone(), theme.body_font.clone())));
         let mut open: Option<usize> = None;
         let mut pick: Option<usize> = None;
@@ -603,7 +602,6 @@ impl App {
                                 });
                                 let c = lesson.cover.clone();
                                 // What the title page is made of, in a bar and then a row for each part it uses, as a section lists its blocks.
-                                let shown = c.clone().unwrap_or_default();
                                 let bar = match &c {
                                     Some(c) => format!("Title banner on  ·  {} style", c.style.label()),
                                     None => "Title banner off".to_string(),
@@ -1412,11 +1410,15 @@ fn crop_row(ui: &mut egui::Ui, asset: Option<&str>, crop: &mut Option<[f32; 4]>,
     changed
 }
 
-fn asset_row(ui: &mut egui::Ui, label: &str, key: Option<&str>, names: &std::collections::BTreeMap<String, String>, want: &mut Option<LessonAsset>, which: LessonAsset, button: &str) {
-    ui.horizontal(|ui| {
-        ui.label(format!("{label}: {}", key.and_then(|k| names.get(k)).map(String::as_str).unwrap_or("none")));
-        if ui.button(button).clicked() { *want = Some(which); }
-    });
+/// A picture, video, audio clip or file of a block: its name on a button that chooses another, and a Remove button when it can be taken away.
+/// Returns whether Remove was pressed.
+#[allow(clippy::too_many_arguments)]
+fn asset_row(ui: &mut egui::Ui, label: &str, key: Option<&str>, names: &std::collections::BTreeMap<String, String>, want: &mut Option<LessonAsset>, which: LessonAsset, button: &str, removable: bool) -> bool {
+    let name = key.and_then(|k| names.get(k)).map(String::as_str);
+    panel::row(ui, label, "", |ui, _| { if panel::button(ui, name.unwrap_or(button), if name.is_some() { "Choose another" } else { "" }).clicked() { *want = Some(which); } });
+    let mut remove = false;
+    if removable && key.is_some() { panel::row(ui, "", "", |ui, _| { remove = panel::button(ui, &format!("Remove {}", label.to_lowercase()), "").clicked(); }); }
+    remove
 }
 
 fn single(ui: &mut egui::Ui, label: &str, text: &mut String) -> bool {
@@ -1441,11 +1443,7 @@ pub(crate) fn lesson_bar_choices() -> ribbon::BarGroups {
 }
 
 fn sec(ui: &mut egui::Ui, id: &str, title: &str, open: bool, body: impl FnOnce(&mut egui::Ui)) {
-    crate::ribbon::format_panel::section(ui, id, title, open, |ui| {
-        ui.add_space(4.0);
-        egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| body(ui));
-        ui.add_space(6.0);
-    });
+    crate::ribbon::format_panel::section(ui, id, title, open, body);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1474,7 +1472,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
         }
         BlockKind::Image { asset, alt, caption, width, decorative, crop } => {
             sec(ui, "picture", "Picture", true, |ui| {
-                asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose picture…");
+                if asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose picture…", true) { *asset = None; changed = true; }
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);
             });
             let _ = &caption;
@@ -1491,7 +1489,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
         }
         BlockKind::ImageText { asset, alt, text, image_right, crop } => {
             sec(ui, "picture", "Picture", true, |ui| {
-                asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose picture…");
+                if asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose picture…", true) { *asset = None; changed = true; }
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);
             });
             let _ = &text;
@@ -1499,15 +1497,14 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
             sec(ui, "access", "Accessibility", false, |ui| { changed |= single(ui, "Alt text (describe the picture)", alt); });
         }
         BlockKind::Video { asset, captions, caption } => {
-            sec(ui, "picture", "Video", true, |ui| { asset_row(ui, "Video", asset.as_deref(), names, want, LessonAsset::Video, "Choose video…"); });
+            sec(ui, "picture", "Video", true, |ui| { if asset_row(ui, "Video", asset.as_deref(), names, want, LessonAsset::Video, "Choose video…", true) { *asset = None; changed = true; } });
             let _ = &caption;
             sec(ui, "access", "Accessibility", false, |ui| {
-                asset_row(ui, "Captions", captions.as_deref(), names, want, LessonAsset::Captions, "Choose captions (.vtt)…");
-                if captions.is_some() && ui.small_button("Remove captions").clicked() { *captions = None; changed = true; }
+                if asset_row(ui, "Captions", captions.as_deref(), names, want, LessonAsset::Captions, "Choose captions (.vtt)…", true) { *captions = None; changed = true; }
             });
         }
         BlockKind::Audio { asset, caption } => {
-            sec(ui, "picture", "Audio", true, |ui| { asset_row(ui, "Audio", asset.as_deref(), names, want, LessonAsset::Audio, "Choose audio…"); });
+            sec(ui, "picture", "Audio", true, |ui| { if asset_row(ui, "Audio", asset.as_deref(), names, want, LessonAsset::Audio, "Choose audio…", true) { *asset = None; changed = true; } });
             let _ = &caption;
         }
         BlockKind::Button { label, url } => {
@@ -1595,42 +1592,33 @@ impl App {
         let mut lesson = self.project.as_mut().unwrap().lesson.take().unwrap();
         let mut changed = false;
         let mut want: Option<LessonAsset> = None;
-        let mut section_action: Option<u8> = None; // 0 up, 1 down, 2 delete
-        let n_sections = lesson.sections.len();
         let default_header = lesson.header_style;
         egui::ScrollArea::vertical().id_salt("lesson-props-scroll").show(ui, |ui| {
             let Some(s) = lesson.sections.get_mut(sec) else { return };
             match blk.and_then(|b| s.blocks.get_mut(b)) {
                 None => {
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 9u8));
-                    ui.strong(format!("Section {}", sec + 1));
-                    ui.add_space(4.0);
+                    panel::heading(ui, &format!("Section {}", sec + 1));
                     ui.weak("Write the title and summary at the top of the page.");
-                    self::sec(ui, "header", "Header", false, |ui| {
-                        let current = s.header_style.unwrap_or(default_header);
-                        ui.horizontal(|ui| {
-                            ui.label("Style");
-                            combo(("section-header-style", &s.id)).selected_text(current.label()).show_ui(ui, |ui| {
-                                for st in HeaderStyle::ALL { if ui.selectable_label(current == st, st.label()).clicked() { s.header_style = Some(st); changed = true; } }
-                            });
-                        });
-                        asset_row(ui, "Picture", s.image.as_deref(), &names, &mut want, LessonAsset::SectionImage, "Choose picture…");
-                        if s.image.is_some() && ui.small_button("Remove").clicked() { s.image = None; changed = true; }
-                        ui.weak("The picture shows behind the title when the style is Picture.");
+                    ui.add_space(4.0);
+                    self::sec(ui, "picture", "Picture", false, |ui| {
+                        if asset_row(ui, "Picture", s.image.as_deref(), &names, &mut want, LessonAsset::SectionImage, "Choose picture…", true) { s.image = None; changed = true; }
+                        panel::note(ui, "The picture shows behind the title when the header style is Picture.");
                     });
-                    self::sec(ui, "arrange", "Arrange", false, |ui| {
-                        ui.horizontal(|ui| {
-                            if ui.add_enabled(sec > 0, egui::Button::new("Move up")).clicked() { section_action = Some(0); }
-                            if ui.add_enabled(sec + 1 < n_sections, egui::Button::new("Move down")).clicked() { section_action = Some(1); }
-                            if ui.add_enabled(n_sections > 1, egui::Button::new("Delete section")).clicked() { section_action = Some(2); }
-                        });
+                    self::sec(ui, "header", "Layout", false, |ui| {
+                        let current = s.header_style.unwrap_or(default_header);
+                        let keys = ["band", "centered", "bold", "picture", "minimal"];
+                        let arts: Vec<Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>> = keys.iter().map(|&k| Box::new(move |p: &egui::Painter, r: egui::Rect, ink: egui::Color32| panel::art::header(p, r, ink, k)) as Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>).collect();
+                        let tips = ["Left-aligned on a soft band", "Centered on a soft band", "White text on the lesson's dark color", "White text over the section's picture", "Just the title, with a rule under it"];
+                        let tiles: Vec<panel::Tile> = HeaderStyle::ALL.iter().enumerate().map(|(i, st)| panel::Tile { label: st.label(), tip: tips[i], art: arts[i].as_ref() }).collect();
+                        let cur = HeaderStyle::ALL.iter().position(|h| *h == current).unwrap_or(0);
+                        panel::stack(ui, "Header style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { s.header_style = Some(HeaderStyle::ALL[i]); changed = true; } });
                     });
                     ui.add_space(4.0);
                     ui.weak(format!("{} block{}. Select a block to edit it, or use + Add block.", s.blocks.len(), if s.blocks.len() == 1 { "" } else { "s" }));
                 }
                 Some(b) => {
-                    ui.strong(b.kind.label());
-                    ui.add_space(4.0);
+                    panel::heading(ui, b.kind.label());
                     let id = b.id.clone();
                     changed |= block_editor(ui, &id, &mut b.kind, &names, &dims, &number_vars, &mut gen, &mut want);
                 }
@@ -1649,7 +1637,6 @@ impl App {
         } else if !ctx.input(|i| i.pointer.any_down()) && ctx.memory(|m| m.focused().is_none()) {
             self.edit_open = false;
         }
-        match section_action { Some(0) => self.move_section(-1), Some(1) => self.move_section(1), Some(2) => self.delete_section(), _ => {} }
         if let Some(w) = want { self.pick_lesson_asset(w); }
     }
 
@@ -1662,28 +1649,30 @@ impl App {
         let names: std::collections::BTreeMap<String, String> = self.project.as_ref().unwrap().assets.iter().map(|(k, a)| (k.clone(), a.name.clone())).collect();
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 11u8));
         egui::ScrollArea::vertical().id_salt("cover-props-scroll").show(ui, |ui| {
-            ui.strong("Cover");
-            ui.add_space(4.0);
+            panel::heading(ui, "Cover");
             let Some(l) = self.project.as_mut().and_then(|p| p.lesson.as_mut()) else { return };
             let mut has_cover = l.cover.is_some();
-            if ui.checkbox(&mut has_cover, "Show a title banner").changed() { l.cover = has_cover.then(Cover::default); changed = true; }
-            let Some(c) = l.cover.as_mut() else { ui.weak("Off, the title page is only the section cards."); return };
-            ui.weak("Write the title, subtitle and description on the cover.");
-            crate::ribbon::format_panel::section(ui, "cover-layout", "Layout", true, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Style");
-                    combo("cover-style").selected_text(c.style.label()).show_ui(ui, |ui| {
-                        for st in CoverStyle::ALL { if ui.selectable_label(c.style == st, st.label()).clicked() { c.style = st; changed = true; } }
-                    });
-                });
-                changed |= ui.checkbox(&mut c.start_button, "Show a Start button").changed();
-                ui.weak("Off, learners choose the section they want from its card.");
+            crate::ribbon::format_panel::section(ui, "cover-banner", "Title banner", true, |ui| {
+                if panel::check(ui, &mut has_cover, "Show a title banner", "") { l.cover = has_cover.then(Cover::default); changed = true; }
+                panel::note(ui, if has_cover { "Write the title, subtitle and description on the cover." } else { "Off, the title page is only the section cards." });
             });
+            let Some(c) = l.cover.as_mut() else { return };
+            // The picture first, then how the title page is laid out, the same order as in every Properties panel.
             crate::ribbon::format_panel::section(ui, "cover-picture", if matches!(c.style, CoverStyle::CenteredOverlay | CoverStyle::LeftOverlay) { "Background picture" } else { "Picture" }, true, |ui| {
                 let mut w = None;
-                asset_row(ui, "Picture", c.image.as_deref(), &names, &mut w, LessonAsset::CoverImage, "Choose picture…");
+                if asset_row(ui, "Picture", c.image.as_deref(), &names, &mut w, LessonAsset::CoverImage, "Choose picture…", true) { c.image = None; changed = true; }
                 want |= w.is_some();
-                if c.image.is_some() && ui.small_button("Remove").clicked() { c.image = None; changed = true; }
+            });
+            crate::ribbon::format_panel::section(ui, "cover-layout", "Layout", true, |ui| {
+                let keys = ["centered", "centered_overlay", "left", "left_overlay", "split_left", "split_right", "split_image_left", "split_image_right"];
+                let arts: Vec<Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>> = keys.iter().map(|&k| Box::new(move |p: &egui::Painter, r: egui::Rect, ink: egui::Color32| panel::art::cover(p, r, ink, k)) as Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>).collect();
+                let tips = ["The title in the middle, the picture under it", "The picture fills the page, the title in the middle over it", "The title at the left, the picture under it", "The picture fills the page, the title at the left over it",
+                    "The picture, inset, at the left; the title beside it", "The picture, inset, at the right; the title beside it", "The picture runs edge to edge down the left; the title beside it", "The picture runs edge to edge down the right; the title beside it"];
+                let tiles: Vec<panel::Tile> = CoverStyle::ALL.iter().enumerate().map(|(i, st)| panel::Tile { label: st.label(), tip: tips[i], art: arts[i].as_ref() }).collect();
+                let cur = CoverStyle::ALL.iter().position(|s| *s == c.style).unwrap_or(0);
+                panel::stack(ui, "Style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { c.style = CoverStyle::ALL[i]; changed = true; } });
+                changed |= panel::check(ui, &mut c.start_button, "Show a Start button", "");
+                panel::note(ui, "Off, learners choose the section they want from its card.");
             });
         });
         if changed {
