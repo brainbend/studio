@@ -193,7 +193,6 @@ impl App {
         if draws { panel_fill_and_line(ui, obj, &mut changed); }
         if draws && !is_line { panel_effects(ui, obj, &mut changed); }
         if !matches!(obj.kind, Kind::Hotspot) { panel_animation(ui, obj, &mut changed); }
-        self.panel_arrange(ui);
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("panel-compact"), false));
         if let (true, Some(before), Some(after)) = (changed, primary.as_ref(), edited.as_ref()) {
             self.apply_object_edit(ctx, before, after);
@@ -323,40 +322,6 @@ impl App {
             });
         });
         if let Some(st) = list_click { self.set_list_selected(st); }
-    }
-
-    fn panel_arrange(&mut self, ui: &mut egui::Ui) {
-        let has_sel = self.view.selected.is_some();
-        let n_sel = self.selection().len();
-        section(ui, "arrange", "Arrange", false, |ui| {
-            ui.add_enabled_ui(has_sel, |ui| {
-                row(ui, "Order", |ui, _| {
-                    if icon_button(ui, FRONT, false, "Bring to front").clicked() { self.reorder_selected(true); }
-                    if icon_button(ui, BACK, false, "Send to back").clicked() { self.reorder_selected(false); }
-                });
-                row(ui, "Group", |ui, _| {
-                    ui.add_enabled_ui(n_sel > 1, |ui| { if icon_button(ui, STACK, false, "Group").clicked() { self.group_selected(); } });
-                    if ui.button("Ungroup").clicked() { self.ungroup_selected(); }
-                });
-                let to_slide = n_sel < 2;
-                row(ui, if to_slide { "Align to slide" } else { "Align to each other" }, |ui, _| {
-                    for (icon, axis, mode, label) in [(AL_LEFT, 0u8, 0u8, "Left"), (AL_CENTER_H, 0, 1, "Center"), (AL_RIGHT, 0, 2, "Right")] {
-                        if icon_button(ui, icon, false, label).clicked() { self.align_selected_or_slide(axis, mode); }
-                    }
-                });
-                row(ui, "", |ui, _| {
-                    for (icon, axis, mode, label) in [(AL_TOP, 1u8, 0u8, "Top"), (AL_CENTER_V, 1, 1, "Middle"), (AL_BOTTOM, 1, 2, "Bottom")] {
-                        if icon_button(ui, icon, false, label).clicked() { self.align_selected_or_slide(axis, mode); }
-                    }
-                });
-                ui.add_enabled_ui(n_sel > 2, |ui| {
-                    row(ui, "Distribute", |ui, _| {
-                        if icon_button(ui, DIST_H, false, "Distribute horizontally").clicked() { self.align_selected(0, 3); }
-                        if icon_button(ui, DIST_V, false, "Distribute vertically").clicked() { self.align_selected(1, 3); }
-                    });
-                });
-            });
-        });
     }
 }
 

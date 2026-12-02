@@ -122,9 +122,6 @@ For every kind of thing: its own content first (Picture, Video, Audio, Items, Qu
 ### Decided
 - Properties is for formatting and describing the selected thing: how it looks, behaves and is described to assistive technology. It does not hold the thing's name or its words, and it does not hold where it sits in the lesson.
 - **Names** are written in the Outline and the Slide List (double-click, F2, or Rename in the menu), not in Properties. Done for media slides and objects; web section titles stay written on the page.
-- **Arrange (moving, deleting) is not in Properties.** Web sections and blocks use the Outline's menus. Media objects: to decide (the Arrange group has align, order and group).
+- **Arrange (moving, deleting) is not in Properties.** Web sections and blocks use the Outline's menus. Media objects use the object list's menu (Bring to front, Send to back, Group, Ungroup, Align, Distribute) and the ribbon's Arrange menu.
 - The media "Settings" group is split: Settings, and Accessibility with the same rows as the web lesson's.
 - Layout choices (image width, picture side, items layout, header style, cover style, heading level) become visual pickers.
-
-### Open
-- Whether media's Arrange group (align, order, group, ungroup) also leaves Properties, with its commands moving to the Objects panel's menu (the ribbon has them already).

@@ -4849,6 +4849,21 @@ impl App {
                     if ui.button("Bring to front").clicked() { row_action = Some((oi, 2)); ui.close(); }
                     if ui.button("Send to back").clicked() { row_action = Some((oi, 3)); ui.close(); }
                     ui.separator();
+                    // Grouping and aligning act on what is chosen: this row, unless it is already one of several chosen.
+                    let choose = |app: &mut App| { if !app.selection().contains(&(li, oi)) { app.view.selected = Some((li, oi)); app.view.multi.clear(); } };
+                    let n_sel = if self.selection().contains(&(li, oi)) { self.selection().len() } else { 1 };
+                    ui.add_enabled_ui(n_sel > 1, |ui| { if ui.button("Group").clicked() { choose(self); self.group_selected(); ui.close(); } });
+                    if ui.button("Ungroup").clicked() { choose(self); self.ungroup_selected(); ui.close(); }
+                    ui.menu_button(if n_sel > 1 { "Align to each other" } else { "Align to the slide" }, |ui| {
+                        for (axis, mode, label) in [(0u8, 0u8, "Left"), (0, 1, "Center"), (0, 2, "Right"), (1, 0, "Top"), (1, 1, "Middle"), (1, 2, "Bottom")] {
+                            if ui.button(label).clicked() { choose(self); self.align_selected_or_slide(axis, mode); ui.close(); }
+                        }
+                    });
+                    ui.add_enabled_ui(n_sel > 2, |ui| {
+                        if ui.button("Distribute horizontally").clicked() { choose(self); self.align_selected(0, 3); ui.close(); }
+                        if ui.button("Distribute vertically").clicked() { choose(self); self.align_selected(1, 3); ui.close(); }
+                    });
+                    ui.separator();
                     if ui.button("Delete").clicked() { row_action = Some((oi, 0)); ui.close(); }
                 });
                 let track = egui::Rect::from_min_size(egui::pos2(left, row.top() + 3.0), egui::vec2(track_w, ROW_H - 6.0));
