@@ -14180,6 +14180,12 @@ mod tests {
     }
 
     #[test]
+    fn an_image_and_text_block_draws_its_picture_on_the_side_it_says() {
+        assert_eq!(lesson_view::picture_text_columns(false), (0, 1), "picture on the left: the picture in the first column");
+        assert_eq!(lesson_view::picture_text_columns(true), (1, 0), "picture on the right: the picture in the second column");
+    }
+
+    #[test]
     fn a_slide_in_a_branch_cannot_be_moved_up_or_down() {
         let mut a = app();
         a.add_slide(SlideKind::Normal);

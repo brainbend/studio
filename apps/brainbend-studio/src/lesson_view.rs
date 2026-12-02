@@ -151,6 +151,9 @@ fn block_icon(kind: &BlockKind) -> char {
     }
 }
 
+/// The columns (picture, text) of an Image and Text block drawn left to right: the picture is in the second column when it is on the right.
+pub(crate) fn picture_text_columns(image_right: bool) -> (usize, usize) { if image_right { (1, 0) } else { (0, 1) } }
+
 fn short(text: &str, n: usize) -> String {
     let one: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() > n { format!("{}…", one.chars().take(n).collect::<String>()) } else { one }
@@ -1064,9 +1067,9 @@ impl App {
             BlockKind::ImageText { asset, text, image_right, crop, .. } => {
                 let (asset, image_right, crop) = (asset.clone(), *image_right, *crop);
                 ui.columns(2, |cols| {
-                    let (a, b) = if image_right { (1, 0) } else { (0, 1) };
-                    cols[b].vertical(|ui| self.picture(ui, ctx, asset.as_deref(), crop, "No picture chosen. Choose one in Properties.", w / 2.0, lk));
-                    rich_edit(&mut cols[a], ctx, fid("t", 0), text, 18.0, "Describe the picture here", lk);
+                    let (pic, txt) = picture_text_columns(image_right);
+                    cols[pic].vertical(|ui| self.picture(ui, ctx, asset.as_deref(), crop, "No picture chosen. Choose one in Properties.", w / 2.0, lk));
+                    rich_edit(&mut cols[txt], ctx, fid("t", 0), text, 18.0, "Describe the picture here", lk);
                 });
             }
             BlockKind::Video { asset, caption, .. } => {
