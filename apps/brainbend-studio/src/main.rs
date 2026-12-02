@@ -1268,9 +1268,11 @@ impl App {
             ui.menu_button("+ Add slide", |ui| self.new_slide_items(ui, None));
             ui.menu_button("Slide", |ui| {
                 if ui.button("Duplicate").clicked() { self.duplicate_slides(); ui.close(); }
-                if ui.button("Move up").clicked() { self.move_slides(false); ui.close(); }
-                if ui.button("Move down").clicked() { self.move_slides(true); ui.close(); }
-                ui.separator();
+                if self.move_slides_offered() {
+                    if ui.button("Move up").clicked() { self.move_slides(false); ui.close(); }
+                    if ui.button("Move down").clicked() { self.move_slides(true); ui.close(); }
+                    ui.separator();
+                }
                 ui.menu_button("Move to scene", |ui| {
                     let names: Vec<String> = self.project.as_ref().unwrap().scenes.iter().map(|c| c.name.clone()).collect();
                     let here = self.current_scene();
@@ -3612,7 +3614,8 @@ impl App {
             });
             let resp = out.resp;
             rects.push((resp.rect, i));
-            if resp.drag_started() { dragging = Some(i); }
+            // A slide that takes part in a branch is placed by its links, so it is not dragged to a new place in the list.
+            if resp.drag_started() && self.slide_follows_order(i) { dragging = Some(i); }
             // Pressing on a slide gives the slide list the keyboard.
             if resp.hovered() && ctx.input(|inp| inp.pointer.any_pressed()) { self.slides_focus = true; self.slide_hit = true; }
             if resp.secondary_clicked() && !in_selection && !self.scene_view {
@@ -4075,6 +4078,22 @@ impl App {
         self.reset_visibility();
     }
 
+    /// Whether a slide's place in the list is what decides where Next goes: no trigger jumps from it, and no trigger jumps to it. A slide
+    /// that takes part in a branch is placed by its links instead, so moving it up or down means nothing.
+    fn slide_follows_order(&self, i: usize) -> bool {
+        let Some(p) = &self.project else { return false };
+        let id = &p.slide(i).id;
+        let jumps = |s: &brainbend_doc::Slide| s.triggers.iter().any(|t| matches!(&t.action, Action::JumpToSlide(_)));
+        !jumps(p.slide(i)) && !p.slides.iter().any(|s| s.triggers.iter().any(|t| matches!(&t.action, Action::JumpToSlide(to) if to == id)))
+    }
+
+    /// Whether the menus offer Move up and Move down at all. Not in the flow views (the Large slide list and the Scene View), where a slide sits
+    /// where its links put it, and not when a chosen slide takes part in a branch.
+    fn move_slides_offered(&self) -> bool {
+        if self.scene_view || self.slides_list == list_view::ListMode::Large { return false; }
+        self.slide_selection().iter().all(|&i| self.slide_follows_order(i))
+    }
+
     /// Whether the selected slides can move one place up or down (they stay inside their scene).
     fn can_move_slides(&self, down: bool) -> bool {
         let Some(p) = &self.project else { return false };
@@ -4232,8 +4251,10 @@ impl App {
         ui.menu_button("New slide after", |ui| self.new_slide_items(ui, None));
         if ui.button(if many { format!("Duplicate {n} slides") } else { "Duplicate".to_string() }).clicked() { self.duplicate_slides(); ui.close(); }
         if !many && ui.button("Rename").on_hover_text("Or double-click its name").clicked() { self.snapshot(); self.slide_rename = Some(self.view.slide); ui.close(); }
-        ui.add_enabled_ui(self.can_move_slides(false), |ui| { if ui.button("Move up").clicked() { self.move_slides(false); ui.close(); } });
-        ui.add_enabled_ui(self.can_move_slides(true), |ui| { if ui.button("Move down").clicked() { self.move_slides(true); ui.close(); } });
+        if self.move_slides_offered() {
+            ui.add_enabled_ui(self.can_move_slides(false), |ui| { if ui.button("Move up").clicked() { self.move_slides(false); ui.close(); } });
+            ui.add_enabled_ui(self.can_move_slides(true), |ui| { if ui.button("Move down").clicked() { self.move_slides(true); ui.close(); } });
+        }
         ui.menu_button("Move to scene", |ui| {
             let names: Vec<String> = self.project.as_ref().unwrap().scenes.iter().map(|c| c.name.clone()).collect();
             for (si, nm) in names.iter().enumerate() {
@@ -14096,6 +14117,28 @@ mod tests {
         assert!(a.cmd_enabled(Cmd::Delete));
         a.run_cmd(Cmd::Delete);
         assert_eq!(slides(&a), count, "one chosen slide is deleted");
+    }
+
+    #[test]
+    fn a_slide_in_a_branch_cannot_be_moved_up_or_down() {
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.add_slide(SlideKind::Normal);
+        a.view.slide = 0; a.slide_multi.clear();
+        assert!((0..3).all(|i| a.slide_follows_order(i)), "with no triggers every slide follows the list");
+        a.slides_list = list_view::ListMode::Icon;
+        assert!(a.move_slides_offered(), "so Move up and Move down are offered in a list view");
+        a.slides_list = list_view::ListMode::Large;
+        assert!(!a.move_slides_offered(), "but not in the flow view");
+        a.slides_list = list_view::ListMode::Icon;
+        // The first slide jumps to the third: both take part in a branch, the second does not.
+        let to = a.project.as_ref().unwrap().slide(2).id.clone();
+        a.project.as_mut().unwrap().slide_mut(0).triggers.push(brainbend_doc::Trigger { id: "t-branch".into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::JumpToSlide(to) });
+        assert!(!a.slide_follows_order(0) && !a.slide_follows_order(2) && a.slide_follows_order(1));
+        a.view.slide = 1;
+        assert!(a.move_slides_offered(), "a slide with no part in the branch can still move");
+        a.view.slide = 2;
+        assert!(!a.move_slides_offered(), "one that is jumped to cannot");
     }
 
     #[test]
