@@ -26,7 +26,7 @@ fn main() {
     l.cover = Some(Cover { subtitle: "Stay safe at work".into(), description: "Learn the habits that keep you and your team safe on the job.".into(), image: None, ..Default::default() });
     l.sections = vec![
         Section { id: "s1".into(), title: "Basics".into(), summary: "Why safety matters and the core ideas.".into(), image: None, header_style: None, blocks: vec![
-            b("h1", BlockKind::Heading { text: "Why it matters".into(), level: 2 }),
+            b("h1", BlockKind::Heading { text: "Why it matters".into(), level: 1 }),
             b("t1", BlockKind::Text { text: "Read **this** and *that*.\n\n- first point\n- second point\n\n[Safe link](https://example.com/safe) and [bad link](javascript:alert(1)) <img src=x onerror=alert(2)>".into() }),
             b("i1", BlockKind::Image { asset: Some("pic".into()), alt: "A tiny picture".into(), caption: "Figure one".into(), width: ImageWidth::Full, decorative: false, crop: None }),
             b("btn", BlockKind::Button { label: "Learn more".into(), url: "https://example.com/more".into() }),

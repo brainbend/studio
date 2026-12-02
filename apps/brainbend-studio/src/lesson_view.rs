@@ -77,7 +77,15 @@ fn show_markdown(ui: &mut egui::Ui, text: &str, size: f32) {
     }
 }
 
-/// The icon of a kind of block, in the lists.
+/// What a block's row says about it: its layout, if it has one, and then the first of its words.
+fn block_detail(kind: &BlockKind, first: &str) -> String {
+    match (kind.variant(), first.trim().is_empty()) {
+        (Some(v), false) => format!("{v}  ·  {first}"),
+        (Some(v), true) => v.to_string(),
+        (None, _) => first.to_string(),
+    }
+}
+
 /// One row of a card on the Overview: an icon, what it is, the first of its words, and a small picture at the right when there is one.
 fn overview_row(ui: &mut egui::Ui, width: f32, icon: char, kind: &str, words: &str, tex: Option<&egui::TextureHandle>, on: bool, dim: bool, accent: egui::Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
@@ -86,7 +94,7 @@ fn overview_row(ui: &mut egui::Ui, width: f32, icon: char, kind: &str, words: &s
     let accent_icon = if dim { accent.gamma_multiply(0.45) } else { accent };
     let p = ui.painter().with_clip_rect(rect);
     if on { p.rect_filled(rect, 3.0, accent.gamma_multiply(0.25)); } else if resp.hovered() { p.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill); }
-    p.text(egui::pos2(rect.left() + 14.0, rect.center().y), egui::Align2::CENTER_CENTER, icon.to_string(), egui::FontId::new(14.0, ribbon::icons()), accent_icon);
+    p.text(egui::pos2(rect.left() + 14.0, rect.center().y), egui::Align2::CENTER_CENTER, ribbon::icon_str(icon), ribbon::icon_font(icon, 14.0), accent_icon);
     p.text(egui::pos2(rect.left() + 34.0, rect.center().y), egui::Align2::LEFT_CENTER, kind, egui::FontId::proportional(13.0), text_color);
     let words_x = rect.left() + 34.0 + 130.0;
     let right_edge = rect.right() - if tex.is_some() { 46.0 } else { 6.0 };
@@ -117,10 +125,11 @@ fn overview_stats(ui: &mut egui::Ui, width: f32, text: &str, accent: egui::Color
     ui.add_space(6.0);
 }
 
+/// The icon of a kind of block, in the lists. A heading shows the tag it is published as; the T is for paragraphs of text.
 fn block_icon(kind: &BlockKind) -> char {
     match kind {
-        BlockKind::Heading { .. } => ribbon::TEXT_T,
-        BlockKind::Text { .. } => ribbon::TEXTBOX,
+        BlockKind::Heading { level, .. } => match *level { 1 => ribbon::TEXT_H_TWO, 2 => ribbon::TEXT_H_THREE, _ => ribbon::TEXT_H_FOUR },
+        BlockKind::Text { .. } => ribbon::TEXT_T,
         BlockKind::Image { .. } => ribbon::IMAGE,
         BlockKind::ImageText { .. } => ribbon::FRAME,
         BlockKind::Video { .. } => ribbon::VIDEO,
@@ -267,7 +276,7 @@ impl App {
                     if r.on_hover_text(tip).clicked() { chosen = Some(i); ui.close(); }
                     return;
                 }
-                let b = egui::Button::new(egui::RichText::new(icon.to_string()).font(egui::FontId::new(18.0, ribbon::icons())).color(ui.visuals().text_color())).frame(false);
+                let b = egui::Button::new(egui::RichText::new(ribbon::icon_str(*icon)).font(ribbon::icon_font(*icon, 18.0)).color(ui.visuals().text_color())).frame(false);
                 let r = ui.add(b.min_size(egui::vec2(ribbon::BAR_BTN, ribbon::BAR_H)));
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, *label));
                 let r = r.on_hover_ui(|ui| { ui.strong(*label); if !tip.is_empty() { ui.weak(tip); } });
@@ -395,7 +404,7 @@ impl App {
                         _ => None,
                     };
                     let tex = if mode == list_view::ListMode::Large { picture.as_deref().and_then(|k| self.texture(ctx, k)) } else { None };
-                    let (icon, detail) = (block_icon(&b.kind), short(&first, 60));
+                    let (icon, detail) = (block_icon(&b.kind), short(&block_detail(&b.kind, &first), 60));
                     let title = if mode == list_view::ListMode::Text && !first.is_empty() { format!("{name}: {}", short(&first, 26)) } else { name.to_string() };
                     let spec = RowSpec { icon, title: &title, detail: &detail, number: None, depth: 0, selected: self.sec == si && self.blk == Some(bi), bold: false, caret: None };
                     let fill = ui.visuals().extreme_bg_color;
@@ -542,6 +551,9 @@ impl App {
         let mut open_block: Option<(usize, usize)> = None;
         let mut rename_req: Option<usize> = None;
         let mut rename_dbl: Option<usize> = None;
+        // A section's own rows (its title and summary) chose or opened it.
+        let mut open_row: Option<usize> = None;
+        let mut pick_row: Option<usize> = None;
         let rename_id = egui::Id::new("overview-rename");
         let mut renaming: Option<usize> = ctx.data(|d| d.get_temp(rename_id));
         let before = Snap::of(self.project.as_ref().unwrap());
@@ -601,13 +613,14 @@ impl App {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 // Every part of the title page is listed; one with nothing in it is dimmed and says so.
                                 let mut rows: Vec<(char, &str, String, Option<String>, bool)> = vec![];
-                                if c.is_some() {
-                                    let say = |t: &str| if t.trim().is_empty() { ("Not set".to_string(), true) } else { (t.to_string(), false) };
-                                    let (w, d) = say(&name); rows.push((ribbon::TEXT_T, "Title", w, None, d));
-                                    let (w, d) = say(&shown.subtitle); rows.push((ribbon::TEXTBOX, "Subtitle", w, None, d));
-                                    let (w, d) = say(&shown.description); rows.push((ribbon::TEXTBOX, "Description", w, None, d));
-                                    rows.push((ribbon::IMAGE, "Picture", if shown.image.is_some() { String::new() } else { "Not set".to_string() }, shown.image.clone(), shown.image.is_none()));
-                                    rows.push((ribbon::CLICK, "Start button", if shown.start_button { "Start or Continue".to_string() } else { "Off".to_string() }, None, !shown.start_button));
+                                if let Some(cv) = &c {
+                                    // The banner is one block: its layout and title, and a note for what it has not been given.
+                                    let mut words = format!("{}  ·  {}", cv.style.label(), if name.trim().is_empty() { "no title" } else { name.as_str() });
+                                    if cv.subtitle.trim().is_empty() { words.push_str("  ·  no subtitle"); }
+                                    if cv.description.trim().is_empty() { words.push_str("  ·  no description"); }
+                                    if cv.image.is_none() { words.push_str("  ·  no picture"); }
+                                    rows.push((ribbon::TEXT_H_ONE, "Title banner", words, cv.image.clone(), false));
+                                    rows.push((ribbon::CLICK, "Start button", if cv.start_button { "Start or Continue".to_string() } else { "Off".to_string() }, None, !cv.start_button));
                                 }
                                 for (icon, kind, words, pic, dim) in &rows {
                                     let tex = pic.as_deref().and_then(|k| self.texture(ctx, k));
@@ -655,8 +668,6 @@ impl App {
                                             ui.menu_button(egui::RichText::new(ribbon::CARET.to_string()).family(ribbon::icons()), |ui| menu(ui)).response.on_hover_text("Open, rename, move or delete this section");
                                         });
                                     });
-                                    // The summary as it will read on the card of the published page; it is written in the section's tab.
-                                    if !s.summary.trim().is_empty() { ui.label(egui::RichText::new(short(&s.summary, 160)).weak()); }
                                     // What the section holds, in a line: its blocks and how many are questions, pictures and media.
                                     let count = |f: &dyn Fn(&BlockKind) -> bool| s.blocks.iter().filter(|b| f(&b.kind)).count();
                                     let mut parts = vec![format!("{} block{}", s.blocks.len(), if s.blocks.len() == 1 { "" } else { "s" })];
@@ -668,6 +679,17 @@ impl App {
                                     ] { if n > 0 { parts.push(format!("{n} {}", if n == 1 { one } else { many })); } }
                                     if !s.blocks.is_empty() { overview_stats(ui, card_w - 26.0, &parts.join("  ·  "), accent); }
                                     ui.spacing_mut().item_spacing.y = 2.0;
+                                    // What every section starts with, as one block: its header (the title is the section's H1, with the summary under it), in the layout it has.
+                                    {
+                                        let style = s.header(&lesson).label();
+                                        let title = if s.title.trim().is_empty() { "no title".to_string() } else { s.title.clone() };
+                                        let note = if s.summary.trim().is_empty() { "  ·  no summary" } else { "" };
+                                        let header_pic = if s.header(&lesson) == HeaderStyle::Picture { s.image.clone() } else { None };
+                                        let tex = header_pic.as_deref().and_then(|k| self.texture(ctx, k));
+                                        let r = overview_row(ui, card_w - 26.0, ribbon::TEXT_H_ONE, "Section header", &format!("{style}  ·  {title}{note}"), tex.as_ref(), false, false, accent);
+                                        keep_out.push(r.rect);
+                                        if r.double_clicked() { open_row = Some(si); } else if r.clicked() { pick_row = Some(si); }
+                                    }
                                     // The blocks in order, one to a row: its kind and the first of its words, and a small picture for a picture block.
                                     let more_id = egui::Id::new(("toc-more", &s.id));
                                     let expanded: bool = ctx.data(|d| d.get_temp(more_id)).unwrap_or(false);
@@ -678,7 +700,8 @@ impl App {
                                         let picture = match &b.kind { BlockKind::Image { asset, .. } | BlockKind::ImageText { asset, .. } => asset.clone(), _ => None };
                                         let tex = picture.as_deref().and_then(|k| self.texture(ctx, k));
                                         let first = b.kind.texts().into_iter().find(|t| !t.trim().is_empty()).unwrap_or_default();
-                                        let resp = overview_row(ui, card_w - 26.0, block_icon(&b.kind), b.kind.label(), &first, tex.as_ref(), selected && self.blk == Some(bi), false, accent);
+                                        let detail = block_detail(&b.kind, &first);
+                                        let resp = overview_row(ui, card_w - 26.0, block_icon(&b.kind), b.kind.label(), &detail, tex.as_ref(), selected && self.blk == Some(bi), false, accent);
                                         keep_out.push(resp.rect);
                                         if resp.double_clicked() { open_block = Some((si, bi)); }
                                         else if resp.clicked() { pick_block = Some((si, bi)); }
@@ -710,6 +733,7 @@ impl App {
             ui.horizontal(|ui| { ui.add_space(((w - card_w) / 2.0).max(0.0)); if ui.button("+ Add section").clicked() { add = true; } });
             ui.add_space(24.0);
         });
+        let (open, pick) = (open.or(open_row), pick.or(pick_row));
         if let Some(i) = rename_req.or(rename_dbl) { renaming = Some(i); self.snapshot(); }
         ctx.data_mut(|d| match renaming { Some(v) => { d.insert_temp(rename_id, v); } None => d.remove::<usize>(rename_id) });
         if !edits.is_empty() {
@@ -1408,7 +1432,7 @@ pub(crate) struct BarItem { icon: char, label: &'static str, tip: String, kind: 
 /// deleting a block are in the Outline's menu and the block's own right-click menu; Add section, Find, Spelling, the check and the lesson's settings
 /// are in the Outline, the menus and Project Settings.
 pub(crate) fn lesson_bar_groups() -> Vec<(String, Vec<BarItem>)> {
-    BlockKind::catalog().into_iter().map(|(group, kinds)| (group.to_string(), kinds.into_iter().map(|k| BarItem { icon: block_icon(&k), label: k.label(), tip: group.to_string(), kind: k }).collect())).collect()
+    BlockKind::catalog().into_iter().map(|(group, kinds)| (group.to_string(), kinds.into_iter().map(|k| BarItem { icon: if matches!(k, BlockKind::Heading { .. }) { ribbon::TEXT_H } else { block_icon(&k) }, label: k.label(), tip: group.to_string(), kind: k }).collect())).collect()
 }
 
 /// The same groups as names and hints, for the choices of what the bar shows (the right-click menu and Studio Settings).
@@ -1435,9 +1459,12 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
             let _ = &text;
             sec(ui, "appearance", "Appearance", false, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Size");
-                    for (n, label) in [(1u8, "Large"), (2, "Medium"), (3, "Small")] { if ui.selectable_label(*level == n, label).clicked() { *level = n; changed = true; } }
+                    ui.label("Level");
+                    for (n, label, tag) in [(1u8, "H2", "a main heading in the section"), (2, "H3", "a heading under an H2"), (3, "H4", "a heading under an H3")] {
+                        if ui.selectable_label(*level == n, label).on_hover_text(format!("Published as <{}>: {tag}. Bigger levels are larger on the page.", label.to_lowercase())).clicked() { *level = n; changed = true; }
+                    }
                 });
+                ui.weak("The section's title is the H1. Headings go down one level at a time: an H4 needs an H3 above it.");
             });
         }
         BlockKind::Text { text } => {

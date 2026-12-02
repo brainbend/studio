@@ -37,6 +37,11 @@ pub const ALIGN_L: char = '\u{e484}';
 pub const ALIGN_C: char = '\u{e480}';
 pub const ALIGN_R: char = '\u{e486}';
 pub const TEXT_T: char = '\u{e48a}';
+pub const TEXT_H: char = '\u{e6ba}';
+pub const TEXT_H_ONE: char = '\u{e6bc}';
+pub const TEXT_H_TWO: char = '\u{e6be}';
+pub const TEXT_H_THREE: char = '\u{e6c0}';
+pub const TEXT_H_FOUR: char = '\u{e6c2}';
 pub const RECT: char = '\u{e3f0}';
 pub const CIRCLE: char = '\u{e18a}';
 pub const LINE: char = '\u{e6d2}';
@@ -160,7 +165,7 @@ pub fn tint(icon: char) -> egui::Color32 {
     let c = |r, g, b| egui::Color32::from_rgb(r, g, b);
     match icon {
         PASTE | FILE_PLUS | FRAME | MAGNIFY | ACCESS | FOLDER | SAVE | CLICK | RECT_DASHED => ACCENT,
-        TEXTBOX | TEXT_T | PLACEHOLDER => c(40, 60, 120),
+        TEXTBOX | TEXT_T | TEXT_H | TEXT_H_ONE | TEXT_H_TWO | TEXT_H_THREE | TEXT_H_FOUR | PLACEHOLDER => c(40, 60, 120),
         IMAGE | PLAY | CHECK => c(48, 160, 100),
         VIDEO | TRASH => c(214, 74, 84),
         SPEAKER | STACK | FILM | SHAPES => c(135, 92, 205),
@@ -408,10 +413,23 @@ fn grow_job(ui: &egui::Ui, up: bool) -> egui::text::LayoutJob {
 }
 
 /// An icon and a word in the menu's own color, for a row of a dropdown.
+/// The heading icons are drawn as the letters "H2" in the page's own narrow type, not as the icon font's wide H.
+pub(crate) fn is_heading_icon(c: char) -> bool { matches!(c, TEXT_H | TEXT_H_ONE | TEXT_H_TWO | TEXT_H_THREE | TEXT_H_FOUR) }
+
+/// What to draw for an icon: its glyph, or the letters of a heading icon.
+pub(crate) fn icon_str(c: char) -> String {
+    match c { TEXT_H => "H".into(), TEXT_H_ONE => "H1".into(), TEXT_H_TWO => "H2".into(), TEXT_H_THREE => "H3".into(), TEXT_H_FOUR => "H4".into(), _ => c.to_string() }
+}
+
+/// The font for an icon of `size`: the icon font, or a bold-looking narrow face for the heading letters.
+pub(crate) fn icon_font(c: char, size: f32) -> egui::FontId {
+    if is_heading_icon(c) { egui::FontId::proportional(size * 0.85) } else { egui::FontId::new(size, icons()) }
+}
+
 fn menu_job(ui: &egui::Ui, icon: char, text: &str) -> egui::text::LayoutJob {
     let col = text_col(ui);
     let mut job = egui::text::LayoutJob::default();
-    job.append(&icon.to_string(), 0.0, egui::text::TextFormat { font_id: egui::FontId::new(16.0, icons()), color: col, ..Default::default() });
+    job.append(&icon_str(icon), 0.0, egui::text::TextFormat { font_id: icon_font(icon, 16.0), color: col, ..Default::default() });
     job.append(&format!("   {text}"), 0.0, egui::text::TextFormat { font_id: egui::FontId::proportional(13.0), color: col, ..Default::default() });
     job
 }

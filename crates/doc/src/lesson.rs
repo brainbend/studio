@@ -79,6 +79,7 @@ pub enum ImageWidth {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BlockKind {
+    /// 1, 2 or 3: published as H2, H3 or H4 under the section's title, which is the H1.
     Heading { text: String, level: u8 },
     /// Paragraphs, bullets and numbers in the Markdown subset.
     Text { text: String },
@@ -121,12 +122,21 @@ impl BlockKind {
         }
     }
 
+    /// The layout a block was given, when it has more than one to choose from (an items block's style is already in its label).
+    pub fn variant(&self) -> Option<&'static str> {
+        match self {
+            BlockKind::Image { width, .. } => Some(match width { ImageWidth::Full => "Full width", ImageWidth::Medium => "Medium", ImageWidth::Small => "Small" }),
+            BlockKind::ImageText { image_right, .. } => Some(if *image_right { "Picture right" } else { "Picture left" }),
+            _ => None,
+        }
+    }
+
     /// A fresh block of each kind a menu offers, in menu order, with a group heading for each run.
     pub fn catalog() -> Vec<(&'static str, Vec<BlockKind>)> {
         let items = |style, a: &str, b: &str| BlockKind::Items { style, items: vec![Item { title: a.into(), body: "Add the details here.".into() }, Item { title: b.into(), body: "Add the details here.".into() }] };
         vec![
             ("Text", vec![
-                BlockKind::Heading { text: "Heading".into(), level: 2 },
+                BlockKind::Heading { text: "Heading".into(), level: 1 },
                 BlockKind::Text { text: "Write your text here. Use **bold**, *italic*, [links](https://example.com), and lines starting with - for bullets.".into() },
                 BlockKind::Quote { text: "A quotation worth remembering.".into(), by: "Someone".into() },
                 BlockKind::Statement { text: "The one thing to remember.".into() },
@@ -416,7 +426,7 @@ impl WebLesson {
                 title: "Welcome".into(),
                 summary: String::new(),
                 blocks: vec![
-                    Block { id: "block-1".into(), kind: BlockKind::Heading { text: "Why this matters".into(), level: 2 } },
+                    Block { id: "block-1".into(), kind: BlockKind::Heading { text: "Why this matters".into(), level: 1 } },
                     Block { id: "block-2".into(), kind: BlockKind::Text { text: "Tell learners what this lesson covers and why it matters.".into() } },
                 ],
                 image: None,
@@ -470,8 +480,15 @@ impl Project {
         for (si, s) in l.sections.iter().enumerate() {
             if s.title.trim().is_empty() { out.push(issue(Severity::Warning, at(si, None), format!("Section {} has no title, so the menu shows it blank.", si + 1))); }
             if s.blocks.is_empty() { out.push(issue(Severity::Warning, at(si, None), format!("Section {} has no blocks.", si + 1))); }
+            // The section's title is the H1, and a heading goes down one level at a time (the page publishes the one that fits when it does not).
+            let mut last = 1u8;
             for (bi, b) in s.blocks.iter().enumerate() {
                 let here = |sev, m: &str| issue(sev, at(si, Some(bi)), format!("Section {}, block {} ({}): {m}", si + 1, bi + 1, b.kind.label()));
+                if let BlockKind::Heading { level, .. } = &b.kind {
+                    let want = (*level).clamp(1, 3) + 1;
+                    if want > last + 1 { out.push(here(Severity::Warning, &format!("is an H{want} with no H{} above it, so it is published as an H{}.", want - 1, last + 1))); }
+                    last = want.min(last + 1);
+                }
                 match &b.kind {
                     BlockKind::Heading { text, .. } | BlockKind::Text { text } | BlockKind::Statement { text } | BlockKind::Quote { text, .. } if text.trim().is_empty() => out.push(here(Severity::Warning, "has no text.")),
                     BlockKind::Image { asset, alt, decorative, .. } => {
@@ -675,6 +692,29 @@ mod tests {
         assert!(msgs.iter().any(|m| m.contains("(Image): has no picture")), "{msgs:?}");
         assert!(msgs.iter().any(|m| m.contains("(Video): has no video")), "{msgs:?}");
         assert!(!msgs.iter().any(|m| m.contains("Button")), "the default button has a valid address: {msgs:?}");
+    }
+
+    #[test]
+    fn only_blocks_with_a_choice_of_layout_name_one() {
+        let all: Vec<BlockKind> = BlockKind::catalog().into_iter().flat_map(|(_, v)| v).collect();
+        let named: Vec<&str> = all.iter().filter_map(|k| k.variant()).collect();
+        assert!(named.contains(&"Full width") && named.contains(&"Picture left"), "{named:?}");
+        assert!(all.iter().filter(|k| matches!(k, BlockKind::Heading { .. } | BlockKind::Text { .. } | BlockKind::Items { .. })).all(|k| k.variant().is_none()));
+    }
+
+    #[test]
+    fn the_check_flags_a_heading_that_skips_a_level() {
+        let mut p = Project::new_web_lesson("L", ProjectKind::WebLesson);
+        let h = |i: usize, level: u8| Block { id: format!("h{i}"), kind: BlockKind::Heading { text: "T".into(), level } };
+        // H2, H3, H4 in order, and a step back up, are fine.
+        p.lesson.as_mut().unwrap().sections[0].blocks = vec![h(0, 1), h(1, 2), h(2, 3), h(3, 1)];
+        assert!(!p.check_lesson().iter().any(|i| i.message.contains("published as an")), "{:?}", p.check_lesson());
+        // An H4 straight under the section's H1 skips two levels.
+        p.lesson.as_mut().unwrap().sections[0].blocks = vec![h(0, 3)];
+        assert!(p.check_lesson().iter().any(|i| i.message.contains("is an H4 with no H3 above it, so it is published as an H2")), "{:?}", p.check_lesson());
+        // An H3 right after an H2 is fine; an H4 right after an H2 is not.
+        p.lesson.as_mut().unwrap().sections[0].blocks = vec![h(0, 1), h(1, 3)];
+        assert!(p.check_lesson().iter().any(|i| i.message.contains("is an H4 with no H3 above it, so it is published as an H3")), "{:?}", p.check_lesson());
     }
 
     #[test]

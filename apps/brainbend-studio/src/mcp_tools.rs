@@ -204,7 +204,7 @@ fn table() -> Vec<(Access, ToolDef)> {
             schema(json!({ "section": { "type": "integer", "minimum": 1 }, "to": { "type": "integer", "minimum": 1 } }), &["section", "to"]), false),
         tool(Access::Edit, "delete_section", "For a Web Lesson: deletes a section and its blocks. The last section cannot be deleted.",
             schema(json!({ "section": { "type": "integer", "minimum": 1 } }), &["section"]), false),
-        tool(Access::Edit, "add_block", "For a Web Lesson: adds a block to a section, at its end unless `after` says where (a block number; 0 puts it first). `kind` is the block as JSON, such as {\"Heading\": {\"text\": \"Why it matters\", \"level\": 2}} or {\"Text\": {\"text\": \"A paragraph.\"}}; block_kinds has an example of every kind.",
+        tool(Access::Edit, "add_block", "For a Web Lesson: adds a block to a section, at its end unless `after` says where (a block number; 0 puts it first). `kind` is the block as JSON, such as {\"Heading\": {\"text\": \"Why it matters\", \"level\": 1}} or {\"Text\": {\"text\": \"A paragraph.\"}} (a heading's `level` 1, 2 or 3 is published as H2, H3 or H4 under the section title, which is the H1; go down one level at a time); block_kinds has an example of every kind.",
             schema(json!({ "section": { "type": "integer", "minimum": 1, "description": "The section's number, counting from 1." }, "kind": { "type": "object", "description": "The block, as JSON (see block_kinds)." }, "after": { "type": "integer", "minimum": 0 } }), &["section", "kind"]), false),
         tool(Access::Edit, "update_block", "For a Web Lesson: replaces a block's content with `kind` (the whole block, as JSON, as in add_block). `block` is its number in the section or its id from get_lesson.",
             schema(json!({ "section": { "type": "integer", "minimum": 1 }, "block": { "description": "The block's number in the section (from 1) or its id." }, "kind": { "type": "object" } }), &["section", "block", "kind"]), false),
@@ -766,11 +766,11 @@ mod tests {
         assert_eq!((p["kind"].as_str(), p["sections"].as_u64()), (Some("Web Lesson"), Some(1)));
         // The kinds of block, with examples to copy.
         let kinds = run(&mut a, "block_kinds", json!({})).unwrap();
-        assert!(kinds["kinds"].as_array().unwrap().iter().any(|k| k["type"] == "Heading" && k["block"]["Heading"]["level"] == 2));
+        assert!(kinds["kinds"].as_array().unwrap().iter().any(|k| k["type"] == "Heading" && k["block"]["Heading"]["level"] == 1));
         // A section with blocks, written as the AI would.
         let s = run(&mut a, "add_section", json!({ "title": "Why HTML", "summary": "What the web is made of." })).unwrap();
         assert_eq!(s["number"], 2);
-        let b = run(&mut a, "add_block", json!({ "section": 2, "kind": { "Heading": { "text": "What is HTML?", "level": 2 } } })).unwrap();
+        let b = run(&mut a, "add_block", json!({ "section": 2, "kind": { "Heading": { "text": "What is HTML?", "level": 1 } } })).unwrap();
         assert_eq!((b["number"].as_u64(), b["type"].as_str()), (Some(1), Some("Heading")));
         run(&mut a, "add_block", json!({ "section": 2, "kind": { "Text": { "text": "HTML gives a page its **structure**." } } })).unwrap();
         run(&mut a, "add_block", json!({ "section": 2, "after": 0, "kind": { "Statement": { "text": "Structure first." } } })).unwrap();

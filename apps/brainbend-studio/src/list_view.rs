@@ -125,7 +125,7 @@ pub(crate) fn row(ui: &mut egui::Ui, mode: ListMode, spec: &RowSpec, thumb: &mut
             if heavy > 0.0 { p.text(egui::pos2(x + heavy, rect.center().y), egui::Align2::LEFT_CENTER, &title, font, fg); }
         }
         ListMode::Icon => {
-            painter.text(egui::pos2(x + 9.0, rect.center().y), egui::Align2::CENTER_CENTER, spec.icon.to_string(), egui::FontId::new(16.0, ribbon::icons()), fg);
+            painter.text(egui::pos2(x + 9.0, rect.center().y), egui::Align2::CENTER_CENTER, ribbon::icon_str(spec.icon), ribbon::icon_font(spec.icon, 16.0), fg);
             let clip = egui::Rect::from_min_max(egui::pos2(x + 26.0, rect.top()), egui::pos2(rect.right() - 4.0, rect.bottom()));
             let p = painter.with_clip_rect(clip);
             p.text(egui::pos2(x + 26.0, rect.center().y), egui::Align2::LEFT_CENTER, &title, font.clone(), fg);

@@ -42,7 +42,7 @@ fn main() {
     let sec = |id: &str, title: &str, summary: &str, blocks| Section { id: id.into(), title: title.into(), summary: summary.into(), blocks, image: None, header_style: None };
     l.sections = vec![
         sec("s1", "Why accidents happen", "Active failures, latent conditions and why blaming one person misses the point.", vec![
-            b("h1", BlockKind::Heading { text: "Rarely one cause".into(), level: 2 }),
+            b("h1", BlockKind::Heading { text: "Rarely one cause".into(), level: 1 }),
             b("t1", BlockKind::Text { text: "Most serious accidents are the end of a chain. A **tired operator**, a *confusing label* and a skipped check line up, and the chain completes.\n\n- Active failures happen at the sharp end\n- Latent conditions sit in the system for years\n- Defences fail in small, ordinary ways".into() }),
             b("st", BlockKind::Statement { text: "Find the holes in the system, not the person in front of it.".into() }),
             b("q", BlockKind::Quote { text: "We cannot change the human condition, but we can change the conditions under which humans work.".into(), by: "James Reason".into() }),
