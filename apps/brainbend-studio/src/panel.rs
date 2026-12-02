@@ -288,12 +288,19 @@ pub(crate) mod art {
             _ => { rule(p, egui::pos2(l + 5.0, t + 7.0), w * 0.45, ink, true); rule(p, egui::pos2(l + 5.0, t + 11.0), w - 10.0, ink, false); body(p, t + 12.0); }
         }
     }
-    /// A heading of the level given (1 to 3 for H2 to H4): a title line that is thicker and longer the bigger it is, over lines of text.
+    /// A heading of the level given (1 to 3 for H2 to H4), in a sketch of an outline: three bars, each indented a step further, with the one
+    /// for this level drawn bold and the others faint. The bolder the bar, the bigger the heading.
     pub fn heading_level(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, level: u8) {
         frame(p, r, ink);
-        let (thick, len) = match level { 1 => (4.0, 0.7), 2 => (3.0, 0.55), _ => (2.0, 0.4) };
-        p.line_segment([egui::pos2(r.left() + 5.0, r.top() + 8.0), egui::pos2(r.left() + 5.0 + r.width() * len, r.top() + 8.0)], egui::Stroke::new(thick, ink));
-        for i in 0..3 { rule(p, egui::pos2(r.left() + 5.0, r.top() + 16.0 + i as f32 * 5.0), r.width() * if i == 2 { 0.4 } else { 0.75 }, ink, false); }
+        let on = (level.clamp(1, 3) - 1) as usize;
+        let thick = [5.0f32, 4.0, 3.0][on];
+        for i in 0..3 {
+            let y = r.top() + 9.0 + i as f32 * 9.0;
+            let x = r.left() + 5.0 + i as f32 * 7.0;
+            let len = (r.width() - 12.0 - i as f32 * 7.0).max(8.0) * 0.8;
+            let (w, c) = if i == on { (thick, ink) } else { (2.0, ink.gamma_multiply(0.35)) };
+            p.line_segment([egui::pos2(x, y), egui::pos2(x + len, y)], egui::Stroke::new(w, c));
+        }
     }
     /// A picture block at a fraction of the page's width, with its caption.
     pub fn image_width(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, frac: f32) {
