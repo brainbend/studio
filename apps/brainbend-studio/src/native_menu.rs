@@ -179,7 +179,7 @@ mod tests {
     fn the_native_menus_are_the_commands_menus_with_the_insert_menu_listing_what_one_click_adds() {
         let l = lines();
         let names: Vec<&str> = l.iter().map(|m| m.0).collect();
-        assert_eq!(names, ["File", "Edit", "View", "Insert", "Tools", "Window", "Help"]);
+        assert_eq!(names, ["File", "Edit", "View", "Insert", "Arrange", "Tools", "Window", "Help"]);
         let insert = &l.iter().find(|m| m.0 == "Insert").unwrap().1;
         assert!(insert.iter().all(|x| matches!(x, Line::Insert(..))) && insert.len() >= 6, "the objects that are added by one click");
         let edit = &l.iter().find(|m| m.0 == "Edit").unwrap().1;

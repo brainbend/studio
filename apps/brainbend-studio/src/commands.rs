@@ -51,6 +51,15 @@ pub(crate) enum Cmd {
     PlayerSettings,
     /// Make every slide this size, in points.
     SlideSize(u32, u32),
+    /// Arrange the chosen objects: order, group, align (axis 0 across, 1 down; mode 0 start, 1 center, 2 end) and distribute (axis).
+    BringToFront,
+    BringForward,
+    SendBackward,
+    SendToBack,
+    Group,
+    Ungroup,
+    Align(u8, u8),
+    Distribute(u8),
 }
 
 /// The slide sizes the Tools menu offers.
@@ -69,6 +78,9 @@ pub(crate) fn menus() -> Vec<(&'static str, Vec<Item>)> {
         ("Edit", vec![Do(Cmd::Undo), Do(Cmd::Redo), Gap, Do(Cmd::Cut), Do(Cmd::Copy), Do(Cmd::Paste), Do(Cmd::Delete), Gap, Do(Cmd::Duplicate), Do(Cmd::SelectAll), Gap, Do(Cmd::Find)]),
         ("View", vec![Do(Cmd::ZoomIn), Do(Cmd::ZoomOut), Do(Cmd::ZoomFit), Do(Cmd::ZoomActual), Gap, Do(Cmd::ShowMenuBar), Do(Cmd::ShowInsertBar), Do(Cmd::DarkMode)]),
         ("Insert", vec![Item::Gallery]),
+        ("Arrange", vec![Do(Cmd::BringToFront), Do(Cmd::BringForward), Do(Cmd::SendBackward), Do(Cmd::SendToBack), Gap, Do(Cmd::Group), Do(Cmd::Ungroup), Gap,
+            Sub("Align", vec![Cmd::Align(0, 0), Cmd::Align(0, 1), Cmd::Align(0, 2), Cmd::Align(1, 0), Cmd::Align(1, 1), Cmd::Align(1, 2)]),
+            Sub("Distribute", vec![Cmd::Distribute(0), Cmd::Distribute(1)])]),
         ("Tools", vec![Do(Cmd::LayoutBuilder), Sub("Slide Size", SLIDE_SIZES.iter().map(|&(w, h)| Cmd::SlideSize(w, h)).collect()), Do(Cmd::Tool(crate::Tool::Colors)), Do(Cmd::PlayerSettings), Gap, Do(Cmd::Tool(crate::Tool::Variables)), Do(Cmd::Tool(crate::Tool::FocusOrder)), Gap, Do(Cmd::Tool(crate::Tool::Spelling)), Do(Cmd::Tool(crate::Tool::Check))]),
         ("Window", PANELS.iter().map(|&g| Do(Cmd::TogglePanel(g))).chain([Gap]).chain(dock::Preset::ALL.iter().map(|&p| Do(Cmd::Preset(p)))).collect()),
         ("Help", vec![Do(Cmd::CommandSearch), Gap, Do(Cmd::Docs), Do(Cmd::SubmitIssue), Do(Cmd::Community), Gap, Do(Cmd::CheckForUpdates), Do(Cmd::About)]),
@@ -125,6 +137,14 @@ impl Cmd {
             Cmd::LayoutBuilder => "Layout Builder".into(),
             Cmd::PlayerSettings => "Player Settings…".into(),
             Cmd::SlideSize(w, h) => format!("{w} × {h} ({})", if w * 9 == h * 16 { "16:9" } else { "4:3" }),
+            Cmd::BringToFront => "Bring to Front".into(),
+            Cmd::BringForward => "Bring Forward".into(),
+            Cmd::SendBackward => "Send Backward".into(),
+            Cmd::SendToBack => "Send to Back".into(),
+            Cmd::Group => "Group".into(),
+            Cmd::Ungroup => "Ungroup".into(),
+            Cmd::Align(axis, mode) => ["Align Left", "Align Center", "Align Right", "Align Top", "Align Middle", "Align Bottom"][(axis as usize * 3 + mode as usize).min(5)].into(),
+            Cmd::Distribute(axis) => if axis == 0 { "Distribute Horizontally".into() } else { "Distribute Vertically".into() },
         }
     }
 
@@ -201,6 +221,12 @@ impl App {
             Cmd::Paste => if slides { !self.slide_clip.is_empty() } else { self.clipboard.is_some() },
             Cmd::SelectAll | Cmd::Find | Cmd::Save | Cmd::SaveAs | Cmd::Publish | Cmd::ProjectInfo => true,
             Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomFit | Cmd::ZoomActual => !self.scene_view && !self.file_view,
+            // Arranging is for the objects on a slide: it needs a slide being edited, and how many are chosen decides which commands apply.
+            Cmd::BringToFront | Cmd::BringForward | Cmd::SendBackward | Cmd::SendToBack | Cmd::Ungroup | Cmd::Align(..) | Cmd::Group | Cmd::Distribute(_) => {
+                if slides || self.scene_view || self.file_view || self.project.as_ref().is_some_and(|p| p.is_web()) { return false; }
+                let n = self.selection().len();
+                match c { Cmd::Group => n > 1, Cmd::Distribute(_) => n > 2, _ => n > 0 }
+            }
         }
     }
 
@@ -272,6 +298,14 @@ impl App {
             },
             Cmd::LayoutBuilder => self.enter_master_view(),
             Cmd::PlayerSettings => self.open_file_page(crate::backstage::FilePage::Player),
+            Cmd::BringToFront => self.reorder_selected(true),
+            Cmd::SendToBack => self.reorder_selected(false),
+            Cmd::BringForward => self.reorder_step(true),
+            Cmd::SendBackward => self.reorder_step(false),
+            Cmd::Group => self.group_selected(),
+            Cmd::Ungroup => self.ungroup_selected(),
+            Cmd::Align(axis, mode) => self.align_selected_or_slide(axis, mode),
+            Cmd::Distribute(axis) => self.align_selected(axis, 3),
             Cmd::SlideSize(w, h) => {
                 let Some(ctx) = self.ctx_copy.clone() else { return };
                 let Some(proj) = self.project.as_mut() else { return };

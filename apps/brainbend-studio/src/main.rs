@@ -4182,6 +4182,11 @@ impl App {
                 for (label, axis, mode) in [("Left", 0u8, 0u8), ("Center", 0, 1), ("Right", 0, 2), ("Top", 1, 0), ("Middle", 1, 1), ("Bottom", 1, 2)] {
                     if ui.button(label).clicked() { self.align_selected_or_slide(axis, mode); ui.close(); }
                 }
+                ui.separator();
+                ui.add_enabled_ui(n > 2, |ui| {
+                    if ui.button("Distribute horizontally").clicked() { self.align_selected(0, 3); ui.close(); }
+                    if ui.button("Distribute vertically").clicked() { self.align_selected(1, 3); ui.close(); }
+                });
             });
             ui.separator();
             ui.add_enabled_ui(n > 1, |ui| { if ui.button("Group").clicked() { self.group_selected(); ui.close(); } });
@@ -14094,6 +14099,29 @@ mod tests {
     }
 
     #[test]
+    fn the_arrange_menu_orders_groups_and_aligns_the_chosen_objects() {
+        use commands::Cmd;
+        let mut a = app();
+        a.insert_rect(); a.insert_rect(); a.insert_rect();
+        a.view.slide = 0;
+        a.view.selected = None; a.view.multi.clear();
+        assert!(!a.cmd_enabled(Cmd::Group) && !a.cmd_enabled(Cmd::BringToFront) && !a.cmd_enabled(Cmd::Align(0, 0)), "nothing is chosen");
+        a.view.selected = Some((0, 0));
+        assert!(a.cmd_enabled(Cmd::BringToFront) && a.cmd_enabled(Cmd::Align(0, 1)), "one object can be ordered and aligned to the slide");
+        assert!(!a.cmd_enabled(Cmd::Group) && !a.cmd_enabled(Cmd::Distribute(0)), "but not grouped or distributed");
+        a.run_cmd(Cmd::SelectAll);
+        assert!(a.cmd_enabled(Cmd::Group) && a.cmd_enabled(Cmd::Distribute(1)), "three can be grouped and distributed");
+        a.run_cmd(Cmd::Group);
+        let slide = a.view.slide;
+        let layer = &a.project.as_ref().unwrap().slide(slide).layers[0];
+        assert!(layer.objects.iter().all(|o| o.group.is_some()), "Group put them in one group");
+        a.run_cmd(Cmd::Ungroup);
+        let layer = &a.project.as_ref().unwrap().slide(slide).layers[0];
+        assert!(layer.objects.iter().all(|o| o.group.is_none()), "Ungroup took them out");
+        assert_eq!(Cmd::Align(1, 2).label(), "Align Bottom");
+    }
+
+    #[test]
     fn window_commands_switch_panels_and_lay_them_out() {
         use commands::Cmd;
         let mut a = app();
@@ -14132,7 +14160,7 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label_contains("Paste").is_some() && !h.state().cmd_enabled(commands::Cmd::Paste), "Paste is listed, and greyed out because nothing was copied");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("menu-bar.png")).unwrap(); }
-        assert_eq!(commands::menus().iter().map(|m| m.0).collect::<Vec<_>>(), vec!["File", "Edit", "View", "Insert", "Tools", "Window", "Help"]);
+        assert_eq!(commands::menus().iter().map(|m| m.0).collect::<Vec<_>>(), vec!["File", "Edit", "View", "Insert", "Arrange", "Tools", "Window", "Help"]);
     }
 
     #[test]
