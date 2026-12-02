@@ -78,6 +78,45 @@ fn show_markdown(ui: &mut egui::Ui, text: &str, size: f32) {
 }
 
 /// The icon of a kind of block, in the lists.
+/// One row of a card on the Overview: an icon, what it is, the first of its words, and a small picture at the right when there is one.
+fn overview_row(ui: &mut egui::Ui, width: f32, icon: char, kind: &str, words: &str, tex: Option<&egui::TextureHandle>, on: bool, dim: bool, accent: egui::Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+    let weak = ui.visuals().weak_text_color();
+    let text_color = if dim { weak } else { ui.visuals().text_color() };
+    let accent_icon = if dim { accent.gamma_multiply(0.45) } else { accent };
+    let p = ui.painter().with_clip_rect(rect);
+    if on { p.rect_filled(rect, 3.0, accent.gamma_multiply(0.25)); } else if resp.hovered() { p.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill); }
+    p.text(egui::pos2(rect.left() + 14.0, rect.center().y), egui::Align2::CENTER_CENTER, icon.to_string(), egui::FontId::new(14.0, ribbon::icons()), accent_icon);
+    p.text(egui::pos2(rect.left() + 34.0, rect.center().y), egui::Align2::LEFT_CENTER, kind, egui::FontId::proportional(13.0), text_color);
+    let words_x = rect.left() + 34.0 + 130.0;
+    let right_edge = rect.right() - if tex.is_some() { 46.0 } else { 6.0 };
+    if !words.is_empty() {
+        let mut job = egui::text::LayoutJob::simple_singleline(words.replace('\n', " "), egui::FontId::proportional(13.0), weak);
+        job.wrap.max_width = (right_edge - words_x).max(10.0);
+        job.wrap.max_rows = 1;
+        let g = p.layout_job(job);
+        p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(words_x, rect.top()), egui::pos2(right_edge, rect.bottom()))).galley(egui::pos2(words_x, rect.center().y - g.size().y / 2.0), g, weak);
+    }
+    if let Some(t) = tex {
+        let pic = egui::Rect::from_center_size(egui::pos2(rect.right() - 26.0, rect.center().y), egui::vec2(36.0, 22.0));
+        let [tw, th] = t.size().map(|v| v as f32);
+        let k = (pic.width() / tw).max(pic.height() / th);
+        let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(pic.width() / (tw * k), pic.height() / (th * k)));
+        p.image(t.id(), pic, uv, egui::Color32::WHITE);
+    }
+    if words.is_empty() { resp } else { resp.on_hover_text(short(words, 200)) }
+}
+
+/// The line of what a card holds, in a bar across the card, with room under it before the rows.
+fn overview_stats(ui: &mut egui::Ui, width: f32, text: &str, accent: egui::Color32) {
+    egui::Frame::new().fill(accent.gamma_multiply(0.14)).corner_radius(4).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+        ui.set_width(width - 16.0);
+        // The text is the panel's own text color, so it reads on the tinted bar in a light or a dark theme.
+        ui.label(egui::RichText::new(text).size(12.0).color(ui.visuals().text_color()));
+    });
+    ui.add_space(6.0);
+}
+
 fn block_icon(kind: &BlockKind) -> char {
     match kind {
         BlockKind::Heading { .. } => ribbon::TEXT_T,
@@ -541,7 +580,7 @@ impl App {
                             None => egui::Frame::new().fill(fill).stroke(stroke).corner_radius(4).inner_margin(12).show(ui, |ui| ui.vertical(|ui| {
                                 ui.set_width(card_w - 26.0);
                                 ui.horizontal(|ui| {
-                                    ui.add(egui::Label::new(egui::RichText::new("Cover").strong().size(16.0).color(accent)));
+                                    ui.add(egui::Label::new(egui::RichText::new("Cover").strong().size(16.0)));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         ui.menu_button(egui::RichText::new(ribbon::CARET.to_string()).family(ribbon::icons()), |ui| {
                                             if ui.button("Open cover").clicked() { open_cover = true; ui.close(); }
@@ -550,25 +589,33 @@ impl App {
                                         }).response.on_hover_text("Open the cover or turn its banner on or off");
                                     });
                                 });
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(card_w - 26.0, 130.0), egui::Sense::hover());
-                                keep_out.push(rect);
-                                let c = lesson.cover.clone().unwrap_or_default();
-                                let img = c.image.as_deref().and_then(|k| self.texture(ctx, k));
-                                let p = ui.painter();
-                                p.rect_filled(rect, 4.0, dark);
-                                if let Some(t) = &img {
-                                    let [tw, th] = t.size().map(|v| v as f32);
-                                    let k = (rect.width() / tw).max(rect.height() / th);
-                                    let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(rect.width() / (tw * k), rect.height() / (th * k)));
-                                    p.image(t.id(), rect, uv, egui::Color32::WHITE);
-                                    p.rect_filled(rect, 4.0, egui::Color32::from_black_alpha(120));
+                                let c = lesson.cover.clone();
+                                // What the title page is made of, in a bar and then a row for each part it uses, as a section lists its blocks.
+                                let shown = c.clone().unwrap_or_default();
+                                let bar = match &c {
+                                    Some(c) => format!("Title banner on  ·  {} style", c.style.label()),
+                                    None => "Title banner off".to_string(),
+                                };
+                                ui.add_space(2.0);
+                                overview_stats(ui, card_w - 26.0, &bar, accent);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                // Every part of the title page is listed; one with nothing in it is dimmed and says so.
+                                let mut rows: Vec<(char, &str, String, Option<String>, bool)> = vec![];
+                                if c.is_some() {
+                                    let say = |t: &str| if t.trim().is_empty() { ("Not set".to_string(), true) } else { (t.to_string(), false) };
+                                    let (w, d) = say(&name); rows.push((ribbon::TEXT_T, "Title", w, None, d));
+                                    let (w, d) = say(&shown.subtitle); rows.push((ribbon::TEXTBOX, "Subtitle", w, None, d));
+                                    let (w, d) = say(&shown.description); rows.push((ribbon::TEXTBOX, "Description", w, None, d));
+                                    rows.push((ribbon::IMAGE, "Picture", if shown.image.is_some() { String::new() } else { "Not set".to_string() }, shown.image.clone(), shown.image.is_none()));
+                                    rows.push((ribbon::CLICK, "Start button", if shown.start_button { "Start or Continue".to_string() } else { "Off".to_string() }, None, !shown.start_button));
                                 }
-                                p.text(rect.left_top() + egui::vec2(16.0, 16.0), egui::Align2::LEFT_TOP, short(&name, 34), egui::FontId::proportional(20.0), egui::Color32::WHITE);
-                                if !c.subtitle.trim().is_empty() { p.text(rect.left_top() + egui::vec2(16.0, 46.0), egui::Align2::LEFT_TOP, short(&c.subtitle, 44), egui::FontId::proportional(12.0), egui::Color32::WHITE.gamma_multiply(0.7)); }
-                                if lesson.cover.is_none() {
-                                    p.rect_filled(rect, 4.0, egui::Color32::from_black_alpha(150));
-                                    p.text(rect.center(), egui::Align2::CENTER_CENTER, "The title banner is off", egui::FontId::proportional(13.0), egui::Color32::WHITE);
+                                for (icon, kind, words, pic, dim) in &rows {
+                                    let tex = pic.as_deref().and_then(|k| self.texture(ctx, k));
+                                    let r = overview_row(ui, card_w - 26.0, *icon, kind, words, tex.as_ref(), false, *dim, accent);
+                                    keep_out.push(r.rect);
+                                    if r.double_clicked() { open_cover = true; } else if r.clicked() { pick_cover = true; }
                                 }
+                                if rows.is_empty() { ui.weak("Learners start on the first section."); }
                             })),
                             Some(si) => {
                                 let s = &lesson.sections[si];
@@ -619,8 +666,8 @@ impl App {
                                         (count(&|k| matches!(k, BlockKind::Video { .. })), "video", "videos"),
                                         (count(&|k| matches!(k, BlockKind::Audio { .. })), "audio clip", "audio clips"),
                                     ] { if n > 0 { parts.push(format!("{n} {}", if n == 1 { one } else { many })); } }
+                                    if !s.blocks.is_empty() { overview_stats(ui, card_w - 26.0, &parts.join("  ·  "), accent); }
                                     ui.spacing_mut().item_spacing.y = 2.0;
-                                    if !s.blocks.is_empty() { ui.label(egui::RichText::new(parts.join("  ·  ")).size(12.0).color(accent)); }
                                     // The blocks in order, one to a row: its kind and the first of its words, and a small picture for a picture block.
                                     let more_id = egui::Id::new(("toc-more", &s.id));
                                     let expanded: bool = ctx.data(|d| d.get_temp(more_id)).unwrap_or(false);
@@ -631,38 +678,14 @@ impl App {
                                         let picture = match &b.kind { BlockKind::Image { asset, .. } | BlockKind::ImageText { asset, .. } => asset.clone(), _ => None };
                                         let tex = picture.as_deref().and_then(|k| self.texture(ctx, k));
                                         let first = b.kind.texts().into_iter().find(|t| !t.trim().is_empty()).unwrap_or_default();
-                                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(card_w - 26.0, 28.0), egui::Sense::click());
-                                        keep_out.push(rect);
-                                        let on = selected && self.blk == Some(bi);
-                                        let weak = ui.visuals().weak_text_color();
-                                        let text_color = ui.visuals().text_color();
-                                        let p = ui.painter().with_clip_rect(rect);
-                                        if on { p.rect_filled(rect, 3.0, accent.gamma_multiply(0.25)); } else if resp.hovered() { p.rect_filled(rect, 3.0, ui.visuals().widgets.hovered.weak_bg_fill); }
-                                        p.text(egui::pos2(rect.left() + 14.0, rect.center().y), egui::Align2::CENTER_CENTER, block_icon(&b.kind).to_string(), egui::FontId::new(14.0, ribbon::icons()), accent);
-                                        p.text(egui::pos2(rect.left() + 34.0, rect.center().y), egui::Align2::LEFT_CENTER, b.kind.label(), egui::FontId::proportional(13.0), text_color);
-                                        let words_x = rect.left() + 34.0 + 130.0;
-                                        let right_edge = rect.right() - if tex.is_some() { 46.0 } else { 6.0 };
-                                        if !first.is_empty() {
-                                            let mut job = egui::text::LayoutJob::simple_singleline(first.replace('\n', " "), egui::FontId::proportional(13.0), weak);
-                                            job.wrap.max_width = (right_edge - words_x).max(10.0);
-                                            job.wrap.max_rows = 1;
-                                            let g = p.layout_job(job);
-                                            p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(words_x, rect.top()), egui::pos2(right_edge, rect.bottom()))).galley(egui::pos2(words_x, rect.center().y - g.size().y / 2.0), g, weak);
-                                        }
-                                        if let Some(t) = &tex {
-                                            let pic = egui::Rect::from_center_size(egui::pos2(rect.right() - 26.0, rect.center().y), egui::vec2(36.0, 22.0));
-                                            let [tw, th] = t.size().map(|v| v as f32);
-                                            let k = (pic.width() / tw).max(pic.height() / th);
-                                            let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), egui::vec2(pic.width() / (tw * k), pic.height() / (th * k)));
-                                            p.image(t.id(), pic, uv, egui::Color32::WHITE);
-                                        }
-                                        let resp = if first.is_empty() { resp } else { resp.on_hover_text(short(&first, 200)) };
+                                        let resp = overview_row(ui, card_w - 26.0, block_icon(&b.kind), b.kind.label(), &first, tex.as_ref(), selected && self.blk == Some(bi), false, accent);
+                                        keep_out.push(resp.rect);
                                         if resp.double_clicked() { open_block = Some((si, bi)); }
                                         else if resp.clicked() { pick_block = Some((si, bi)); }
                                     }
                                     if s.blocks.len() > SHOWN {
                                         let label = if expanded { "Show fewer".to_string() } else { format!("+ {} more", s.blocks.len() - SHOWN) };
-                                        let l = ui.add(egui::Label::new(egui::RichText::new(label).size(12.0).color(accent)).sense(egui::Sense::click()));
+                                        let l = ui.add(egui::Label::new(egui::RichText::new(label).size(12.0).color(ui.visuals().hyperlink_color)).sense(egui::Sense::click()));
                                         keep_out.push(l.rect);
                                         if l.clicked() { ctx.data_mut(|d| d.insert_temp(more_id, !expanded)); }
                                     } else if s.blocks.is_empty() {
