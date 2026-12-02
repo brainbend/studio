@@ -1253,8 +1253,8 @@ pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
             ui.checkbox(&mut d.panels.slides, "Slide List").on_hover_text("The slides of the scene, as thumbnails");
             ui.checkbox(&mut d.panels.layers, "Slide Layers");
         });
-        ui.label("Scene View and Table of Contents");
-        ui.checkbox(&mut d.panels.project, "Project Settings").on_hover_text("The project's settings, beside the Scene View and the Table of Contents");
+        ui.label("Scene View and Overview");
+        ui.checkbox(&mut d.panels.project, "Project Settings").on_hover_text("The project's settings, beside the Scene View and the Overview");
 }
 
 impl App {

@@ -230,7 +230,7 @@ struct App {
     player_pane: usize,
     /// Open slide tabs (see `doc_tabs`), and which one is being edited (`None` = the Scene View).
     tabs: Vec<doc_tabs::SlideTab>,
-    /// A web lesson's tab strip (see `web_tabs`), the one showing, and what is chosen on the Table of Contents.
+    /// A web lesson's tab strip (see `web_tabs`), the one showing, and what is chosen on the Overview.
     web_tabs: Vec<web_tabs::WebTab>,
     web_active: usize,
     toc_pick: web_tabs::TocPick,
@@ -1063,7 +1063,7 @@ impl App {
         if g == P_PROJECT { return self.project_view() && self.panel_shown(g); }
         match Self::tool_of(g) {
             Some(t) => self.tool_open(t) && self.can_dock_here(),
-            // A web lesson has the Outline (in the Slide List's place), Properties and AI; the rest belong to slides. The Table of Contents has the
+            // A web lesson has the Outline (in the Slide List's place), Properties and AI; the rest belong to slides. The Overview has the
             // Outline, Project settings and AI, and Properties for a chosen card.
             None if self.is_web_lesson() && self.toc_showing() => g == 2 && self.panel_shown(g),
             None if self.is_web_lesson() => (g == 0 || g == 2 || g == P_SLIDES) && self.panel_shown(g),
@@ -1072,7 +1072,7 @@ impl App {
         }
     }
 
-    /// Whether what shows is the whole project and not a slide or a section: the Scene View, or the Table of Contents.
+    /// Whether what shows is the whole project and not a slide or a section: the Scene View, or the Overview.
     fn project_view(&self) -> bool {
         if self.is_web_lesson() { self.toc_showing() } else { self.scene_view && !self.in_master_view() && self.pano.edit.is_none() }
     }
@@ -11911,7 +11911,7 @@ mod tests {
     fn lesson_app(kind: ProjectKind) -> egui_kittest::Harness<'static, App> {
         let mut a = App::default();
         a.new_lesson_project(kind);
-        // (A lesson opens on its Table of Contents; these tests write in the first section.)
+        // (A lesson opens on its Overview; these tests write in the first section.)
         a.web_open_section(0);
         let mut h = harness(a);
         h.run_steps(2);
@@ -12033,7 +12033,7 @@ mod tests {
         h.state_mut().lesson_settings = true;
         h.run_steps(3);
         h.render().expect("renderer").save(dir.join("6c-lesson-settings.png")).unwrap();
-        // The Table of Contents tab, with a second section open beside it.
+        // The Overview tab, with a second section open beside it.
         h.state_mut().lesson_settings = false;
         h.state_mut().add_section();
         h.state_mut().web_new_toc_tab();
@@ -12985,17 +12985,17 @@ mod tests {
         let ids: Vec<String> = a.lesson_ref().sections.iter().map(|s| s.id.clone()).collect();
         let mut h = harness(a);
         h.run_steps(4);
-        // A lesson opens on its Table of Contents, alone in the strip, with nothing chosen.
+        // A lesson opens on its Overview, alone in the strip, with nothing chosen.
         assert_eq!(h.state().web_tabs, vec![WebTab::Toc]);
         assert!(h.state().toc_showing());
         assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES), "the Overview has no Outline or Properties, as the Scene View has no Slide List");
         h.state_mut().web_open_section(0);
         h.run_steps(3);
-        assert!(!h.state().toc_showing(), "opening a section shows it beside the Table of Contents");
+        assert!(!h.state().toc_showing(), "opening a section shows it beside the Overview");
         assert_eq!(h.state().web_tabs.len(), 2);
-        assert!(h.query_by_label_contains("OVERVIEW").is_some(), "the strip names the Table of Contents");
+        assert!(h.query_by_label_contains("OVERVIEW").is_some(), "the strip names the Overview");
         assert!(h.query_by_label("New tab").is_some(), "and has a +");
-        // The Table of Contents tab shows the cards, and the insert bar has nothing to add to there.
+        // The Overview tab shows the cards, and the insert bar has nothing to add to there.
         h.get_by_label_contains("OVERVIEW").click();
         h.run_steps(4);
         h.run_steps(8);
@@ -13014,36 +13014,36 @@ mod tests {
         assert!(h.query_by_label("Properties").is_none(), "a card chosen: still no Properties, a section is edited in its tab");
         h.state_mut().toc_pick = web_tabs::TocPick::Nothing;
         h.run_steps(4);
-        // An extra Table of Contents tab has the Project settings too.
+        // An extra Overview tab has the Project settings too.
         h.state_mut().web_new_toc_tab();
         h.run_steps(4);
-        assert!(h.state().toc_showing() && h.query_by_label("Open on the table of contents").is_some(), "an extra Table of Contents tab has the panel too");
+        assert!(h.state().toc_showing() && h.query_by_label("Open on the table of contents").is_some(), "an extra Overview tab has the panel too");
         let k = h.state().web_active;
         h.state_mut().web_close_tab(k);
         h.run_steps(3);
         h.get_by_label_contains("OVERVIEW").click();
         h.run_steps(3);
-        // A card opens its section beside the Table of Contents, which stays.
+        // A card opens its section beside the Overview, which stays.
         h.state_mut().web_open_section(2);
         h.run_steps(3);
         assert_eq!(h.state().web_tabs.len(), 3);
         assert_eq!(h.state().web_tabs[h.state().web_active], WebTab::Section(ids[2].clone()));
         assert_eq!(h.state().sec, 2);
-        // The + adds a Table of Contents tab, and a section opened from it takes its place.
+        // The + adds a Overview tab, and a section opened from it takes its place.
         h.state_mut().web_new_toc_tab();
         h.run_steps(3);
         assert_eq!(h.state().web_tabs.len(), 4);
         assert!(h.state().toc_showing());
         h.state_mut().web_open_section(1);
         h.run_steps(3);
-        assert_eq!(h.state().web_tabs.iter().filter(|t| **t == WebTab::Toc).count(), 1, "the extra Table of Contents became the section");
+        assert_eq!(h.state().web_tabs.iter().filter(|t| **t == WebTab::Toc).count(), 1, "the extra Overview became the section");
         assert_eq!(h.state().web_tabs.len(), 4);
         assert_eq!(h.state().web_tabs[h.state().web_active], WebTab::Section(ids[1].clone()));
         // A section that has a tab is shown there again, not opened twice.
         h.state_mut().web_open_section(2);
         h.run_steps(3);
         assert_eq!(h.state().web_tabs.len(), 4);
-        // The Outline picks the section for the tab showing; a deleted section loses its tab; the last tab closed leaves the Table of Contents.
+        // The Outline picks the section for the tab showing; a deleted section loses its tab; the last tab closed leaves the Overview.
         h.state_mut().sec = 2;
         h.state_mut().delete_section();
         h.run_steps(3);
@@ -13150,12 +13150,12 @@ mod tests {
         h.run_steps(4);
         assert!(!h.state().tab_visible(P_PROJECT) && h.state().tab_visible(0));
         assert!(h.query_by_label("Slide size").is_none());
-        // The Table of Contents of a web lesson too.
+        // The Overview of a web lesson too.
         let mut a = App::default();
         a.new_lesson_project(ProjectKind::WebLesson);
         let mut h = harness(a);
         h.run_steps(4);
-        assert!(h.state().tab_visible(P_PROJECT) && h.state().tab_visible(2), "the Table of Contents has AI too");
+        assert!(h.state().tab_visible(P_PROJECT) && h.state().tab_visible(2), "the Overview has AI too");
         for area in [Area::Bottom, Area::Left, Area::Window, Area::Side] {
             h.state_mut().set_area(P_PROJECT, area);
             h.run_steps(4);

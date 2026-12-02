@@ -15,7 +15,7 @@ pub const LAYERS: usize = 30;
 /// The slide list's number.
 pub const SLIDES: usize = 31;
 
-/// The Project settings panel's number: it shows beside the Scene View and the Table of Contents.
+/// The Project settings panel's number: it shows beside the Scene View and the Overview.
 pub const PROJECT: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -129,7 +129,7 @@ impl Layout {
 
     /// The slide list on its own at the left, as it has always been.
     /// The left edge starts with the slide list, and the Project Settings behind it: they never show together (the slide list belongs to a slide's view,
-    /// the Project Settings to the Scene View and the Table of Contents), so the one group serves both.
+    /// the Project Settings to the Overview), so the one group serves both.
     fn slide_list(&mut self) -> Vec<Lane> { let g = self.group(vec![SLIDES, PROJECT], 1.0); vec![self.lane(vec![g])] }
 
     fn id(&mut self) -> u32 { self.next += 1; self.next }

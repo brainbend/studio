@@ -465,10 +465,10 @@ impl App {
         self.lesson_settings_window(ctx);
     }
 
-    /// The dock's edges and the panels that are windows, drawn around the working area (a section's preview, the Table of Contents, the Scene View).
+    /// The dock's edges and the panels that are windows, drawn around the working area (a section's preview, the Overview, the Scene View).
     pub(crate) fn dock_panels(&mut self, root: &mut egui::Ui, ctx: &egui::Context, slide_idx: usize) {
         let mut wants = SideWants::default();
-        // Arriving on the Scene View or the Table of Contents, the Project Settings are what shows first, with AI beside them.
+        // Arriving on the Overview, the Project Settings are what shows first, with AI beside them.
         if self.project_view() && !self.tab_visible(self.right_tab) { self.right_tab = P_PROJECT; }
         self.sync_current_in();
         let window = ctx.content_rect();
@@ -1242,7 +1242,7 @@ impl Look {
     }
 }
 
-/// The lesson's own fonts for the page being drawn (set at the start of the Table of Contents and of a section): headings use the heading
+/// The lesson's own fonts for the page being drawn (set at the start of the Overview and of a section): headings use the heading
 /// font, everything else the content font, as the published page does. An empty name leaves egui's own font.
 fn page_font(ctx: &egui::Context, heading: bool, bold: bool, size: f32) -> egui::FontId {
     let (h, b): (String, String) = ctx.data(|d| d.get_temp(egui::Id::new("lesson-fonts"))).unwrap_or_default();
@@ -1617,7 +1617,7 @@ impl App {
             let Some(l) = self.project.as_mut().and_then(|p| p.lesson.as_mut()) else { return };
             let mut has_cover = l.cover.is_some();
             if ui.checkbox(&mut has_cover, "Show a title banner").changed() { l.cover = has_cover.then(Cover::default); changed = true; }
-            let Some(c) = l.cover.as_mut() else { ui.weak("Off, the table of contents is only the cards."); return };
+            let Some(c) = l.cover.as_mut() else { ui.weak("Off, the title page is only the section cards."); return };
             ui.weak("Write the title, subtitle and description on the cover.");
             crate::ribbon::format_panel::section(ui, "cover-layout", "Layout", true, |ui| {
                 ui.horizontal(|ui| {

@@ -1,20 +1,20 @@
-//! The tab strip of a web lesson: the Table of Contents (the title page with a card for each section) and a tab for each section
+//! The tab strip of a web lesson: the Overview (the title page with a card for each section) and a tab for each section
 //! that is open, the way a media lesson has the Scene View and a tab for each slide.
 //!
-//! - A lesson opens on its Table of Contents, the first tab. The "+" adds another one; opening a section from an extra one turns it into the
-//!   section's tab. Opening a section from the only Table of Contents tab leaves that tab where it is and opens the section beside it.
+//! - A lesson opens on its Overview, the first tab. The "+" adds another one; opening a section from an extra one turns it into the
+//!   section's tab. Opening a section from the only Overview tab leaves that tab where it is and opens the section beside it.
 //! - A section's tab shows that section alone. The Outline, the cards and the insert bar all work on the chosen section (`App::sec`).
 //! - The strip is kept for the session; the file does not remember which tabs were open.
 use super::*;
 use crate::doc_tabs::{drag_reorder, open_under_active_tab, tab_chip, tab_chip_sized};
 
-/// What is chosen on the Table of Contents: nothing, the cover, or a card (a section).
+/// What is chosen on the Overview: nothing, the cover, or a card (a section).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) enum TocPick { #[default] Nothing, Cover, Card }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum WebTab {
-    /// The Table of Contents.
+    /// The Overview.
     Toc,
     /// The cover: the title page, written on in a tab of its own.
     Cover,
@@ -27,7 +27,7 @@ impl App {
         self.project.as_ref().and_then(|p| p.lesson.as_ref()).map(|l| l.sections.iter().map(|s| s.id.clone()).collect()).unwrap_or_default()
     }
 
-    /// Whether the Table of Contents is what the editor shows (a web lesson, with one of its tabs showing).
+    /// Whether the Overview is what the editor shows (a web lesson, with one of its tabs showing).
     pub(crate) fn toc_showing(&self) -> bool {
         self.is_web_lesson() && matches!(self.web_tabs.get(self.web_active), Some(WebTab::Toc))
     }
@@ -44,7 +44,7 @@ impl App {
         let ids = self.web_section_ids();
         if ids.is_empty() { return; }
         if self.web_tabs.is_empty() {
-            // A lesson opens on its Table of Contents: the author adds sections there and opens one to write in it.
+            // A lesson opens on its Overview: the author adds sections there and opens one to write in it.
             self.web_tabs = vec![WebTab::Toc];
             self.web_active = 0;
             self.toc_pick = TocPick::Nothing;
@@ -69,7 +69,7 @@ impl App {
         }
     }
 
-    /// Show section `si` in a tab: its own if it has one, else the section tab that is showing gives way to it, else it opens beside the Table of Contents.
+    /// Show section `si` in a tab: its own if it has one, else the section tab that is showing gives way to it, else it opens beside the Overview.
     pub(super) fn web_show_section(&mut self, si: usize) {
         let ids = self.web_section_ids();
         let Some(id) = ids.get(si).cloned() else { return };
@@ -98,7 +98,7 @@ impl App {
         }
     }
 
-    /// Open a section from a card of the Table of Contents.
+    /// Open a section from a card of the Overview.
     pub(super) fn web_open_section(&mut self, si: usize) {
         self.blk = None;
         self.toc_pick = TocPick::Nothing;
@@ -143,7 +143,7 @@ impl App {
         self.web_active = if self.web_active == from { to } else if from < self.web_active && self.web_active <= to { self.web_active - 1 } else if to <= self.web_active && self.web_active < from { self.web_active + 1 } else { self.web_active };
     }
 
-    /// The strip under the menu bar: the Table of Contents, a tab for each section that is open, and a "+".
+    /// The strip under the menu bar: the Overview, a tab for each section that is open, and a "+".
     pub(super) fn web_tab_strip(&mut self, root: &mut egui::Ui) {
         self.web_sync_tabs();
         if self.web_tabs.is_empty() { return; }
