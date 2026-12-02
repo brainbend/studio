@@ -1686,11 +1686,8 @@ impl App {
                 if layer_idx == 0 {
                 // A question or results slide opens on what makes it that; any other slide opens on its settings.
                 let plain_slide = matches!(proj.slide(slide_idx).kind, SlideKind::Normal);
-                ribbon::format_panel::section(ui, "slide-settings", "Settings", plain_slide, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Name");
-                    changed |= ui.text_edit_singleline(&mut proj.slide_mut(slide_idx).name).changed();
-                });
+                // The slide's name is written in the Slide List, not here; this group is only for what the slide shows from the master and layout.
+                if in_layout || proj.slide(slide_idx).layout.is_some() { ribbon::format_panel::section(ui, "slide-settings", "Settings", plain_slide, |ui| {
                 // The master's and layout's shapes only exist for a slide that uses a layout.
                 if let (true, Some(id)) = (in_layout, proj.slide(slide_idx).layout.clone()) {
                     // In the Layout Builder the slide is a layout: its switch decides whether the master's shapes show behind it.
@@ -1703,7 +1700,7 @@ impl App {
                 } else if proj.slide(slide_idx).layout.is_some() {
                     changed |= ui.checkbox(&mut proj.slide_mut(slide_idx).hide_backdrop, "Hide Background Graphics").on_hover_text("Do not draw the master's and layout's shapes on this slide").changed();
                 }
-                });
+                }); }
                 let (slide_w, slide_h) = (proj.slide(slide_idx).width, proj.slide(slide_idx).height);
                 // The slide's (or layout's) background, in the Layout Builder too.
                 let picture_name = match &proj.slide(slide_idx).background { Some(Background::Image { asset }) => proj.assets.get(asset).map(|a| a.name.clone()), _ => None };
@@ -1918,10 +1915,6 @@ impl App {
             });
             ui.add_space(2.0);
             ribbon::format_panel::section(ui, "settings", "Settings", true, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Name");
-                changed |= ui.add(egui::TextEdit::singleline(&mut obj.name).desired_width(f32::INFINITY)).changed();
-            });
             match obj.alt_use(clickable, group_role) {
                 AltUse::Hidden => {}
                 AltUse::ButtonText => {
@@ -4233,6 +4226,7 @@ impl App {
         let many = n > 1;
         ui.menu_button("New slide after", |ui| self.new_slide_items(ui, None));
         if ui.button(if many { format!("Duplicate {n} slides") } else { "Duplicate".to_string() }).clicked() { self.duplicate_slides(); ui.close(); }
+        if !many && ui.button("Rename").on_hover_text("Or double-click its name").clicked() { self.snapshot(); self.slide_rename = Some(self.view.slide); ui.close(); }
         ui.add_enabled_ui(self.can_move_slides(false), |ui| { if ui.button("Move up").clicked() { self.move_slides(false); ui.close(); } });
         ui.add_enabled_ui(self.can_move_slides(true), |ui| { if ui.button("Move down").clicked() { self.move_slides(true); ui.close(); } });
         ui.menu_button("Move to scene", |ui| {
@@ -6134,7 +6128,7 @@ impl App {
                             }
                         });
                     } else {
-                        ui.weak("The base layer is named after the slide (rename the slide in Properties).");
+                        ui.weak("The base layer is named after the slide (rename the slide in the Slide List).");
                     }
                     let dur = self.project.as_ref().unwrap().slide(slide_idx).layers[li].duration_ms;
                     let mut timed = dur.is_some();

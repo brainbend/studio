@@ -82,5 +82,49 @@ Unchanged: one row of picker tiles, each showing the slide's shape.
 |---|---|---|
 | Blocks fade in as learners scroll | Checkbox | unchanged |
 
-## Panels still to map
-Object and block Properties, section and cover Properties, slide and layer panels, Outline and Slide List, dialogs.
+## Properties
+
+Draft inventory, from reading the code. The Properties panel shows what is chosen: in a media lesson a slide, a layer or an object; in a web lesson the cover, a section or a block.
+
+### What each lesson type has today
+
+**Media lesson, slide** (nothing chosen): Settings (Name, Show master shapes), Background, Timeline (slide length), Transition (and Apply to all slides), Navigation (Next button, Previous button works, On return), Random Questions (a scene's questions), and for a question slide Question, for a results slide Results.
+
+**Media lesson, layer:** When This Layer Shows (Block clicks beneath, Hide other layers, Pause the base layer), Timeline (layer length).
+
+**Media lesson, object** (the groups vary with the kind of object): Settings (Name, accessibility: use the text for screen readers, Alt text, Decorative, Read as; and per kind: captions file, poster frame, equation, card title and description, 360° image, web address, text), Text Formatting, Paragraph, Playback (autoplay, loop, muted, volume), Size and Position, Arrange (align, order, group), Fill and Line, Effects, Animation (entrance, exit, emphasis, motion path, Hidden when the slide starts), Slider.
+
+**Web lesson, cover:** Layout (Show a title banner, Style, Show a Start button), Picture.
+
+**Web lesson, section:** Header (Style, Picture), Arrange (Move up, Move down, Delete section).
+
+**Web lesson, block** (varies with the block): Heading: Appearance (Level). Image: Picture (picture, crop), Appearance (Width), Accessibility (Decorative, Alt text). Image and text: Picture, Layout (Picture on the right), Accessibility (Alt text). Video: Video, Accessibility (Captions). Audio: Audio. Button: Link (Address). Items: Layout (style), Items (list). Question: Question. Text, Quote, Statement, Continue, Divider, Spacer: no settings (the words are written on the page).
+
+### Same idea, different place or name
+
+| Idea | Media | Web | Proposal |
+|---|---|---|---|
+| Accessibility | Inside "Settings", mixed with Name and the kind-specific rows | Its own "Accessibility" group, only on some blocks | Both: an "Accessibility" group with the same rows in the same order: Decorative, Alt text, then Captions where there is media. Media's "Settings" keeps Name and the kind-specific rows. |
+| Alt text label | "Alt text" | "Alt text (describe the picture)" | Both: "Alt text"; the hint goes in the field's placeholder. |
+| Decorative | "Decorative (screen readers skip it)" | same | Both: "Decorative", with the explanation in a tip. |
+| Captions | "Choose .vtt…" with Remove | "Choose captions (.vtt)…" with "Remove captions" | Both: one row "Captions": Choose captions…, then Remove. |
+| Arrange | Align, order, group of an object | Move and delete a section only | Both: "Arrange" is where the thing sits among others. Web blocks get an Arrange group: Move up, Move down, Move to section, Duplicate, Delete. Web sections keep theirs. These are today only in the Outline and a block's right-click menu. |
+| Name of the thing | Slide: "Name" in Settings | Section: title and summary are written only on the page | Web sections get Title and Summary rows in section Properties, editing the same text (as the logo is in two places). |
+| Layout | "Layout" is a slide's layout (Layout Builder) | "Layout" is how an Items or Image and text block is arranged | Rename the web groups to "Layout" for every block that has a layout choice, and use a visual picker. Media's slide layout stays where it is. |
+| Appearance | Fill and Line, Effects, Text Formatting, Paragraph | "Appearance" holds one row (Level or Width) | Web: use "Appearance" for the choices that change how a block looks (Level, Width), as now; it is not the same as Layout. |
+| Picture | Picture settings are inside Fill and Line / Settings | "Picture" group (picture, crop) | Media and web: the picture's own rows (choose, replace, crop, remove) read the same: Choose picture…, Change, Remove, Crop. |
+| Animation | Per-object animation | One project switch (Project Settings › Animation) | No change now. |
+| Timeline, Transition, Background, Navigation, Random Questions | Slide | none | Media only. |
+
+### Order of groups in a Properties panel
+For every kind of thing: its own content first (Picture, Video, Audio, Items, Question, Link), then Layout, then Appearance, then Accessibility. In a media lesson the groups that only slides, layers and objects have (Timeline, Transition, Playback, Animation and so on) keep their place between Appearance and Accessibility.
+
+### Decided
+- Properties is for formatting and describing the selected thing: how it looks, behaves and is described to assistive technology. It does not hold the thing's name or its words, and it does not hold where it sits in the lesson.
+- **Names** are written in the Outline and the Slide List (double-click, F2, or Rename in the menu), not in Properties. Done for media slides and objects; web section titles stay written on the page.
+- **Arrange (moving, deleting) is not in Properties.** Web sections and blocks use the Outline's menus. Media objects: to decide (the Arrange group has align, order and group).
+- The media "Settings" group is split: Settings, and Accessibility with the same rows as the web lesson's.
+- Layout choices (image width, picture side, items layout, header style, cover style, heading level) become visual pickers.
+
+### Open
+- Whether media's Arrange group (align, order, group, ungroup) also leaves Properties, with its commands moving to the Objects panel's menu (the ribbon has them already).
