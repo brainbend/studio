@@ -13041,10 +13041,10 @@ mod tests {
         assert!(h.query_by_label("Project Settings").is_some(), "the Project Settings tab is there");
         assert!(h.query_by_label("Properties").is_none());
         assert!(h.query_by_label("Scoring").is_some() && h.query_by_label("Brand").is_some(), "with the lesson's settings in groups");
-        assert!(h.query_by_label("Show a title banner").is_none(), "the cover has its own Properties, not a group here");
+        assert!(h.query_by_label("Show a Title Banner").is_none(), "the cover has its own Properties, not a group here");
         open_bars(&h, 10, &["toc"]);
         h.run_steps(12);
-        assert!(h.query_by_label("Open on the table of contents").is_some(), "a group opens to its settings");
+        assert!(h.query_by_label("Open on the Table of Contents").is_some(), "a group opens to its settings");
         h.state_mut().toc_pick = web_tabs::TocPick::Card;
         h.run_steps(4);
         assert!(h.query_by_label("Properties").is_none(), "a card chosen: still no Properties, a section is edited in its tab");
@@ -13053,7 +13053,7 @@ mod tests {
         // An extra Overview tab has the Project settings too.
         h.state_mut().web_new_toc_tab();
         h.run_steps(4);
-        assert!(h.state().toc_showing() && h.query_by_label("Open on the table of contents").is_some(), "an extra Overview tab has the panel too");
+        assert!(h.state().toc_showing() && h.query_by_label("Open on the Table of Contents").is_some(), "an extra Overview tab has the panel too");
         let k = h.state().web_active;
         h.state_mut().web_close_tab(k);
         h.run_steps(3);
@@ -13151,14 +13151,14 @@ mod tests {
         let mut h = harness(a);
         h.run_steps(4);
         assert!(h.query_by_label("Project Settings").is_some(), "the side panel has a Project Settings tab");
-        assert!(h.query_by_label("Slide size").is_some() && h.query_by_label("Scoring").is_some() && h.query_by_label("Brand").is_some(), "with the project's settings in groups");
+        assert!(h.query_by_label("Slide Size").is_some() && h.query_by_label("Scoring").is_some() && h.query_by_label("Brand").is_some(), "with the project's settings in groups");
         open_bars(&h, 10, &["scoring"]);
         h.run_steps(12);
-        assert!(h.query_all_by_label_contains("Pass mark").next().is_some(), "a group opens to its settings");
+        assert!(h.query_all_by_label_contains("Pass Mark").next().is_some(), "a group opens to its settings");
         // An extra Scene View tab has the panel too.
         h.state_mut().new_scene_tab();
         h.run_steps(4);
-        assert!(h.query_by_label("Slide size").is_some());
+        assert!(h.query_by_label("Slide Size").is_some());
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("7-scene-view-project.png")).unwrap(); }
     }
 
@@ -13179,13 +13179,13 @@ mod tests {
             h.state_mut().set_area(P_PROJECT, area);
             h.run_steps(4);
             assert_eq!(h.state().area_of(P_PROJECT), area);
-            assert!(h.query_by_label("Slide size").is_some(), "its settings show {area:?}");
+            assert!(h.query_by_label("Slide Size").is_some(), "its settings show {area:?}");
         }
         // A slide has Properties, not the Project panel, and Properties is the tab showing at the right.
         h.state_mut().scene_view = false;
         h.run_steps(4);
         assert!(!h.state().tab_visible(P_PROJECT) && h.state().tab_visible(0));
-        assert!(h.query_by_label("Slide size").is_none());
+        assert!(h.query_by_label("Slide Size").is_none());
         // The Overview of a web lesson too.
         let mut a = App::default();
         a.new_lesson_project(ProjectKind::WebLesson);
@@ -13697,7 +13697,7 @@ mod tests {
         assert!(h.state().tab_visible(0) && h.state().tab_visible(P_SLIDES), "the cover has the Outline and Properties");
         h.state_mut().right_tab = 0;
         h.run_steps(6);
-        assert!(h.query_by_label("Show a title banner").is_some() && h.query_by_label("Layout").is_some(), "its layout settings are there");
+        assert!(h.query_by_label("Show a Title Banner").is_some() && h.query_by_label("Layout").is_some(), "its layout settings are there");
         h.state_mut().lesson_mut().cover.get_or_insert_with(Default::default).style = brainbend_doc::lesson::CoverStyle::SplitLeft;
         h.run_steps(3);
         // Choosing a section gives that section the cover's tab.
@@ -13722,7 +13722,7 @@ mod tests {
         for (name, w) in [("narrow", 230.0f32), ("middle", 330.0), ("wide", 620.0)] {
             for dark in [true, false] {
                 let sample = Sample { on: true, off: false, n: 3, pct: 80.0, nav: 0, prog: 1, font: "Montserrat".into(), pick: 0,
-                    colors: ["Text", "Background", "Dark accent", "Light accent", "Accent 1", "Accent 2", "Accent 3", "Accent 4", "Accent 5", "Accent 6"].iter().enumerate()
+                    colors: ["Text", "Background", "Dark Accent", "Light Accent", "Accent 1", "Accent 2", "Accent 3", "Accent 4", "Accent 5", "Accent 6"].iter().enumerate()
                         .map(|(i, n)| (n.to_string(), String::new(), brainbend_doc::Theme::default().color(i))).collect() };
                 let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(w, 900.0)).build_ui_state(|ui, st: &mut Sample| {
                     egui::Frame::new().fill(if ui.visuals().dark_mode { egui::Color32::from_gray(32) } else { egui::Color32::from_gray(244) }).inner_margin(8).show(ui, |ui| {
@@ -13732,10 +13732,10 @@ mod tests {
                             panel::row(ui, "Menu", "", |ui, cw| { egui::ComboBox::from_id_salt("g-combo").width(cw).selected_text("Sidebar").show_ui(ui, |_| {}); });
                             panel::row(ui, "Page title", "", |ui, cw| { let mut t = String::from("Welcome"); ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut t)); });
                             panel::row(ui, "Align", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::Button::new("A full-width button")); });
-                            panel::number(ui, "Pass mark", "", &mut st.pct, 0.0..=100.0, " %");
-                            panel::number(ui, "Slides viewed", "", &mut st.n, 1..=99, "");
-                            panel::check(ui, &mut st.on, "Show menu", "");
-                            panel::check(ui, &mut st.off, "Search", "");
+                            panel::number(ui, "Pass Mark", "", &mut st.pct, 0.0..=100.0, " %");
+                            panel::number(ui, "Slides Viewed", "", &mut st.n, 1..=99, "");
+                            panel::toggle(ui, &mut st.on, "Show Menu", "");
+                            panel::toggle(ui, &mut st.off, "Search", "");
                             panel::note(ui, "Off, learners move with the Next buttons only.");
                             ui.add_space(panel::GAP);
                             let _ = panel::button(ui, "Choose logo…", "");
@@ -13789,7 +13789,7 @@ mod tests {
         a.one_section = false;
         let mut h = harness(a);
         h.run_steps(6);
-        for g in ["Scoring", "Navigation", "Slide size"] {
+        for g in ["Scoring", "Navigation", "Slide Size"] {
             h.get_by_label(g).click();
             h.run_steps(6);
         }

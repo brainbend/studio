@@ -295,7 +295,7 @@ impl App {
             row("Media files", format!("{} ({:.1} MB)", p.assets.len(), media_bytes as f64 / 1_048_576.0));
             row("Slide size", format!("{w} x {h}"));
             row("Variables", p.variables.len().to_string());
-            row("Pass mark", format!("{}%", p.pass_mark));
+            row("Pass Mark", format!("{}%", p.pass_mark));
         });
     }
 
@@ -323,8 +323,8 @@ impl App {
             }
             if moved { proj.set_theme(next.named()); changed = true; }
             let has = proj.player.logo.is_some();
-            crate::panel::row(ui, "Logo", "", |ui, _| { if crate::panel::button(ui, if has { "Change logo…" } else { "Choose logo…" }, "").clicked() { want_logo = true; } });
-            if has { crate::panel::row(ui, "", "", |ui, _| { if crate::panel::button(ui, "Remove logo", "").clicked() { proj.player.logo = None; changed = true; } }); }
+            crate::panel::row(ui, "Logo", "", |ui, _| { if crate::panel::button(ui, if has { "Change Logo…" } else { "Choose Logo…" }, "").clicked() { want_logo = true; } });
+            if has { crate::panel::row(ui, "", "", |ui, _| { if crate::panel::button(ui, "Remove Logo", "").clicked() { proj.player.logo = None; changed = true; } }); }
             crate::panel::note(ui, "The logo appears small in the top bar of the player, next to the title.");
             // The theme's ten colors, the same grid as in a web lesson.
             crate::panel::subhead(ui, "Colors");
@@ -338,18 +338,18 @@ impl App {
             }
             crate::panel::note(ui, "New content starts from these colors. Colors already on slides do not change.");
             ui.add_space(crate::panel::GAP);
-            if crate::panel::button(ui, "Brand colors…", "Your project's colors, offered first in every color menu").clicked() { colors = true; }
+            if crate::panel::button(ui, "Brand Colors…", "Your project's colors, offered first in every color menu").clicked() { colors = true; }
             ui.add_space(crate::panel::GAP);
             if crate::panel::button(ui, "Layout Builder…", "Build your own slide layouts").clicked() { builder = true; }
         });
         ribbon::format_panel::section(ui, "scoring", "Scoring", false, |ui| {
             let proj = self.project.as_mut().unwrap();
-            changed |= crate::panel::number(ui, "Pass mark", "", &mut proj.pass_mark, 0..=100, " %");
+            changed |= crate::panel::number(ui, "Pass Mark", "", &mut proj.pass_mark, 0..=100, " %");
             crate::panel::note(ui, "The score a learner needs to pass the lesson.");
         });
         ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
             let proj = self.project.as_mut().unwrap();
-            changed |= crate::panel::check(ui, &mut proj.show_menu, "Show menu", "Scenes and slides, in the sidebar");
+            changed |= crate::panel::toggle(ui, &mut proj.show_menu, "Show Menu", "Scenes and slides, in the sidebar");
             ui.add_space(crate::panel::GAP);
             let tiles = [
                 crate::panel::Tile { label: "Off", tip: "No sidebar", art: &crate::panel::art::nav_none },
@@ -359,13 +359,13 @@ impl App {
             let sides = [brainbend_doc::SidebarSide::Off, brainbend_doc::SidebarSide::Left, brainbend_doc::SidebarSide::Right];
             let cur = sides.iter().position(|s| *s == proj.player.sidebar).unwrap_or(0);
             crate::panel::stack(ui, "Sidebar", "", |ui| { if let Some(i) = crate::panel::picker(ui, &tiles, cur) { proj.player.sidebar = sides[i]; changed = true; } });
-            changed |= crate::panel::check(ui, &mut proj.player.search, "Search", "Filter the slide list by name");
-            changed |= crate::panel::check(ui, &mut proj.show_progress, "Progress", "The thin bar along the top of the player that fills as learners go");
-            changed |= crate::panel::check(ui, &mut proj.show_nav, "Previous and Next buttons", "");
-            changed |= crate::panel::check(ui, &mut proj.menu_free, "Learners can skip questions from the menu", "");
+            changed |= crate::panel::toggle(ui, &mut proj.player.search, "Search", "Filter the slide list by name");
+            changed |= crate::panel::toggle(ui, &mut proj.show_progress, "Progress", "The thin bar along the top of the player that fills as learners go");
+            changed |= crate::panel::toggle(ui, &mut proj.show_nav, "Previous and Next Buttons", "");
+            changed |= crate::panel::toggle(ui, &mut proj.menu_free, "Learners Can Skip Questions From the Menu", "");
             crate::panel::note(ui, "The player's other tabs, controls, title and banner are in Player Settings.");
         });
-        ribbon::format_panel::section(ui, "size", "Slide size", false, |ui| {
+        ribbon::format_panel::section(ui, "size", "Slide Size", false, |ui| {
             let sizes = crate::commands::SLIDE_SIZES;
             let labels: Vec<(String, String)> = sizes.iter().map(|&(w, h)| (format!("{w}×{h}"), format!("{w} × {h} ({})", if w * 9 == h * 16 { "16:9" } else { "4:3" }))).collect();
             let arts: Vec<Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>> = sizes.iter().map(|&(w, h)| { let a = w as f32 / h as f32; Box::new(move |p: &egui::Painter, r: egui::Rect, ink: egui::Color32| crate::panel::art::page(p, r, ink, a)) as Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)> }).collect();

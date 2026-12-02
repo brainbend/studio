@@ -32,7 +32,7 @@ Open: the web lesson's Primary and Secondary are stored as overrides of the them
 
 | Option | Control | Media today | Web today | Change |
 |---|---|---|---|---|
-| Pass mark | Number field, % | Scoring › "Pass mark" (" %") | SCORM Grading › "Pass mark for knowledge checks" ("%") | one group name "Scoring", one label "Pass mark", one unit style |
+| Pass Mark | Number field, % | Scoring › "Pass Mark" (" %") | SCORM Grading › "Pass Mark for knowledge checks" ("%") | one group name "Scoring", one label "Pass Mark", one unit style |
 
 ### Completion (both)
 
@@ -55,8 +55,8 @@ Mirrored: these options are in Project Settings and in the media Player Settings
 
 | Option | Control | Media today | Web today | Change |
 |---|---|---|---|---|
-| Show menu | Checkbox | Player tabs › "Menu" | "Show navigation" | both: "Show menu" |
-| Menu style (media: "Sidebar") | Visual picker | Sidebar off, left or right | Sidebar, compact, overlay | both: a picker after "Show menu"; media keeps the name "Sidebar" because its choice is where the sidebar is, web calls it "Menu style" |
+| Show Menu | Checkbox | Player tabs › "Menu" | "Show navigation" | both: "Show Menu" |
+| Menu Style (media: "Sidebar") | Visual picker | Sidebar off, left or right | Sidebar, compact, overlay | both: a picker after "Show Menu"; media keeps the name "Sidebar" because its choice is where the sidebar is, web calls it "Menu Style" |
 | Search | Checkbox | Player tabs › "Search" | "Add a search box" | both: "Search" |
 | Progress | Checkbox (media); visual picker (web) | "Progress bar" | Horizontal bar, circle or complete/incomplete | both: "Progress"; web adds the style picker |
 | Previous and Next buttons | Checkbox | Navigation › "Previous / Next buttons" | none (Next module buttons are always on) | media only; after the shared rows |

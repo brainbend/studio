@@ -80,11 +80,39 @@ pub(crate) fn subhead(ui: &mut egui::Ui, text: &str) {
     ui.add_space(2.0);
 }
 
-/// An on/off row: no label column, the words are the checkbox's own.
-pub(crate) fn check(ui: &mut egui::Ui, value: &mut bool, text: &str, tip: &str) -> bool {
-    let r = ui.checkbox(value, text);
-    let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
-    r.changed()
+/// An on/off switch with its words: a pill at the right of the row whose knob slides left (off) or right (on).
+/// Returns whether it was changed.
+pub(crate) fn toggle(ui: &mut egui::Ui, value: &mut bool, text: &str, tip: &str) -> bool {
+    let enabled = ui.is_enabled();
+    let w = ui.available_width();
+    let pill = egui::vec2(34.0, 18.0);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let color = if enabled { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+    let galley = ui.painter().layout(text.to_string(), font, color, (w - pill.x - 10.0).max(40.0));
+    let h = galley.size().y.max(ROW_H);
+    let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
+    if !tip.is_empty() { resp = resp.on_hover_text(tip); }
+    let mut changed = false;
+    if resp.clicked() { *value = !*value; resp.mark_changed(); changed = true; }
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *value, text));
+    let t = ui.ctx().animate_bool_with_time(resp.id, *value, 0.12);
+    let dark = ui.visuals().dark_mode;
+    let p = ui.painter();
+    p.galley(egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, color);
+    let track = egui::Rect::from_center_size(egui::pos2(rect.right() - pill.x / 2.0 - 1.0, rect.center().y), pill);
+    let off_fill = if dark { egui::Color32::from_gray(70) } else { egui::Color32::from_gray(185) };
+    let mut on_fill = ribbon::ACCENT;
+    let mut off = off_fill;
+    if resp.hovered() && enabled { on_fill = ribbon::ACCENT_HOVER; off = if dark { egui::Color32::from_gray(85) } else { egui::Color32::from_gray(170) }; }
+    let fill = off.lerp_to_gamma(on_fill, t);
+    let fill = if enabled { fill } else { fill.gamma_multiply(0.5) };
+    p.rect_filled(track, pill.y / 2.0, fill);
+    p.rect_stroke(track, pill.y / 2.0, egui::Stroke::new(1.0, ui.visuals().text_color().gamma_multiply(if *value { 0.0 } else { 0.35 })), egui::StrokeKind::Inside);
+    let r = pill.y / 2.0 - 3.0;
+    let x = track.left() + pill.y / 2.0 + t * (pill.x - pill.y);
+    p.circle_filled(egui::pos2(x, track.center().y), r, egui::Color32::WHITE);
+    if resp.has_focus() { p.rect_stroke(track.expand(2.0), pill.y / 2.0 + 2.0, egui::Stroke::new(2.0, ribbon::ACCENT), egui::StrokeKind::Outside); }
+    changed
 }
 
 /// A line of grey help under a row: for the one thing a person would otherwise get wrong.

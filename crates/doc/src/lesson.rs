@@ -108,7 +108,7 @@ impl BlockKind {
             BlockKind::Heading { .. } => "Heading",
             BlockKind::Text { .. } => "Text",
             BlockKind::Image { .. } => "Image",
-            BlockKind::ImageText { .. } => "Image and text",
+            BlockKind::ImageText { .. } => "Image and Text",
             BlockKind::Video { .. } => "Video",
             BlockKind::Audio { .. } => "Audio",
             BlockKind::Button { .. } => "Button",
@@ -117,7 +117,7 @@ impl BlockKind {
             BlockKind::Quote { .. } => "Quote",
             BlockKind::Statement { .. } => "Statement",
             BlockKind::Items { style, .. } => style.label(),
-            BlockKind::KnowledgeCheck(_) => "Knowledge check",
+            BlockKind::KnowledgeCheck(_) => "Knowledge Check",
             BlockKind::Continue { .. } => "Continue",
         }
     }
@@ -247,7 +247,7 @@ pub enum HeaderStyle {
 
 impl HeaderStyle {
     pub const ALL: [HeaderStyle; 5] = [Self::Band, Self::Centered, Self::Bold, Self::Picture, Self::Minimal];
-    pub fn label(self) -> &'static str { match self { Self::Band => "Band", Self::Centered => "Centered band", Self::Bold => "Bold (dark)", Self::Picture => "Picture", Self::Minimal => "Minimal" } }
+    pub fn label(self) -> &'static str { match self { Self::Band => "Band", Self::Centered => "Centered Band", Self::Bold => "Bold (Dark)", Self::Picture => "Picture", Self::Minimal => "Minimal" } }
     pub fn key(self) -> &'static str { match self { Self::Band => "band", Self::Centered => "centered", Self::Bold => "bold", Self::Picture => "picture", Self::Minimal => "minimal" } }
     pub fn from_key(k: &str) -> Option<HeaderStyle> { Self::ALL.into_iter().find(|s| s.key() == k || s.label().eq_ignore_ascii_case(k)) }
 }
@@ -304,8 +304,8 @@ impl CoverStyle {
     pub const ALL: [CoverStyle; 8] = [Self::Centered, Self::CenteredOverlay, Self::Left, Self::LeftOverlay, Self::SplitLeft, Self::SplitRight, Self::SplitImageLeft, Self::SplitImageRight];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Centered => "Centered", Self::CenteredOverlay => "Centered overlay", Self::Left => "Left", Self::LeftOverlay => "Left overlay",
-            Self::SplitLeft => "Split left", Self::SplitRight => "Split right", Self::SplitImageLeft => "Split image left", Self::SplitImageRight => "Split image right",
+            Self::Centered => "Centered", Self::CenteredOverlay => "Centered Overlay", Self::Left => "Left", Self::LeftOverlay => "Left Overlay",
+            Self::SplitLeft => "Split Left", Self::SplitRight => "Split Right", Self::SplitImageLeft => "Split Image Left", Self::SplitImageRight => "Split Image Right",
         }
     }
     /// The name the published page uses.

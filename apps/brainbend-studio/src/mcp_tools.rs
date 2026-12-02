@@ -835,7 +835,7 @@ mod tests {
         let ph = run(&mut a, "add_picture", json!({ "section": 1, "placeholder": "Photo of a forklift in a warehouse", "shape": "square", "alt": "A forklift in a warehouse" })).unwrap();
         assert_eq!(ph["picture_pixels"][0], ph["picture_pixels"][1], "a square stand-in");
         assert_eq!(a.lesson_ref().sections[0].blocks.len(), start + 3);
-        assert!(kinds(&a).contains(&"Image and text"));
+        assert!(kinds(&a).contains(&"Image and Text"));
         if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { if let Some(asset) = a.project.as_ref().unwrap().assets.values().find(|x| x.name == "placeholder.png") { std::fs::write(std::path::Path::new(&d).join("placeholder.png"), &asset.bytes).unwrap(); } }
         // A credit goes in the caption; alt is required; one source only.
         let c = run(&mut a, "add_picture", json!({ "section": 1, "placeholder": "x", "alt": "x", "credit": "Ann (CC BY 4.0)" })).unwrap();

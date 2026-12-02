@@ -185,7 +185,7 @@ impl Background {
 }
 
 pub const THEME_COLOR_NAMES: [&str; 10] =
-    ["Text", "Background", "Dark accent", "Light accent", "Accent 1", "Accent 2", "Accent 3", "Accent 4", "Accent 5", "Accent 6"];
+    ["Text", "Background", "Dark Accent", "Light Accent", "Accent 1", "Accent 2", "Accent 3", "Accent 4", "Accent 5", "Accent 6"];
 
 /// A palette and a pair of fonts that new content starts from. Objects keep literal colors, so
 /// changing the theme does not recolor what already exists.

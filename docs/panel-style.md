@@ -14,8 +14,9 @@ The aim is two things at once: panels that look good, and panels that are organi
 
 ## 2. Words
 
-- Sentence case: "Pass mark", not "Pass Mark".
-- Labels are nouns or short noun phrases: "Heading font". Checkboxes say what is on: "Show menu".
+- **Title Case for labels:** group names, row labels, switch labels, button labels, picker names and sub-headings capitalize the larger words and leave the small ones (a, an, the, and, or, of, in, on, to, for, with, as) lower case: "Pass Mark", "Table of Contents", "Show a Title Banner", "Learners Can Skip Questions From the Menu". The first and last word are always capitalized.
+- **Sentence case for everything that is read as a sentence:** notes, hover tips, and the values in a drop-down ("Horizontal bar").
+- Labels are nouns or short noun phrases: "Heading Font". A switch says what is on: "Show Menu".
 - No trailing punctuation on labels. Units are shown in the control ("80 %"), not in the label.
 - A hover tip adds detail the label cannot hold. It never repeats the label. The panel never relies on a tip to be understood.
 - Notes (grey text under a row or group) are for one thing a person would otherwise get wrong. At most two lines; if it needs more, it belongs in help.
@@ -27,7 +28,7 @@ A row is a label and one control.
 - **Row height** is one value for every row. Controls inside a row fill it; none are taller or shorter.
 - **Label beside the control** when the panel is wide enough for both (label column, then control column). **Label above the control** when it is not. The switch is made by the row helper from the panel's width, never by the panel's own code.
 - **The control column is one width for every row of a panel.** A drop-down, a text field, a number field, a row of buttons and a swatch all start at the same left edge and end at the same right edge. A control that is naturally small (a number) still takes the column, or sits at its left edge at a fixed set of widths (small, medium, full); there is no third size.
-- **Checkboxes have no label column.** Their text is the label, and they sit at the label column's left edge.
+- **Switches have no label column.** Their words are the label, at the left, with the pill at the right edge of the row.
 - **Buttons** that run an action (Choose logo…, Brand colors…) are full-column buttons in their own row, or a pair of equal buttons side by side. They end in "…" when they open a dialog.
 - **Spacing** comes from one scale: between rows, between a row and its note, between groups, and around the panel. Panels do not add their own `add_space` values.
 
@@ -35,7 +36,7 @@ A row is a label and one control.
 
 | The choice is… | Use |
 |---|---|
-| On or off | Checkbox |
+| On or off | Switch: a pill at the right of its label, the knob at the left when off and the right when on |
 | One of 2 to 8 options that differ in how they look (layouts, styles, alignment, progress) | Visual picker (section 5) |
 | One of 2 to 4 short options with no look to show (Low, Medium, High) | A row of equal buttons |
 | One of 5 or more options, or long names | Drop-down |

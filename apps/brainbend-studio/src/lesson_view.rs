@@ -617,8 +617,8 @@ impl App {
                                     if cv.subtitle.trim().is_empty() { words.push_str("  ·  no subtitle"); }
                                     if cv.description.trim().is_empty() { words.push_str("  ·  no description"); }
                                     if cv.image.is_none() { words.push_str("  ·  no picture"); }
-                                    rows.push((ribbon::TEXT_H_ONE, "Title banner", words, cv.image.clone(), false));
-                                    rows.push((ribbon::CLICK, "Start button", if cv.start_button { "Start or Continue".to_string() } else { "Off".to_string() }, None, !cv.start_button));
+                                    rows.push((ribbon::TEXT_H_ONE, "Title Banner", words, cv.image.clone(), false));
+                                    rows.push((ribbon::CLICK, "Start Button", if cv.start_button { "Start or Continue".to_string() } else { "Off".to_string() }, None, !cv.start_button));
                                 }
                                 for (icon, kind, words, pic, dim) in &rows {
                                     let tex = pic.as_deref().and_then(|k| self.texture(ctx, k));
@@ -684,7 +684,7 @@ impl App {
                                         let note = if s.summary.trim().is_empty() { "  ·  no summary" } else { "" };
                                         let header_pic = if s.header(&lesson) == HeaderStyle::Picture { s.image.clone() } else { None };
                                         let tex = header_pic.as_deref().and_then(|k| self.texture(ctx, k));
-                                        let r = overview_row(ui, card_w - 26.0, ribbon::TEXT_H_ONE, "Section header", &format!("{style}  ·  {title}{note}"), tex.as_ref(), false, false, accent);
+                                        let r = overview_row(ui, card_w - 26.0, ribbon::TEXT_H_ONE, "Section Header", &format!("{style}  ·  {title}{note}"), tex.as_ref(), false, false, accent);
                                         keep_out.push(r.rect);
                                         if r.double_clicked() { open_row = Some(si); } else if r.clicked() { pick_row = Some(si); }
                                     }
@@ -955,7 +955,7 @@ impl App {
                             });
                             if header == HeaderStyle::Picture {
                                 if s.image.is_none() { ui.colored_label(egui::Color32::from_rgb(214, 140, 40), "No picture"); }
-                                if ui.button(if s.image.is_some() { "Change picture…" } else { "Choose picture…" }).clicked() { want_pic = true; }
+                                if ui.button(if s.image.is_some() { "Change picture…" } else { "Choose Picture…" }).clicked() { want_pic = true; }
                                 if s.image.is_some() && ui.small_button("Remove").clicked() { s.image = None; }
                             }
                         });
@@ -1417,7 +1417,7 @@ fn asset_row(ui: &mut egui::Ui, label: &str, key: Option<&str>, names: &std::col
     let name = key.and_then(|k| names.get(k)).map(String::as_str);
     panel::row(ui, label, "", |ui, _| { if panel::button(ui, name.unwrap_or(button), if name.is_some() { "Choose another" } else { "" }).clicked() { *want = Some(which); } });
     let mut remove = false;
-    if removable && key.is_some() { panel::row(ui, "", "", |ui, _| { remove = panel::button(ui, &format!("Remove {}", label.to_lowercase()), "").clicked(); }); }
+    if removable && key.is_some() { panel::row(ui, "", "", |ui, _| { remove = panel::button(ui, &format!("Remove {label}"), "").clicked(); }); }
     remove
 }
 
@@ -1472,7 +1472,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
         }
         BlockKind::Image { asset, alt, caption, width, decorative, crop } => {
             sec(ui, "picture", "Picture", true, |ui| {
-                if asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose picture…", true) { *asset = None; changed = true; }
+                if asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose Picture…", true) { *asset = None; changed = true; }
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);
             });
             let _ = &caption;
@@ -1489,7 +1489,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
         }
         BlockKind::ImageText { asset, alt, text, image_right, crop } => {
             sec(ui, "picture", "Picture", true, |ui| {
-                if asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose picture…", true) { *asset = None; changed = true; }
+                if asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose Picture…", true) { *asset = None; changed = true; }
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);
             });
             let _ = &text;
@@ -1497,14 +1497,14 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
             sec(ui, "access", "Accessibility", false, |ui| { changed |= single(ui, "Alt text (describe the picture)", alt); });
         }
         BlockKind::Video { asset, captions, caption } => {
-            sec(ui, "picture", "Video", true, |ui| { if asset_row(ui, "Video", asset.as_deref(), names, want, LessonAsset::Video, "Choose video…", true) { *asset = None; changed = true; } });
+            sec(ui, "picture", "Video", true, |ui| { if asset_row(ui, "Video", asset.as_deref(), names, want, LessonAsset::Video, "Choose Video…", true) { *asset = None; changed = true; } });
             let _ = &caption;
             sec(ui, "access", "Accessibility", false, |ui| {
-                if asset_row(ui, "Captions", captions.as_deref(), names, want, LessonAsset::Captions, "Choose captions (.vtt)…", true) { *captions = None; changed = true; }
+                if asset_row(ui, "Captions", captions.as_deref(), names, want, LessonAsset::Captions, "Choose Captions (.vtt)…", true) { *captions = None; changed = true; }
             });
         }
         BlockKind::Audio { asset, caption } => {
-            sec(ui, "picture", "Audio", true, |ui| { if asset_row(ui, "Audio", asset.as_deref(), names, want, LessonAsset::Audio, "Choose audio…", true) { *asset = None; changed = true; } });
+            sec(ui, "picture", "Audio", true, |ui| { if asset_row(ui, "Audio", asset.as_deref(), names, want, LessonAsset::Audio, "Choose Audio…", true) { *asset = None; changed = true; } });
             let _ = &caption;
         }
         BlockKind::Button { label, url } => {
@@ -1602,7 +1602,7 @@ impl App {
                     ui.weak("Write the title and summary at the top of the page.");
                     ui.add_space(4.0);
                     self::sec(ui, "picture", "Picture", false, |ui| {
-                        if asset_row(ui, "Picture", s.image.as_deref(), &names, &mut want, LessonAsset::SectionImage, "Choose picture…", true) { s.image = None; changed = true; }
+                        if asset_row(ui, "Picture", s.image.as_deref(), &names, &mut want, LessonAsset::SectionImage, "Choose Picture…", true) { s.image = None; changed = true; }
                         panel::note(ui, "The picture shows behind the title when the header style is Picture.");
                     });
                     self::sec(ui, "header", "Layout", false, |ui| {
@@ -1612,7 +1612,7 @@ impl App {
                         let tips = ["Left-aligned on a soft band", "Centered on a soft band", "White text on the lesson's dark color", "White text over the section's picture", "Just the title, with a rule under it"];
                         let tiles: Vec<panel::Tile> = HeaderStyle::ALL.iter().enumerate().map(|(i, st)| panel::Tile { label: st.label(), tip: tips[i], art: arts[i].as_ref() }).collect();
                         let cur = HeaderStyle::ALL.iter().position(|h| *h == current).unwrap_or(0);
-                        panel::stack(ui, "Header style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { s.header_style = Some(HeaderStyle::ALL[i]); changed = true; } });
+                        panel::stack(ui, "Header Style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { s.header_style = Some(HeaderStyle::ALL[i]); changed = true; } });
                     });
                     ui.add_space(4.0);
                     ui.weak(format!("{} block{}. Select a block to edit it, or use + Add block.", s.blocks.len(), if s.blocks.len() == 1 { "" } else { "s" }));
@@ -1652,15 +1652,15 @@ impl App {
             panel::heading(ui, "Cover");
             let Some(l) = self.project.as_mut().and_then(|p| p.lesson.as_mut()) else { return };
             let mut has_cover = l.cover.is_some();
-            crate::ribbon::format_panel::section(ui, "cover-banner", "Title banner", true, |ui| {
-                if panel::check(ui, &mut has_cover, "Show a title banner", "") { l.cover = has_cover.then(Cover::default); changed = true; }
+            crate::ribbon::format_panel::section(ui, "cover-banner", "Title Banner", true, |ui| {
+                if panel::toggle(ui, &mut has_cover, "Show a Title Banner", "") { l.cover = has_cover.then(Cover::default); changed = true; }
                 panel::note(ui, if has_cover { "Write the title, subtitle and description on the cover." } else { "Off, the title page is only the section cards." });
             });
             let Some(c) = l.cover.as_mut() else { return };
             // The picture first, then how the title page is laid out, the same order as in every Properties panel.
             crate::ribbon::format_panel::section(ui, "cover-picture", if matches!(c.style, CoverStyle::CenteredOverlay | CoverStyle::LeftOverlay) { "Background picture" } else { "Picture" }, true, |ui| {
                 let mut w = None;
-                if asset_row(ui, "Picture", c.image.as_deref(), &names, &mut w, LessonAsset::CoverImage, "Choose picture…", true) { c.image = None; changed = true; }
+                if asset_row(ui, "Picture", c.image.as_deref(), &names, &mut w, LessonAsset::CoverImage, "Choose Picture…", true) { c.image = None; changed = true; }
                 want |= w.is_some();
             });
             crate::ribbon::format_panel::section(ui, "cover-layout", "Layout", true, |ui| {
@@ -1671,7 +1671,7 @@ impl App {
                 let tiles: Vec<panel::Tile> = CoverStyle::ALL.iter().enumerate().map(|(i, st)| panel::Tile { label: st.label(), tip: tips[i], art: arts[i].as_ref() }).collect();
                 let cur = CoverStyle::ALL.iter().position(|s| *s == c.style).unwrap_or(0);
                 panel::stack(ui, "Style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { c.style = CoverStyle::ALL[i]; changed = true; } });
-                changed |= panel::check(ui, &mut c.start_button, "Show a Start button", "");
+                changed |= panel::toggle(ui, &mut c.start_button, "Show a Start Button", "");
                 panel::note(ui, "Off, learners choose the section they want from its card.");
             });
         });
@@ -1745,8 +1745,8 @@ impl App {
                 if moved { p.set_theme(next.named()); changed = true; }
                 if let Some(l) = p.lesson.as_mut() {
                     let has = l.logo.is_some();
-                    panel::row(ui, "Logo", "", |ui, _| { if panel::button(ui, if has { "Change logo…" } else { "Choose logo…" }, "").clicked() { want_logo = true; } });
-                    if has { panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Remove logo", "").clicked() { l.logo = None; changed = true; } }); }
+                    panel::row(ui, "Logo", "", |ui, _| { if panel::button(ui, if has { "Change Logo…" } else { "Choose Logo…" }, "").clicked() { want_logo = true; } });
+                    if has { panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Remove Logo", "").clicked() { l.logo = None; changed = true; } }); }
                     panel::note(ui, "The logo shows on the cover and in the bar above each section.");
                 }
                 // The theme's ten colors, the same grid as in a media lesson. This page uses Text, Background, Dark accent, and Accent 1 and 2
@@ -1767,10 +1767,10 @@ impl App {
                     changed = true;
                 }
                 ui.add_space(panel::GAP);
-                if panel::button(ui, "Brand colors…", "Your project's colors, offered first in every color menu").clicked() { want_colors = true; }
+                if panel::button(ui, "Brand Colors…", "Your project's colors, offered first in every color menu").clicked() { want_colors = true; }
             });
             crate::ribbon::format_panel::section(ui, "scoring", "Scoring", false, |ui| {
-                changed |= panel::number(ui, "Pass mark", "", &mut p.pass_mark, 0..=100, " %");
+                changed |= panel::number(ui, "Pass Mark", "", &mut p.pass_mark, 0..=100, " %");
                 panel::note(ui, "The score a learner needs to pass the lesson.");
             });
             crate::ribbon::format_panel::section(ui, "completion", "Completion", false, |ui| {
@@ -1782,7 +1782,7 @@ impl App {
             });
             crate::ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {
-                    changed |= panel::check(ui, &mut l.show_menu, "Show menu", "");
+                    changed |= panel::toggle(ui, &mut l.show_menu, "Show Menu", "");
                     panel::note(ui, "Off, learners move with the Next module buttons only.");
                     ui.add_space(panel::GAP);
                     ui.add_enabled_ui(l.show_menu, |ui| {
@@ -1792,11 +1792,11 @@ impl App {
                             panel::Tile { label: "Overlay", tip: "A list that slides down from the top bar", art: &panel::art::nav_overlay },
                         ];
                         let cur = NavStyle::ALL.iter().position(|s| *s == l.nav.style).unwrap_or(0);
-                        panel::stack(ui, "Menu style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { l.nav.style = NavStyle::ALL[i]; changed = true; } });
-                        changed |= panel::check(ui, &mut l.nav.search, "Search", "Adds a search box to the menu");
+                        panel::stack(ui, "Menu Style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { l.nav.style = NavStyle::ALL[i]; changed = true; } });
+                        changed |= panel::toggle(ui, &mut l.nav.search, "Search", "Adds a search box to the menu");
                     });
-                    changed |= panel::check(ui, &mut l.nav.sequential, "Learners complete sections in order", "");
-                    changed |= panel::check(ui, &mut l.nav.mark_complete, "Learners can mark a section complete", "");
+                    changed |= panel::toggle(ui, &mut l.nav.sequential, "Learners Complete Sections in Order", "");
+                    changed |= panel::toggle(ui, &mut l.nav.mark_complete, "Learners Can Mark a Section Complete", "");
                     ui.add_space(panel::GAP);
                     let tiles = [
                         panel::Tile { label: "Bar", tip: "A horizontal bar that fills", art: &panel::art::progress_bar },
@@ -1808,15 +1808,15 @@ impl App {
                 }
             });
             // Then what belongs to a web lesson alone.
-            crate::ribbon::format_panel::section(ui, "toc", "Table of contents", false, |ui| {
+            crate::ribbon::format_panel::section(ui, "toc", "Table of Contents", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {
-                    changed |= panel::check(ui, &mut l.show_toc, "Open on the table of contents", "");
+                    changed |= panel::toggle(ui, &mut l.show_toc, "Open on the Table of Contents", "");
                     panel::note(ui, "Off, learners start in the first section.");
                 }
             });
             crate::ribbon::format_panel::section(ui, "sections", "Animation", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {
-                    changed |= panel::check(ui, &mut l.animate_blocks, "Blocks fade in as learners scroll", "");
+                    changed |= panel::toggle(ui, &mut l.animate_blocks, "Blocks Fade In as Learners Scroll", "");
                     panel::note(ui, "Learners who ask their device for less motion see no animation.");
                 }
             });
