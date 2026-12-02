@@ -530,6 +530,15 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_beside_text_moves_to_the_right_even_when_it_has_no_picture_yet() {
+        // The picture's place is the first child of the block, whatever it holds (a picture, a cropped frame or an empty box), so a block
+        // with no picture yet keeps its blank on the side that was chosen.
+        let css = include_str!("web.css");
+        assert!(css.contains(".wl-imagetext.right>:first-child{order:2}"));
+        assert!(css.contains(".wl-imagetext{grid-template-columns:1fr}.wl-imagetext.right>:first-child{order:0}"), "stacked, the picture comes first");
+    }
+
+    #[test]
     fn title_is_escaped_and_data_cannot_close_script() {
         let mut p = Project::new("<b>x</b>");
         p.slides.push(brainbend_doc::Slide {

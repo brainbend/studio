@@ -117,7 +117,7 @@ main{flex:1;min-width:0;outline:0;padding-bottom:clamp(60px,10vw,140px)}
 .wl-figure.wl-w-medium{max-width:620px;margin:0 auto}.wl-figure.wl-w-small{max-width:380px;margin:0 auto}
 .wl-figure audio{width:100%}.wl-figure figcaption{font-size:.9rem;color:var(--muted);margin-top:10px}
 .wl-imagetext{display:grid;grid-template-columns:1fr 1fr;gap:clamp(20px,4vw,48px);align-items:center}
-.wl-imagetext img{width:100%;border-radius:14px}.wl-imagetext.right img,.wl-imagetext.right .wl-crop{order:2}
+.wl-imagetext img{width:100%;border-radius:14px}.wl-imagetext.right>:first-child{order:2}
 .wl-crop{position:relative;overflow:hidden;width:100%;border-radius:14px}
 .wl-buttonrow{text-align:center}
 .wl-continue{text-align:center;padding:16px 0}
@@ -219,7 +219,7 @@ body[data-progress=status] .wl-bar>span:not(.wl-badge),body[data-progress=status
  .wl-hero-in,.wl-hero-in:has(#hero-img:not([hidden])){grid-template-columns:minmax(0,1fr)}
  .wl-hero #hero-img{order:-1;max-height:240px}
  .wl-hero-actions .wl-btn{width:100%;text-align:center}
- .wl-imagetext{grid-template-columns:1fr}.wl-imagetext.right img{order:0}
+ .wl-imagetext{grid-template-columns:1fr}.wl-imagetext.right>:first-child{order:0}
  .wl-bar span{display:none}
  .wl-top .wl-title{display:none}
  .wl-top .wl-bar{flex:1;justify-content:flex-end}
