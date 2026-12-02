@@ -307,41 +307,81 @@ impl App {
         let Some(first) = self.project.as_ref() else { return };
         let before = Snap::of(first);
         let current = first.slides.first().map(|s| (s.width as u32, s.height as u32)).unwrap_or((0, 0));
-        let (mut size, mut changed, mut colors, mut builder) = (None::<(u32, u32)>, false, false, false);
+        let (mut size, mut changed, mut colors, mut builder, mut want_logo) = (None::<(u32, u32)>, false, false, false, false);
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 10u8));
-        ribbon::format_panel::section(ui, "size", "Slide size", true, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (w, h) in crate::commands::SLIDE_SIZES {
-                    if ui.selectable_label(current == (w, h), crate::commands::Cmd::SlideSize(w, h).label()).clicked() { size = Some((w, h)); }
-                }
-            });
-        });
-        ribbon::format_panel::section(ui, "scoring", "Scoring", false, |ui| {
-            let proj = self.project.as_mut().unwrap();
-            changed |= ui.add(egui::DragValue::new(&mut proj.pass_mark).range(0..=100).suffix(" %")).changed();
-            ui.weak("Pass mark: the score a learner needs to pass the lesson.");
-        });
-        ribbon::format_panel::section(ui, "brand", "Brand", false, |ui| {
+        // The groups both lesson types have come first, in the same order (docs/settings-map.md): Brand, Scoring, Navigation; then what is for slides alone.
+        ribbon::format_panel::section(ui, "brand", "Brand", true, |ui| {
             let proj = self.project.as_mut().unwrap();
             let mut next = proj.theme.clone();
             let mut moved = false;
             for (label, tip, id) in [("Headings", "The font of headings, in the master, layouts and slides that follow them", "theme-heading-font"), ("Body", "The font of body text, in the master, layouts and slides that follow them", "theme-body-font")] {
-                ui.horizontal(|ui| {
-                    ui.add_sized([70.0, 24.0], egui::Label::new(label)).on_hover_text(tip);
+                crate::panel::row(ui, label, tip, |ui, cw| {
                     let font = if id == "theme-heading-font" { &mut next.heading_font } else { &mut next.body_font };
-                    moved |= crate::font_store::font_menu(ui, id, font, 220.0);
+                    moved |= crate::font_store::font_menu(ui, id, font, cw);
                 });
             }
             if moved { proj.set_theme(next.named()); changed = true; }
-            ui.horizontal(|ui| {
-                if ui.button("Brand colors…").on_hover_text("Your project's colors, offered first in every color menu").clicked() { colors = true; }
-                if ui.button("Layout Builder…").on_hover_text("Build your own slide layouts").clicked() { builder = true; }
-            });
+            let has = proj.player.logo.is_some();
+            crate::panel::row(ui, "Logo", "", |ui, _| { if crate::panel::button(ui, if has { "Change logo…" } else { "Choose logo…" }, "").clicked() { want_logo = true; } });
+            if has { crate::panel::row(ui, "", "", |ui, _| { if crate::panel::button(ui, "Remove logo", "").clicked() { proj.player.logo = None; changed = true; } }); }
+            crate::panel::note(ui, "The logo appears small in the top bar of the player, next to the title.");
+            // The theme's ten colors, the same grid as in a web lesson.
+            crate::panel::subhead(ui, "Colors");
+            let mut items: Vec<(String, String, Rgba)> = brainbend_doc::master::THEME_COLOR_NAMES.iter().enumerate().map(|(i, n)| (n.to_string(), String::new(), proj.theme.color(i))).collect();
+            if let Some(i) = crate::panel::swatches(ui, &mut items) {
+                let mut next = proj.theme.clone();
+                while next.colors.len() < 10 { next.colors.push(Rgba(0, 0, 0, 255)); }
+                next.colors[i] = items[i].2;
+                proj.set_theme(next.named());
+                changed = true;
+            }
+            crate::panel::note(ui, "New content starts from these colors. Colors already on slides do not change.");
+            ui.add_space(crate::panel::GAP);
+            if crate::panel::button(ui, "Brand colors…", "Your project's colors, offered first in every color menu").clicked() { colors = true; }
+            ui.add_space(crate::panel::GAP);
+            if crate::panel::button(ui, "Layout Builder…", "Build your own slide layouts").clicked() { builder = true; }
+        });
+        ribbon::format_panel::section(ui, "scoring", "Scoring", false, |ui| {
+            let proj = self.project.as_mut().unwrap();
+            changed |= crate::panel::number(ui, "Pass mark", "", &mut proj.pass_mark, 0..=100, " %");
+            crate::panel::note(ui, "The score a learner needs to pass the lesson.");
+        });
+        ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
+            let proj = self.project.as_mut().unwrap();
+            changed |= crate::panel::check(ui, &mut proj.show_menu, "Show menu", "Scenes and slides, in the sidebar");
+            ui.add_space(crate::panel::GAP);
+            let tiles = [
+                crate::panel::Tile { label: "Off", tip: "No sidebar", art: &crate::panel::art::nav_none },
+                crate::panel::Tile { label: "Left", tip: "The sidebar is on the left", art: &crate::panel::art::nav_sidebar },
+                crate::panel::Tile { label: "Right", tip: "The sidebar is on the right", art: &crate::panel::art::nav_sidebar_right },
+            ];
+            let sides = [brainbend_doc::SidebarSide::Off, brainbend_doc::SidebarSide::Left, brainbend_doc::SidebarSide::Right];
+            let cur = sides.iter().position(|s| *s == proj.player.sidebar).unwrap_or(0);
+            crate::panel::stack(ui, "Sidebar", "", |ui| { if let Some(i) = crate::panel::picker(ui, &tiles, cur) { proj.player.sidebar = sides[i]; changed = true; } });
+            changed |= crate::panel::check(ui, &mut proj.player.search, "Search", "Filter the slide list by name");
+            changed |= crate::panel::check(ui, &mut proj.show_progress, "Progress", "The thin bar along the top of the player that fills as learners go");
+            changed |= crate::panel::check(ui, &mut proj.show_nav, "Previous and Next buttons", "");
+            changed |= crate::panel::check(ui, &mut proj.menu_free, "Learners can skip questions from the menu", "");
+            crate::panel::note(ui, "The player's other tabs, controls, title and banner are in Player Settings.");
+        });
+        ribbon::format_panel::section(ui, "size", "Slide size", false, |ui| {
+            let sizes = crate::commands::SLIDE_SIZES;
+            let labels: Vec<(String, String)> = sizes.iter().map(|&(w, h)| (format!("{w}×{h}"), format!("{w} × {h} ({})", if w * 9 == h * 16 { "16:9" } else { "4:3" }))).collect();
+            let arts: Vec<Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>> = sizes.iter().map(|&(w, h)| { let a = w as f32 / h as f32; Box::new(move |p: &egui::Painter, r: egui::Rect, ink: egui::Color32| crate::panel::art::page(p, r, ink, a)) as Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)> }).collect();
+            let tiles: Vec<crate::panel::Tile> = labels.iter().zip(&arts).map(|((l, tip), art)| crate::panel::Tile { label: l, tip, art: art.as_ref() }).collect();
+            let cur = sizes.iter().position(|&s| s == current).unwrap_or(usize::MAX);
+            if let Some(i) = crate::panel::picker(ui, &tiles, cur) { size = Some(sizes[i]); }
         });
         if let Some((w, h)) = size { self.run_cmd(crate::commands::Cmd::SlideSize(w, h)); }
         if changed { self.commit_project_edit(ctx, before); }
         if colors { self.theme_colors_open = true; self.file_view = false; }
         if builder { self.file_view = false; self.enter_master_view(); }
+        if want_logo {
+            if let Some((key, _, _, _)) = self.load_image_asset() {
+                let before = self.project.as_ref().map(Snap::of);
+                if let (Some(p), Some(before)) = (self.project.as_mut(), before) { p.player.logo = Some(key); self.commit_project_edit(ctx, before); }
+            }
+        }
     }
 
     /// The Studio Settings page: the same settings as the window.

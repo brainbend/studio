@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use brainbend_doc::*;
 mod equations;
+mod panel;
 mod dock;
 mod view;
 mod editor_windows;
@@ -13004,7 +13005,7 @@ mod tests {
         // Its side panel holds the Project settings, and the chosen card's Properties too.
         assert!(h.query_by_label("Project Settings").is_some(), "the Project Settings tab is there");
         assert!(h.query_by_label("Properties").is_none());
-        assert!(h.query_by_label("SCORM Grading").is_some() && h.query_by_label("Brand").is_some(), "with the lesson's settings in groups");
+        assert!(h.query_by_label("Scoring").is_some() && h.query_by_label("Brand").is_some(), "with the lesson's settings in groups");
         assert!(h.query_by_label("Show a title banner").is_none(), "the cover has its own Properties, not a group here");
         open_bars(&h, 10, &["toc"]);
         h.run_steps(12);
@@ -13160,7 +13161,7 @@ mod tests {
             h.state_mut().set_area(P_PROJECT, area);
             h.run_steps(4);
             assert_eq!(h.state().area_of(P_PROJECT), area);
-            assert!(h.query_by_label("SCORM Grading").is_some(), "its settings show {area:?}");
+            assert!(h.query_by_label("Scoring").is_some(), "its settings show {area:?}");
         }
         h.state_mut().web_open_section(0);
         h.run_steps(4);
@@ -13624,7 +13625,7 @@ mod tests {
         let mut h = harness(a);
         h.run_steps(4);
         assert!(h.query_by_label("Brand").is_some());
-        assert!(h.query_by_label("Headings").is_some() && h.query_by_label("Content").is_some(), "the font choices are in Brand");
+        assert!(h.query_by_label("Headings").is_some() && h.query_by_label("Body").is_some(), "the font choices are in Brand");
     }
 
     #[test]
@@ -13675,6 +13676,89 @@ mod tests {
         h.get_by_label_contains("OVERVIEW").click();
         h.run_steps(4);
         assert!(h.state().toc_showing() && h.state().toc_pick == TocPick::Nothing);
+    }
+
+    /// Every shared panel row at a narrow, a middle and a wide panel, in dark and in light (BRAINBEND_SHOT_DIR: panel-gallery-*.png).
+    #[test]
+    fn shot_panel_gallery() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        use brainbend_doc::Rgba;
+        struct Sample { on: bool, off: bool, n: u32, pct: f32, nav: usize, prog: usize, colors: Vec<(String, String, Rgba)>, font: String, pick: usize }
+        for (name, w) in [("narrow", 230.0f32), ("middle", 330.0), ("wide", 620.0)] {
+            for dark in [true, false] {
+                let sample = Sample { on: true, off: false, n: 3, pct: 80.0, nav: 0, prog: 1, font: "Montserrat".into(), pick: 0,
+                    colors: ["Text", "Background", "Dark accent", "Light accent", "Accent 1", "Accent 2", "Accent 3", "Accent 4", "Accent 5", "Accent 6"].iter().enumerate()
+                        .map(|(i, n)| (n.to_string(), String::new(), brainbend_doc::Theme::default().color(i))).collect() };
+                let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(w, 900.0)).build_ui_state(|ui, st: &mut Sample| {
+                    egui::Frame::new().fill(if ui.visuals().dark_mode { egui::Color32::from_gray(32) } else { egui::Color32::from_gray(244) }).inner_margin(8).show(ui, |ui| {
+                        ui.set_min_height(880.0);
+                        { ui.strong("Rows");
+                            panel::row(ui, "Heading font", "", |ui, cw| crate::font_store::font_menu(ui, "g-font", &mut st.font, cw));
+                            panel::row(ui, "Menu", "", |ui, cw| { egui::ComboBox::from_id_salt("g-combo").width(cw).selected_text("Sidebar").show_ui(ui, |_| {}); });
+                            panel::row(ui, "Page title", "", |ui, cw| { let mut t = String::from("Welcome"); ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut t)); });
+                            panel::row(ui, "Align", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::Button::new("A full-width button")); });
+                            panel::number(ui, "Pass mark", "", &mut st.pct, 0.0..=100.0, " %");
+                            panel::number(ui, "Slides viewed", "", &mut st.n, 1..=99, "");
+                            panel::check(ui, &mut st.on, "Show menu", "");
+                            panel::check(ui, &mut st.off, "Search", "");
+                            panel::note(ui, "Off, learners move with the Next buttons only.");
+                            ui.add_space(panel::GAP);
+                            let _ = panel::button(ui, "Choose logo…", "");
+                        }
+                        { ui.add_space(8.0); ui.strong("Pickers");
+                            let nav = [panel::Tile { label: "Sidebar", tip: "", art: &panel::art::nav_sidebar }, panel::Tile { label: "Compact", tip: "", art: &panel::art::nav_compact }, panel::Tile { label: "Overlay", tip: "", art: &panel::art::nav_overlay }];
+                            if let Some(i) = panel::picker(ui, &nav, st.nav) { st.nav = i; }
+                            ui.add_space(panel::GAP);
+                            let prog = [panel::Tile { label: "Bar", tip: "", art: &panel::art::progress_bar }, panel::Tile { label: "Circle", tip: "", art: &panel::art::progress_circle }, panel::Tile { label: "Status", tip: "", art: &panel::art::progress_status }];
+                            if let Some(i) = panel::picker(ui, &prog, st.prog) { st.prog = i; }
+                            let _ = st.pick;
+                        }
+                        { ui.add_space(8.0); ui.strong("Colors"); panel::swatches(ui, &mut st.colors); }
+                    });
+                }, sample);
+                install_fonts(&h.ctx);
+                install_theme(&h.ctx);
+                h.ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+                install_theme(&h.ctx);
+                h.run_steps(6);
+                h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("panel-gallery-{name}-{}.png", if dark { "dark" } else { "light" }))).unwrap();
+            }
+        }
+    }
+
+    /// The Project Settings panel of a web lesson with its groups open (BRAINBEND_SHOT_DIR: project-settings-web.png).
+    #[test]
+    fn shot_project_settings_web() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.one_section = false;
+        let mut h = harness(a);
+        h.run_steps(6);
+        for g in ["Scoring", "Completion", "Navigation"] {
+            h.get_by_label(g).click();
+            h.run_steps(6);
+        }
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("project-settings-web.png")).unwrap();
+    }
+
+    /// The Project Settings panel of a media lesson with its groups open (BRAINBEND_SHOT_DIR: project-settings-media.png).
+    #[test]
+    fn shot_project_settings_media() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.open_to_scene_view = true;
+        a.new_project();
+        a.one_section = false;
+        let mut h = harness(a);
+        h.run_steps(6);
+        for g in ["Scoring", "Navigation", "Slide size"] {
+            h.get_by_label(g).click();
+            h.run_steps(6);
+        }
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("project-settings-media.png")).unwrap();
     }
 
     #[test]

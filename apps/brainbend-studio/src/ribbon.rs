@@ -627,8 +627,11 @@ pub(super) fn color_menu(ui: &mut egui::Ui, icon: char, tip: &str, cur: &mut Opt
 
 /// A color square that opens the same choices as the ribbon's color buttons: the project's colors first. For settings
 /// outside the ribbon (a slider's colors, the player's accent).
-pub(super) fn color_swatch(ui: &mut egui::Ui, c: &mut Rgba) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 20.0), egui::Sense::click());
+pub(super) fn color_swatch(ui: &mut egui::Ui, c: &mut Rgba) -> bool { color_swatch_sized(ui, c, egui::vec2(28.0, 20.0)).0 }
+
+/// The same, `size` big; also hands back the swatch's response (for a tool tip).
+pub(super) fn color_swatch_sized(ui: &mut egui::Ui, c: &mut Rgba, size: egui::Vec2) -> (bool, egui::Response) {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     ui.painter().rect_filled(rect, 3.0, color(*c));
     ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Inside);
     let mut changed = false;
@@ -636,7 +639,7 @@ pub(super) fn color_swatch(ui: &mut egui::Ui, c: &mut Rgba) -> bool {
         let mut cur = Some(*c);
         if color_popup(ui, &mut cur, None) { if let Some(n) = cur { *c = n; changed = true; } }
     });
-    changed
+    (changed, resp)
 }
 
 /// A row of color squares; returns the one clicked.

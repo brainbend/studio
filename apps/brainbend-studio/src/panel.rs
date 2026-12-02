@@ -1,0 +1,222 @@
+//! The shared rows of the panels, so every panel is built from the same pieces (see docs/panel-style.md).
+//!
+//! - `row`: a label and one control. The label goes beside the control when the panel is wide enough and above it when it is not;
+//!   the control fills one column of one width and one height, so a drop-down, a text field and a row of buttons line up.
+//! - `check`, `note`, `button`, `number`: the other kinds of row.
+//! - `swatches`: the theme colors as a grid of labelled swatches.
+//! - `picker`: a visual picker, a tile with a small drawing for each option.
+use super::*;
+use brainbend_doc::Rgba;
+
+/// The height of a row and of the control in it.
+pub(crate) const ROW_H: f32 = 24.0;
+/// The space between rows.
+pub(crate) const GAP: f32 = 6.0;
+/// A panel narrower than this puts each label above its control.
+const BESIDE_MIN: f32 = 260.0;
+
+/// How wide the label column is in a panel `w` wide.
+fn label_width(w: f32) -> f32 { (w * 0.36).clamp(84.0, 132.0) }
+
+/// A label and a control. `control` is given the width of the control column to fill.
+pub(crate) fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, control: impl FnOnce(&mut egui::Ui, f32) -> R) -> R {
+    let w = ui.available_width();
+    let r = if w >= BESIDE_MIN {
+        let lw = label_width(w);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.set_min_height(ROW_H);
+            ui.allocate_ui_with_layout(egui::vec2(lw, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_width(lw);
+                let l = ui.add(egui::Label::new(label).wrap());
+                if !tip.is_empty() { l.on_hover_text(tip); }
+            });
+            let cw = ui.available_width();
+            control(ui, cw)
+        }).inner
+    } else {
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let l = ui.add(egui::Label::new(label).wrap());
+            if !tip.is_empty() { l.on_hover_text(tip); }
+            let cw = ui.available_width();
+            control(ui, cw)
+        }).inner
+    };
+    ui.add_space(GAP - ui.spacing().item_spacing.y.min(GAP));
+    r
+}
+
+/// A label above its control, whatever the width: for a picker or a list, which need the whole panel.
+pub(crate) fn stack<R>(ui: &mut egui::Ui, label: &str, tip: &str, control: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let l = ui.add(egui::Label::new(label).wrap());
+    if !tip.is_empty() { l.on_hover_text(tip); }
+    ui.add_space(2.0);
+    let r = control(ui);
+    ui.add_space(GAP);
+    r
+}
+
+/// A small heading inside a group, over a run of rows that belong together (the group's colors, say).
+pub(crate) fn subhead(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.add(egui::Label::new(egui::RichText::new(text).strong()).wrap());
+    ui.add_space(2.0);
+}
+
+/// An on/off row: no label column, the words are the checkbox's own.
+pub(crate) fn check(ui: &mut egui::Ui, value: &mut bool, text: &str, tip: &str) -> bool {
+    let r = ui.checkbox(value, text);
+    let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
+    r.changed()
+}
+
+/// A line of grey help under a row: for the one thing a person would otherwise get wrong.
+pub(crate) fn note(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).weak()).wrap());
+}
+
+/// A button that fills the control column in a row of its own. Buttons that open a dialog end in "…".
+pub(crate) fn button(ui: &mut egui::Ui, text: &str, tip: &str) -> egui::Response {
+    let w = ui.available_width();
+    let r = ui.add(egui::Button::new(text).min_size(egui::vec2(w, ROW_H)));
+    if tip.is_empty() { r } else { r.on_hover_text(tip) }
+}
+
+/// A number with its unit, in a field of one width, at the left edge of the control column.
+pub(crate) fn number<N: egui::emath::Numeric>(ui: &mut egui::Ui, label: &str, tip: &str, value: &mut N, range: std::ops::RangeInclusive<N>, suffix: &str) -> bool {
+    row(ui, label, tip, |ui, cw| ui.add_sized([cw.min(96.0), ROW_H], egui::DragValue::new(value).range(range).suffix(suffix)).changed())
+}
+
+/// The width and height of a swatch tile, and the caption under it.
+const SW_W: f32 = 62.0;
+
+/// The theme's colors, a grid of swatches each with its name under it. Returns the index of one that was changed.
+pub(crate) fn swatches(ui: &mut egui::Ui, items: &mut [(String, String, Rgba)]) -> Option<usize> {
+    let mut changed = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 8.0);
+        for (i, (name, tip, c)) in items.iter_mut().enumerate() {
+            ui.allocate_ui_with_layout(egui::vec2(SW_W, 60.0), egui::Layout::top_down(egui::Align::Center), |ui| {
+                ui.set_min_height(60.0);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.set_width(SW_W);
+                let r = ribbon::color_swatch_sized(ui, c, egui::vec2(SW_W, 26.0));
+                if r.0 { changed = Some(i); }
+                let tip = if tip.is_empty() { format!("{name}\n{}", c.hex()) } else { format!("{name}: {tip}\n{}", c.hex()) };
+                r.1.on_hover_text(tip);
+                ui.add(egui::Label::new(egui::RichText::new(name.as_str()).size(11.0).weak()).wrap());
+            });
+        }
+    });
+    changed
+}
+
+/// What a picker tile draws: the painter, the area for the drawing, and the color to draw in.
+pub(crate) type Art<'a> = &'a dyn Fn(&egui::Painter, egui::Rect, egui::Color32);
+
+/// One tile of a picker.
+pub(crate) struct Tile<'a> { pub label: &'a str, pub tip: &'a str, pub art: Art<'a> }
+
+const TILE_W: f32 = 64.0;
+const TILE_ART_H: f32 = 40.0;
+
+/// A visual picker: a tile with a small drawing for each option, wrapping to the width of the panel. Returns the one chosen.
+pub(crate) fn picker(ui: &mut egui::Ui, tiles: &[Tile<'_>], current: usize) -> Option<usize> {
+    let mut chosen = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        for (i, t) in tiles.iter().enumerate() {
+            let on = i == current;
+            let (rect, resp) = ui.allocate_exact_size(egui::vec2(TILE_W, TILE_ART_H + 22.0), egui::Sense::click());
+            let v = ui.visuals();
+            let ink = if on { ribbon::ACCENT } else { v.widgets.inactive.fg_stroke.color.gamma_multiply(0.75) };
+            let fill = if resp.hovered() { v.widgets.hovered.bg_fill } else { v.widgets.inactive.bg_fill };
+            let p = ui.painter();
+            p.rect_filled(rect, 4.0, fill);
+            (t.art)(p, egui::Rect::from_min_size(rect.min + egui::vec2(6.0, 5.0), egui::vec2(TILE_W - 12.0, TILE_ART_H - 4.0)), ink);
+            p.text(egui::pos2(rect.center().x, rect.bottom() - 9.0), egui::Align2::CENTER_CENTER, t.label, egui::FontId::proportional(11.0), if on { v.text_color() } else { v.weak_text_color() });
+            let stroke = if on { egui::Stroke::new(2.0, ribbon::ACCENT) } else if resp.hovered() { egui::Stroke::new(1.0, ribbon::ACCENT_HOVER) } else { egui::Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color) };
+            p.rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Inside);
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, t.label));
+            let resp = if t.tip.is_empty() { resp } else { resp.on_hover_text(t.tip) };
+            if resp.clicked() { chosen = Some(i); }
+        }
+    });
+    chosen
+}
+
+/// The small drawings of the pickers, painted from the tile's own color so they follow the theme.
+pub(crate) mod art {
+    use super::*;
+
+    fn frame(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { p.rect_stroke(r, 2.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside); }
+    fn lines(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, n: usize) {
+        for i in 0..n {
+            let y = r.top() + 4.0 + i as f32 * 4.0;
+            p.line_segment([egui::pos2(r.left() + 3.0, y), egui::pos2(r.right() - 3.0 - (i % 2) as f32 * 4.0, y)], egui::Stroke::new(1.0, ink.gamma_multiply(0.7)));
+        }
+    }
+
+    /// A column of entries at the left of the page.
+    pub fn nav_sidebar(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink);
+        let side = egui::Rect::from_min_max(r.min, egui::pos2(r.left() + r.width() * 0.32, r.bottom()));
+        p.rect_filled(side, 2.0, ink.gamma_multiply(0.35));
+        lines(p, egui::Rect::from_min_max(side.min + egui::vec2(0.0, 2.0), side.max), ink, 4);
+    }
+    /// A column of entries at the right of the page.
+    pub fn nav_sidebar_right(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink);
+        let side = egui::Rect::from_min_max(egui::pos2(r.right() - r.width() * 0.32, r.top()), r.max);
+        p.rect_filled(side, 2.0, ink.gamma_multiply(0.35));
+        lines(p, egui::Rect::from_min_max(side.min + egui::vec2(0.0, 2.0), side.max), ink, 4);
+    }
+    /// A page with nothing beside it.
+    pub fn nav_none(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink);
+        lines(p, egui::Rect::from_min_max(r.min + egui::vec2(6.0, 2.0), r.max - egui::vec2(6.0, 0.0)), ink, 4);
+    }
+    /// A bubble at the bottom left.
+    pub fn nav_compact(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink);
+        p.circle_filled(egui::pos2(r.left() + 9.0, r.bottom() - 8.0), 5.0, ink);
+        lines(p, egui::Rect::from_min_max(egui::pos2(r.left() + 16.0, r.top()), r.max), ink, 3);
+    }
+    /// A list that slides down from the top bar.
+    pub fn nav_overlay(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink);
+        p.rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(r.width(), 5.0)), 2.0, ink.gamma_multiply(0.5));
+        let list = egui::Rect::from_min_size(r.min + egui::vec2(6.0, 7.0), egui::vec2(r.width() * 0.55, r.height() * 0.62));
+        p.rect_filled(list, 2.0, ink.gamma_multiply(0.3));
+        lines(p, list, ink, 3);
+    }
+    /// The page's shape: a rectangle with the proportions given (width over height).
+    pub fn page(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, aspect: f32) {
+        let h = r.height().min(r.width() / aspect).min(r.height());
+        let size = if r.width() / aspect <= r.height() { egui::vec2(r.width(), r.width() / aspect) } else { egui::vec2(h * aspect, h) };
+        let page = egui::Rect::from_center_size(r.center(), size);
+        p.rect_filled(page, 2.0, ink.gamma_multiply(0.25));
+        p.rect_stroke(page, 2.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+    }
+    /// A bar that fills.
+    pub fn progress_bar(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        let track = egui::Rect::from_center_size(r.center(), egui::vec2(r.width() - 6.0, 6.0));
+        p.rect_filled(track, 3.0, ink.gamma_multiply(0.3));
+        p.rect_filled(egui::Rect::from_min_size(track.min, egui::vec2(track.width() * 0.6, track.height())), 3.0, ink);
+    }
+    /// A ring that fills.
+    pub fn progress_circle(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        let c = r.center();
+        p.circle_stroke(c, 12.0, egui::Stroke::new(3.0, ink.gamma_multiply(0.3)));
+        let pts: Vec<egui::Pos2> = (0..=18).map(|i| { let a = -std::f32::consts::FRAC_PI_2 + i as f32 / 18.0 * std::f32::consts::TAU * 0.65; c + egui::vec2(a.cos(), a.sin()) * 12.0 }).collect();
+        p.add(egui::Shape::line(pts, egui::Stroke::new(3.0, ink)));
+    }
+    /// Complete or not, and nothing more.
+    pub fn progress_status(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        let c = r.center();
+        p.circle_stroke(c, 11.0, egui::Stroke::new(2.0, ink));
+        p.line_segment([c + egui::vec2(-5.0, 0.0), c + egui::vec2(-1.5, 4.0)], egui::Stroke::new(2.0, ink));
+        p.line_segment([c + egui::vec2(-1.5, 4.0), c + egui::vec2(5.5, -4.5)], egui::Stroke::new(2.0, ink));
+    }
+}

@@ -1738,96 +1738,103 @@ impl App {
     pub(super) fn lesson_settings_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let _ = ctx;
         let before = Snap::of(self.project.as_ref().unwrap());
-        let mut want_logo = false;
-        let mut changed = false;
+        let (mut want_logo, mut want_colors, mut changed) = (false, false, false);
         {
             let p = self.project.as_mut().unwrap();
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 10u8));
+            // The groups both lesson types have come first, in the same order (docs/settings-map.md): Brand, Scoring, Completion, Navigation.
             crate::ribbon::format_panel::section(ui, "brand", "Brand", true, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for t in Theme::presets() {
-                        if ui.selectable_label(p.theme.name == t.name, &t.name).clicked() { p.theme = t; changed = true; }
-                    }
-                });
                 // The fonts of headings and of the rest: the same choices as in a media lesson (bundled, Google Fonts or installed), sent out with the lesson.
                 let mut next = p.theme.clone();
                 let mut moved = false;
-                for (label, id) in [("Headings", "web-heading-font"), ("Content", "web-body-font")] {
-                    ui.horizontal(|ui| {
-                        ui.add_sized([70.0, 24.0], egui::Label::new(label));
+                for (label, id) in [("Headings", "web-heading-font"), ("Body", "web-body-font")] {
+                    panel::row(ui, label, "", |ui, cw| {
                         let font = if id == "web-heading-font" { &mut next.heading_font } else { &mut next.body_font };
-                        moved |= crate::font_store::font_menu(ui, id, font, 190.0);
+                        moved |= crate::font_store::font_menu(ui, id, font, cw);
                     });
                 }
                 if moved { p.set_theme(next.named()); changed = true; }
                 if let Some(l) = p.lesson.as_mut() {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("Logo: {}", if l.logo.is_some() { "chosen" } else { "none" }));
-                        if ui.button("Choose logo…").clicked() { want_logo = true; }
-                        if l.logo.is_some() && ui.small_button("Remove").clicked() { l.logo = None; changed = true; }
-                    });
-                    ui.weak("The logo shows on the cover and in the bar above each section.");
+                    let has = l.logo.is_some();
+                    panel::row(ui, "Logo", "", |ui, _| { if panel::button(ui, if has { "Change logo…" } else { "Choose logo…" }, "").clicked() { want_logo = true; } });
+                    if has { panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Remove logo", "").clicked() { l.logo = None; changed = true; } }); }
+                    panel::note(ui, "The logo shows on the cover and in the bar above each section.");
                 }
-                if let Some(l) = p.lesson.as_mut() {
-                    for (label, slot, idx) in [("Primary color (buttons, progress)", &mut l.primary, 4usize), ("Secondary color (highlights)", &mut l.secondary, 5)] {
-                        ui.horizontal(|ui| {
-                            let theme_c = p.theme.color(idx);
-                            let mut c = slot.unwrap_or(theme_c);
-                            if crate::ribbon::color_swatch(ui, &mut c) { *slot = Some(c); changed = true; }
-                            ui.label(label);
-                            if slot.is_some() && ui.small_button("Use theme color").clicked() { *slot = None; changed = true; }
-                        });
-                    }
+                // The theme's ten colors, the same grid as in a media lesson. This page uses Text, Background, Dark accent, and Accent 1 and 2
+                // (the lesson's primary and secondary colors, which an older file keeps as its own and which the grid shows first).
+                panel::subhead(ui, "Colors");
+                let (prim, sec) = p.lesson.as_ref().map(|l| (l.primary, l.secondary)).unwrap_or((None, None));
+                let roles = ["The color of the text", "The color of the page", "Dark bands and the cover's dark side", "Not used on this page yet", "Primary: buttons and progress", "Secondary: highlights", "Not used on this page yet", "Not used on this page yet", "Not used on this page yet", "Not used on this page yet"];
+                let mut items: Vec<(String, String, Rgba)> = brainbend_doc::master::THEME_COLOR_NAMES.iter().enumerate().map(|(i, n)| {
+                    let c = match i { 4 => prim.unwrap_or(p.theme.color(4)), 5 => sec.unwrap_or(p.theme.color(5)), _ => p.theme.color(i) };
+                    (n.to_string(), roles[i].to_string(), c)
+                }).collect();
+                if let Some(i) = panel::swatches(ui, &mut items) {
+                    let mut next = p.theme.clone();
+                    while next.colors.len() < 10 { next.colors.push(Rgba(0, 0, 0, 255)); }
+                    next.colors[i] = items[i].2;
+                    if let Some(l) = p.lesson.as_mut() { if i == 4 { l.primary = None; } if i == 5 { l.secondary = None; } }
+                    p.set_theme(next.named());
+                    changed = true;
                 }
+                ui.add_space(panel::GAP);
+                if panel::button(ui, "Brand colors…", "Your project's colors, offered first in every color menu").clicked() { want_colors = true; }
             });
-            crate::ribbon::format_panel::section(ui, "lesson", "SCORM Grading", false, |ui| {
-                ui.label("The lesson counts as complete when");
+            crate::ribbon::format_panel::section(ui, "scoring", "Scoring", false, |ui| {
+                changed |= panel::number(ui, "Pass mark", "", &mut p.pass_mark, 0..=100, " %");
+                panel::note(ui, "The score a learner needs to pass the lesson.");
+            });
+            crate::ribbon::format_panel::section(ui, "completion", "Completion", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {
+                    ui.label("The lesson is complete when");
+                    ui.add_space(2.0);
                     for c in Completion::ALL { if ui.radio_value(&mut l.completion, c, c.label()).changed() { changed = true; } }
-                }
-                ui.horizontal(|ui| {
-                    ui.label("Pass mark for knowledge checks");
-                    changed |= ui.add(egui::DragValue::new(&mut p.pass_mark).range(0..=100).suffix("%")).changed();
-                });
-            });
-            crate::ribbon::format_panel::section(ui, "toc", "Table of contents", false, |ui| {
-                if let Some(l) = p.lesson.as_mut() {
-                    changed |= ui.checkbox(&mut l.show_toc, "Open on the table of contents").changed();
-                    ui.weak("Off, learners start in the first section.");
                 }
             });
             crate::ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {
-                    changed |= ui.checkbox(&mut l.show_menu, "Show navigation").changed();
-                    ui.weak("Off, learners move with the Next module buttons only.");
+                    changed |= panel::check(ui, &mut l.show_menu, "Show menu", "");
+                    panel::note(ui, "Off, learners move with the Next module buttons only.");
+                    ui.add_space(panel::GAP);
                     ui.add_enabled_ui(l.show_menu, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Style");
-                            combo("nav-style").selected_text(l.nav.style.label()).show_ui(ui, |ui| {
-                                for st in NavStyle::ALL { if ui.selectable_label(l.nav.style == st, st.label()).clicked() { l.nav.style = st; changed = true; } }
-                            });
-                        });
-                        changed |= ui.checkbox(&mut l.nav.search, "Add a search box").changed();
+                        let tiles = [
+                            panel::Tile { label: "Sidebar", tip: "A column at the left (a drawer on a phone)", art: &panel::art::nav_sidebar },
+                            panel::Tile { label: "Compact", tip: "A bubble at the bottom left that opens the list", art: &panel::art::nav_compact },
+                            panel::Tile { label: "Overlay", tip: "A list that slides down from the top bar", art: &panel::art::nav_overlay },
+                        ];
+                        let cur = NavStyle::ALL.iter().position(|s| *s == l.nav.style).unwrap_or(0);
+                        panel::stack(ui, "Menu style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { l.nav.style = NavStyle::ALL[i]; changed = true; } });
+                        changed |= panel::check(ui, &mut l.nav.search, "Search", "Adds a search box to the menu");
                     });
-                    changed |= ui.checkbox(&mut l.nav.sequential, "Learners complete sections in order").changed();
-                    changed |= ui.checkbox(&mut l.nav.mark_complete, "Learners can mark a section complete").changed();
-                    ui.horizontal(|ui| {
-                        ui.label("Progress");
-                        combo("nav-progress").selected_text(l.nav.progress.label()).show_ui(ui, |ui| {
-                            for st in ProgressStyle::ALL { if ui.selectable_label(l.nav.progress == st, st.label()).clicked() { l.nav.progress = st; changed = true; } }
-                        });
-                    });
+                    changed |= panel::check(ui, &mut l.nav.sequential, "Learners complete sections in order", "");
+                    changed |= panel::check(ui, &mut l.nav.mark_complete, "Learners can mark a section complete", "");
+                    ui.add_space(panel::GAP);
+                    let tiles = [
+                        panel::Tile { label: "Bar", tip: "A horizontal bar that fills", art: &panel::art::progress_bar },
+                        panel::Tile { label: "Circle", tip: "A ring that fills", art: &panel::art::progress_circle },
+                        panel::Tile { label: "Status", tip: "Complete or incomplete, and nothing more", art: &panel::art::progress_status },
+                    ];
+                    let cur = ProgressStyle::ALL.iter().position(|s| *s == l.nav.progress).unwrap_or(0);
+                    panel::stack(ui, "Progress", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { l.nav.progress = ProgressStyle::ALL[i]; changed = true; } });
+                }
+            });
+            // Then what belongs to a web lesson alone.
+            crate::ribbon::format_panel::section(ui, "toc", "Table of contents", false, |ui| {
+                if let Some(l) = p.lesson.as_mut() {
+                    changed |= panel::check(ui, &mut l.show_toc, "Open on the table of contents", "");
+                    panel::note(ui, "Off, learners start in the first section.");
                 }
             });
             crate::ribbon::format_panel::section(ui, "sections", "Animation", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {
-                    changed |= ui.checkbox(&mut l.animate_blocks, "Blocks fade in as learners scroll").changed();
-                    ui.weak("Learners who ask their device for less motion see no animation.");
+                    changed |= panel::check(ui, &mut l.animate_blocks, "Blocks fade in as learners scroll", "");
+                    panel::note(ui, "Learners who ask their device for less motion see no animation.");
                 }
             });
         }
         if changed { self.undo.push(before); self.redo.clear(); self.dirty = true; }
         if want_logo { self.pick_lesson_asset(LessonAsset::CoverLogo); }
+        if want_colors { self.theme_colors_open = true; }
     }
 }
 
