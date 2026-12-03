@@ -5875,34 +5875,37 @@ impl App {
         let mut skip: Option<usize> = None;
         let mut pick: Option<usize> = None;
         let mut reset = false;
+        let selected = self.view.selected;
         crate::dock_tool(ui, "Focus Order", &mut open, |ui| {
-            ui.weak(format!("The order the Tab key and screen readers move through \"{title}\", first to last."));
+            crate::panel::note(ui, &format!("The order the Tab key and screen readers move through \"{title}\", first to last."));
+            ui.add_space(4.0);
+            ui.add_enabled_ui(custom, |ui| { if crate::panel::button(ui, "Reset Order", "Reach objects back to front, as they are stacked on the slide").clicked() { reset = true; } });
             ui.add_space(4.0);
             let last = rows.len().saturating_sub(1);
-            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 for (pos, (i, name, icon, heading, decorative, hidden)) in rows.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.add_sized([22.0, 20.0], egui::Label::new(egui::RichText::new(format!("{}", pos + 1)).weak()));
-                        // A heading shows its level (H1, H2...) where other text shows the Text icon.
-                        match heading {
-                            Some(level) => { ui.add_sized([20.0, 20.0], egui::Label::new(egui::RichText::new(format!("H{level}")).strong().size(12.0))).on_hover_text(format!("Heading {level}")); }
-                            None => { ui.label(egui::RichText::new(icon.to_string()).family(ribbon::icons()).size(14.0)); }
-                        }
-                        let dim = *decorative || *hidden;
-                        let mut t = egui::RichText::new(name);
-                        if dim { t = t.weak(); }
-                        if ui.selectable_label(self.view.selected == Some((li, *i)), t).clicked() { pick = Some(*i); }
-                        if *decorative { ui.weak("skipped by screen readers"); } else if *hidden { ui.weak("hidden"); }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add_enabled_ui(pos < last, |ui| { if ui.small_button(egui::RichText::new(ribbon::ARROW_DOWN.to_string()).family(ribbon::icons())).on_hover_text("Later").clicked() { mv = Some((*i, 1)); } });
-                            ui.add_enabled_ui(pos > 0, |ui| { if ui.small_button(egui::RichText::new(ribbon::ARROW_UP.to_string()).family(ribbon::icons())).on_hover_text("Earlier").clicked() { mv = Some((*i, -1)); } });
-                            if ui.small_button(egui::RichText::new(ribbon::EYE_OFF.to_string()).family(ribbon::icons())).on_hover_text("Skip this object for screen readers (decorative)").clicked() { skip = Some(*i); }
+                    // The three buttons are the shared square size at the right; the name gives way to them and ends in an ellipsis.
+                    egui::Sides::new().height(28.0).shrink_left().truncate().show(ui,
+                        |ui| {
+                            ui.add_sized([22.0, 20.0], egui::Label::new(egui::RichText::new(format!("{}", pos + 1)).weak()));
+                            // A heading shows its level (H1, H2...) where other text shows the Text icon.
+                            match heading {
+                                Some(level) => { ui.add_sized([20.0, 20.0], egui::Label::new(egui::RichText::new(format!("H{level}")).strong().size(12.0))).on_hover_text(format!("Heading {level}")); }
+                                None => { ui.add_sized([20.0, 20.0], egui::Label::new(egui::RichText::new(icon.to_string()).family(ribbon::icons()).size(14.0))); }
+                            }
+                            let dim = *decorative || *hidden;
+                            let note = if *decorative { "  ·  skipped by screen readers" } else if *hidden { "  ·  hidden" } else { "" };
+                            let mut t = egui::RichText::new(format!("{name}{note}"));
+                            if dim { t = t.weak(); }
+                            if ui.selectable_label(selected == Some((li, *i)), t).clicked() { pick = Some(*i); }
+                        },
+                        |ui| {
+                            if crate::panel::tool_button(ui, ribbon::ARROW_DOWN, "Later", pos < last).clicked() { mv = Some((*i, 1)); }
+                            if crate::panel::tool_button(ui, ribbon::ARROW_UP, "Earlier", pos > 0).clicked() { mv = Some((*i, -1)); }
+                            if crate::panel::tool_button(ui, ribbon::EYE_OFF, "Skip this object for screen readers (decorative)", true).clicked() { skip = Some(*i); }
                         });
-                    });
                 }
             });
-            ui.add_space(4.0);
-            ui.add_enabled_ui(custom, |ui| { if ui.button("Reset Order").on_hover_text("Reach objects back to front, as they are stacked on the slide").clicked() { reset = true; } });
         });
         if !open { self.focus_open = false; }
         if let Some(i) = pick { self.view.selected = Some((li, i)); self.view.multi.clear(); }
@@ -10712,7 +10715,7 @@ mod tests {
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("focus-order.png")).unwrap();
         }
         // The first row's down arrow moves it one place later.
-        { use egui_kittest::kittest::Queryable; h.get_all_by_label(&ribbon::ARROW_DOWN.to_string()).next().unwrap().click(); }
+        { use egui_kittest::kittest::Queryable; h.get_all_by_label("Later").next().unwrap().click(); }
         h.run_steps(3);
         let order = |h: &egui_kittest::Harness<'_, App>| h.state().project.as_ref().unwrap().slides[0].layers[0].focus_order.clone();
         assert_eq!(order(&h), vec![ids[1].clone(), ids[0].clone(), ids[2].clone()]);
