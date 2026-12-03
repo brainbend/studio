@@ -861,7 +861,7 @@ impl Area {
 
 impl Tool {
     fn title(self) -> &'static str {
-        match self { Tool::Variables => "Variables", Tool::FocusOrder => "Focus Order", Tool::Spelling => "Spelling", Tool::Find => "Find and Replace", Tool::Check => "Project check", Tool::Colors => "Brand Colors" }
+        match self { Tool::Variables => "Variables", Tool::FocusOrder => "Focus Order", Tool::Spelling => "Spelling", Tool::Find => "Find and Replace", Tool::Check => "Project Check", Tool::Colors => "Brand Colors" }
     }
     fn index(self) -> usize { TOOLS.iter().position(|t| *t == self).unwrap_or(0) }
     /// The setting that remembers where the tool was left.
@@ -1356,7 +1356,7 @@ impl App {
         match t {
             Tool::Variables => self.variables_open = false,
             Tool::FocusOrder => self.focus_open = false,
-            Tool::Spelling => self.spell = None,
+            Tool::Spelling => {}
             Tool::Find => self.find = None,
             Tool::Check => self.check_results = None,
             Tool::Colors => self.theme_colors_open = false,
@@ -1367,7 +1367,7 @@ impl App {
         match t {
             Tool::Variables => self.variables_open,
             Tool::FocusOrder => self.focus_open,
-            Tool::Spelling => self.spell.is_some(),
+            Tool::Spelling => false,
             Tool::Find => self.find.is_some(),
             Tool::Check => self.check_results.is_some(),
             Tool::Colors => self.theme_colors_open,
@@ -1393,7 +1393,7 @@ impl App {
         match t {
             Tool::Variables => self.variables_window(ctx, ui),
             Tool::FocusOrder => self.focus_order_window(ui),
-            Tool::Spelling => self.spelling_tool(ui),
+            Tool::Spelling => {}
             Tool::Find => self.find_tool(ui),
             Tool::Check => self.check_tool(ui),
             Tool::Colors => self.theme_colors_window(ctx, ui),
@@ -2109,75 +2109,6 @@ impl App {
             });
     }
 
-    fn spelling_tool(&mut self, ui: &mut egui::Ui) {
-        // Spelling: misspelled words across the project, each with suggestions.
-        if self.spell.is_some() && self.project.is_some() {
-            let mut open = true;
-            let mut st = self.spell.take().unwrap();
-            let found = brainbend_spell::check_project(self.project.as_ref().unwrap(), &st.ignore);
-            let mut jump: Option<(usize, Option<(usize, usize)>, Option<usize>)> = None;
-            let web = self.project.as_ref().unwrap().is_web();
-            let mut change: Option<(brainbend_spell::Misspelling, String)> = None;
-            let mut add: Option<String> = None;
-            let mut ignore: Option<String> = None;
-            crate::dock_tool(ui, "Spelling", &mut open, |ui| {
-                if found.is_empty() {
-                    ui.label("No misspelled words found.");
-                } else {
-                    ui.label(format!("{} possible misspelling{}", found.len(), if found.len() == 1 { "" } else { "s" }));
-                }
-                ui.weak("English (US). Add names and terms you use to the dictionary, or ignore them.");
-                ui.separator();
-                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                    for m in &found {
-                        ui.group(|ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.strong(&m.word);
-                                ui.label(format!("{} {}: {}", if web { "Section" } else { "Slide" }, m.slide + 1, m.context));
-                            });
-                            let sugg = st.suggestions.entry(m.word.clone()).or_insert_with(|| brainbend_spell::suggest(&m.word)).clone();
-                            ui.horizontal_wrapped(|ui| {
-                                for s in &sugg { if ui.small_button(s).on_hover_text("Change this word here").clicked() { change = Some((m.clone(), s.clone())); } }
-                                if sugg.is_empty() { ui.weak("No suggestions"); }
-                            });
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Go To").clicked() {
-                                    jump = Some((m.slide, if let brainbend_doc::find::Place::Object(l, o) = m.place { Some((l, o)) } else { None }, if let brainbend_doc::find::Place::Block(b) = m.place { Some(b) } else { None }));
-                                }
-                                if ui.small_button("Ignore").clicked() { ignore = Some(m.word.to_lowercase()); }
-                                if ui.small_button("Add to Dictionary").on_hover_text("Saved with the project").clicked() { add = Some(m.word.to_lowercase()); }
-                            });
-                        });
-                    }
-                });
-            });
-            if let Some((m, to)) = change {
-                self.snapshot();
-                let hit = brainbend_doc::find::Hit { slide: m.slide, place: m.place.clone(), count: 1, context: String::new() };
-                let opts = brainbend_doc::find::FindOpts { match_case: true, whole_word: true };
-                self.project.as_mut().unwrap().replace_text(&m.word, &to, opts, Some(&hit));
-            }
-            if let Some(w) = add {
-                self.snapshot();
-                let p = self.project.as_mut().unwrap();
-                if !p.custom_words.contains(&w) { p.custom_words.push(w); }
-            }
-            if let Some(w) = ignore { st.ignore.insert(w); }
-            if let Some((slide, object, block)) = jump {
-                if web {
-                    self.sec = slide;
-                    self.blk = block;
-                } else {
-                    self.view.slide = slide;
-                    self.view.layer = object.map(|o| o.0).unwrap_or(0);
-                    self.view.selected = object;
-                    self.reset_visibility();
-                }
-            }
-            if open { self.spell = Some(st); }
-        }
-    }
-
     fn find_tool(&mut self, ui: &mut egui::Ui) {
         // Find and Replace: matches across slide text, notes, names and question text.
         if self.find.is_some() && self.project.is_some() {
@@ -2243,17 +2174,24 @@ impl App {
     }
 
     fn check_tool(&mut self, ui: &mut egui::Ui) {
-        // Project check report: errors and warnings, each with a button that jumps to the problem.
+        // Project check: the accessibility problems and the misspelled words, each with a button that jumps to it. A misspelling also has
+        // the suggestions, Ignore and Add to Dictionary, so the words are fixed from here.
         if let Some(issues) = self.check_results.clone() {
             let mut open = true;
             let mut jump: Option<brainbend_doc::check::Location> = None;
             let web_check = self.project.as_ref().is_some_and(|p| p.is_web());
-            crate::dock_tool(ui, "Project check", &mut open, |ui| {
-                if issues.is_empty() {
+            let mut st = self.spell.take().unwrap_or_default();
+            let found = self.project.as_ref().map(|p| brainbend_spell::check_project(p, &st.ignore)).unwrap_or_default();
+            let mut spell_jump: Option<(usize, Option<(usize, usize)>, Option<usize>)> = None;
+            let mut change: Option<(brainbend_spell::Misspelling, String)> = None;
+            let mut add: Option<String> = None;
+            let mut ignore: Option<String> = None;
+            crate::dock_tool(ui, "Project Check", &mut open, |ui| {
+                if issues.is_empty() && found.is_empty() {
                     ui.label("No problems found.");
                 } else {
                     let errors = issues.iter().filter(|i| i.severity == brainbend_doc::check::Severity::Error).count();
-                    ui.label(format!("{} problem(s): {} error(s), {} warning(s)", issues.len(), errors, issues.len() - errors));
+                    ui.label(format!("{} problem(s): {} error(s), {} warning(s), {} possible misspelling(s)", issues.len() + found.len(), errors, issues.len() - errors, found.len()));
                     ui.separator();
                     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                         for i in &issues {
@@ -2267,12 +2205,54 @@ impl App {
                                 if ui.small_button("Go To").clicked() { jump = Some(i.at.clone()); }
                             });
                         }
+                        for m in &found {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(egui::Color32::from_rgb(90, 150, 230), "Spelling");
+                                ui.strong(&m.word);
+                                ui.label(format!("{} {}: {}", if web_check { "Section" } else { "Slide" }, m.slide + 1, m.context));
+                            });
+                            let sugg = st.suggestions.entry(m.word.clone()).or_insert_with(|| brainbend_spell::suggest(&m.word)).clone();
+                            ui.horizontal_wrapped(|ui| {
+                                for s in &sugg { if ui.small_button(s).on_hover_text("Change this word here").clicked() { change = Some((m.clone(), s.clone())); } }
+                                if sugg.is_empty() { ui.weak("No suggestions"); }
+                                if ui.small_button("Go To").clicked() {
+                                    spell_jump = Some((m.slide, if let brainbend_doc::find::Place::Object(l, o) = m.place { Some((l, o)) } else { None }, if let brainbend_doc::find::Place::Block(b) = m.place { Some(b) } else { None }));
+                                }
+                                if ui.small_button("Ignore").clicked() { ignore = Some(m.word.to_lowercase()); }
+                                if ui.small_button("Add to Dictionary").on_hover_text("Saved with the project").clicked() { add = Some(m.word.to_lowercase()); }
+                            });
+                            ui.add_space(4.0);
+                        }
                     });
                 }
                 if ui.button("Run Again").clicked() {
                     self.check_results = self.project.as_ref().map(|p| p.check());
                 }
             });
+            if let Some((m, to)) = change {
+                self.snapshot();
+                let hit = brainbend_doc::find::Hit { slide: m.slide, place: m.place.clone(), count: 1, context: String::new() };
+                let opts = brainbend_doc::find::FindOpts { match_case: true, whole_word: true };
+                self.project.as_mut().unwrap().replace_text(&m.word, &to, opts, Some(&hit));
+            }
+            if let Some(w) = add {
+                self.snapshot();
+                let p = self.project.as_mut().unwrap();
+                if !p.custom_words.contains(&w) { p.custom_words.push(w); }
+            }
+            if let Some(w) = ignore { st.ignore.insert(w); }
+            self.spell = Some(st);
+            if let Some((slide, object, block)) = spell_jump {
+                if web_check {
+                    self.sec = slide;
+                    self.blk = block;
+                } else {
+                    self.view.slide = slide;
+                    self.view.layer = object.map(|o| o.0).unwrap_or(0);
+                    self.view.selected = object;
+                    self.reset_visibility();
+                }
+            }
             if let Some(at) = jump {
                 if web_check {
                     self.sec = at.slide;
@@ -2920,7 +2900,8 @@ impl App {
         let sig = (self.undo.len(), self.redo.len(), self.project.as_ref().map(|p| p.slides.len() + 1).unwrap_or(0));
         if now - self.status_issues.0 > 2.0 || sig != self.status_sig {
             self.status_sig = sig;
-            self.status_issues = (now, self.project.as_ref().map(|p| p.check().len()).unwrap_or(0));
+            let ignored = self.spell.as_ref().map(|s| s.ignore.clone()).unwrap_or_default();
+            self.status_issues = (now, self.project.as_ref().map(|p| p.check().len() + brainbend_spell::check_project(p, &ignored).len()).unwrap_or(0));
         }
         let info = self.project.as_ref().map(|p| {
             // A web lesson counts its sections and blocks; a media lesson its slides, with their size.
@@ -2953,8 +2934,8 @@ impl App {
                     ui.label(format!("\"{theme}\""));
                     ui.separator();
                     let count = self.status_issues.1;
-                    let glyph = ui.add(egui::Label::new(egui::RichText::new(ribbon::ACCESS.to_string()).family(ribbon::icons())).sense(egui::Sense::click())).on_hover_text("Open the Accessibility Checker");
-                    let words = ui.add(egui::Label::new(format!("{} {}", count, if count == 1 { "issue" } else { "issues" })).sense(egui::Sense::click())).on_hover_text("Open the Accessibility Checker");
+                    let glyph = ui.add(egui::Label::new(egui::RichText::new(ribbon::ACCESS.to_string()).family(ribbon::icons())).sense(egui::Sense::click())).on_hover_text("Open the Project Check: accessibility problems and misspelled words");
+                    let words = ui.add(egui::Label::new(format!("{} {}", count, if count == 1 { "issue" } else { "issues" })).sense(egui::Sense::click())).on_hover_text("Open the Project Check: accessibility problems and misspelled words");
                     if glyph.clicked() || words.clicked() { open_checker = true; }
                     ui.separator();
                 }
@@ -7876,10 +7857,12 @@ struct FindState {
 }
 
 impl App {
+    /// The spelling check lives in the Project Check, with the accessibility problems; this opens it.
     fn open_spelling(&mut self) {
         if self.project.is_none() { return; }
         brainbend_spell::warm();
         self.spell.get_or_insert_with(Default::default);
+        self.check_results = self.project.as_ref().map(|p| p.check());
     }
 
     /// One frame of the whole UI (separate from `eframe::App::ui` so tests can drive it).
@@ -12068,6 +12051,28 @@ mod tests {
     }
 
     #[test]
+    fn gui_misspelled_words_are_in_the_project_check_with_their_suggestions() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.insert_text();
+        let (li, oi) = (0, a.project.as_ref().unwrap().slides[0].layers[0].objects.len() - 1);
+        a.project.as_mut().unwrap().slides[0].layers[li].objects[oi].edit_text("the quikc fox");
+        a.open_spelling();
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Spelling").is_some(), "a misspelled word is a row of the check");
+        assert!(h.query_by_label("quikc").is_some());
+        assert!(h.state().check_results.is_some() && h.state().spell.is_some(), "there is no separate Spelling window");
+        // Ignore removes it.
+        h.get_by_label("Ignore").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("quikc").is_none());
+        // The issue count in the status bar counts misspelled words too.
+        let before = brainbend_spell::check_project(h.state().project.as_ref().unwrap(), &Default::default()).len();
+        assert_eq!(before, 1);
+    }
+
+    #[test]
     fn gui_web_lesson_picture_block_crops_to_a_shape_and_keeps_a_chosen_part() {
         use brainbend_doc::lesson::BlockKind;
         use egui_kittest::kittest::Queryable;
@@ -14692,7 +14697,7 @@ mod tests {
         let mut b = App::default();
         assert!(!b.cmd_enabled(Cmd::Tool(Tool::Variables)) && !b.cmd_enabled(Cmd::LayoutBuilder) && !b.cmd_enabled(Cmd::SlideSize(1280, 720)));
         assert!(b.cmd_enabled(Cmd::Settings) && b.cmd_enabled(Cmd::Open));
-        assert_eq!(Cmd::Tool(Tool::Spelling).shortcut().as_deref(), Some("F7"));
+        assert_eq!(Cmd::Tool(Tool::Check).shortcut().as_deref(), Some("F7"));
     }
 
     #[test]

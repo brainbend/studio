@@ -81,7 +81,7 @@ pub(crate) fn menus() -> Vec<(&'static str, Vec<Item>)> {
         ("Arrange", vec![Do(Cmd::BringToFront), Do(Cmd::BringForward), Do(Cmd::SendBackward), Do(Cmd::SendToBack), Gap, Do(Cmd::Group), Do(Cmd::Ungroup), Gap,
             Sub("Align", vec![Cmd::Align(0, 0), Cmd::Align(0, 1), Cmd::Align(0, 2), Cmd::Align(1, 0), Cmd::Align(1, 1), Cmd::Align(1, 2)]),
             Sub("Distribute", vec![Cmd::Distribute(0), Cmd::Distribute(1)])]),
-        ("Tools", vec![Do(Cmd::LayoutBuilder), Sub("Slide Size", SLIDE_SIZES.iter().map(|&(w, h)| Cmd::SlideSize(w, h)).collect()), Do(Cmd::Tool(crate::Tool::Colors)), Do(Cmd::PlayerSettings), Gap, Do(Cmd::Tool(crate::Tool::Variables)), Do(Cmd::Tool(crate::Tool::FocusOrder)), Gap, Do(Cmd::Tool(crate::Tool::Spelling)), Do(Cmd::Tool(crate::Tool::Check))]),
+        ("Tools", vec![Do(Cmd::LayoutBuilder), Sub("Slide Size", SLIDE_SIZES.iter().map(|&(w, h)| Cmd::SlideSize(w, h)).collect()), Do(Cmd::Tool(crate::Tool::Colors)), Do(Cmd::PlayerSettings), Gap, Do(Cmd::Tool(crate::Tool::Variables)), Do(Cmd::Tool(crate::Tool::FocusOrder)), Gap, Do(Cmd::Tool(crate::Tool::Check))]),
         ("Window", PANELS.iter().map(|&g| Do(Cmd::TogglePanel(g))).chain([Gap]).chain(dock::Preset::ALL.iter().map(|&p| Do(Cmd::Preset(p)))).collect()),
         ("Help", vec![Do(Cmd::CommandSearch), Gap, Do(Cmd::Docs), Do(Cmd::SubmitIssue), Do(Cmd::Community), Gap, Do(Cmd::CheckForUpdates), Do(Cmd::About)]),
     ]
@@ -133,7 +133,7 @@ impl Cmd {
             Cmd::SubmitIssue => "Submit an Issue…".into(),
             Cmd::Community => "BrainBend Community…".into(),
             Cmd::CheckForUpdates => "Check for Updates".into(),
-            Cmd::Tool(t) => match t { crate::Tool::Check => "Accessibility Check", t => t.title() }.into(),
+            Cmd::Tool(t) => t.title().into(),
             Cmd::LayoutBuilder => "Layout Builder".into(),
             Cmd::PlayerSettings => "Player Settings…".into(),
             Cmd::SlideSize(w, h) => format!("{w} × {h} ({})", if w * 9 == h * 16 { "16:9" } else { "4:3" }),
@@ -167,7 +167,7 @@ impl Cmd {
             Cmd::SaveAs => "⇧S",
             Cmd::Quit => return Some(if cfg!(target_os = "macos") { "⌘Q".into() } else { "Alt+F4".into() }),
             Cmd::Settings => return Some(if cfg!(target_os = "macos") { "⌘,".into() } else { "Ctrl+,".into() }),
-            Cmd::Tool(crate::Tool::Spelling) => return Some("F7".into()),
+            Cmd::Tool(crate::Tool::Check) => return Some("F7".into()),
             _ => return None,
         };
         Some(if cfg!(target_os = "macos") { format!("⌘{}", key.replace("⇧", "⇧")) } else { format!("Ctrl+{}", key.replace('⇧', "Shift+")) })
@@ -291,9 +291,8 @@ impl App {
             Cmd::Tool(t) => match t {
                 crate::Tool::Variables => self.variables_open = true,
                 crate::Tool::FocusOrder => self.focus_open = !self.focus_open,
-                crate::Tool::Spelling => self.open_spelling(),
+                crate::Tool::Spelling | crate::Tool::Check => self.open_spelling(),
                 crate::Tool::Find => { self.find.get_or_insert_with(Default::default).focus = true; }
-                crate::Tool::Check => self.check_results = self.project.as_ref().map(|p| p.check()),
                 crate::Tool::Colors => self.theme_colors_open = true,
             },
             Cmd::LayoutBuilder => self.enter_master_view(),
