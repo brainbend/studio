@@ -5946,16 +5946,18 @@ impl App {
         let total = self.project.as_ref().unwrap().variables.iter().filter(|v| !v.built_in).count();
         let filtering = !self.var_query.trim().is_empty() || self.var_kind != 0 || self.var_use != 0;
         if total > 0 {
-            ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.var_query).hint_text("Search variables").desired_width(118.0));
-                combo("varkindfilter").width(78.0).selected_text(["All types", "true/false", "number", "text"][self.var_kind]).show_ui(ui, |ui| {
-                    for (i, l) in ["All types", "true/false", "number", "text"].iter().enumerate() { ui.selectable_value(&mut self.var_kind, i, *l); }
-                });
-                combo("varusefilter").width(112.0).selected_text(["Any use", "Used in a trigger", "In no trigger"][self.var_use]).show_ui(ui, |ui| {
-                    for (i, l) in ["Any use", "Used in a trigger", "In no trigger"].iter().enumerate() { ui.selectable_value(&mut self.var_use, i, *l); }
-                }).response.on_hover_text("Only triggers are checked. A slider, an input, a dial or text that shows %name% can still use a variable that is in no trigger.");
-                if filtering && ui.small_button("Clear").clicked() { self.var_query.clear(); self.var_kind = 0; self.var_use = 0; }
+            panel::row(ui, "Search", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut self.var_query).hint_text("Search variables")); });
+            let (kinds, uses) = (["All Types", "True/False", "Number", "Text"], ["Any Use", "Used in a Trigger", "In No Trigger"]);
+            let (mut kind_now, mut use_now) = (self.var_kind, self.var_use);
+            panel::pair(ui, ("Type", ""), ("Use", "Only triggers are checked. A slider, an input, a dial or text that shows %name% can still use a variable that is in no trigger."), |ui, cw, k| {
+                if k == 0 {
+                    ribbon::format_panel::fit_combo(ui, "varkindfilter", cw, kinds[kind_now], |ui| { for (i, l) in kinds.iter().enumerate() { if ui.selectable_label(kind_now == i, *l).clicked() { kind_now = i; } } });
+                } else {
+                    ribbon::format_panel::fit_combo(ui, "varusefilter", cw, uses[use_now], |ui| { for (i, l) in uses.iter().enumerate() { if ui.selectable_label(use_now == i, *l).clicked() { use_now = i; } } });
+                }
             });
+            self.var_kind = kind_now; self.var_use = use_now;
+            if filtering && panel::button(ui, "Clear Filters", "").clicked() { self.var_query.clear(); self.var_kind = 0; self.var_use = 0; }
             if filtering {
                 let shown = self.project.as_ref().unwrap().variables.iter().filter(|v| !v.built_in && variable_shown(v, &in_triggers, &self.var_query, self.var_kind, self.var_use)).count();
                 ui.weak(format!("Showing {shown} of {total} variables"));
@@ -6027,20 +6029,23 @@ impl App {
                     if ui.button("Delete").on_hover_text("Deletes the variable and the triggers that use it").clicked() { remove_var = Some(v.id.clone()); ui.close(); }
                 });
             }
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.new_var_name).hint_text("new variable").desired_width(110.0));
-                combo("newvarkind").width(80.0).selected_text(["true/false", "number", "text"][self.new_var_kind]).show_ui(ui, |ui| {
-                    for (i, l) in ["true/false", "number", "text"].iter().enumerate() {
-                        ui.selectable_value(&mut self.new_var_kind, i, *l);
-                    }
-                });
+            ui.add_space(panel::GAP);
+            panel::subhead(ui, "New Variable");
+            panel::row(ui, "Name", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut self.new_var_name).hint_text("new variable")); });
+            let new_kinds = ["True/False", "Number", "Text"];
+            let mut kind_now = self.new_var_kind;
+            panel::row(ui, "Type", "", |ui, cw| {
+                ribbon::format_panel::fit_combo(ui, "newvarkind", cw, new_kinds[kind_now], |ui| { for (i, l) in new_kinds.iter().enumerate() { if ui.selectable_label(kind_now == i, *l).clicked() { kind_now = i; } } });
+            });
+            self.new_var_kind = kind_now;
+            {
                 let name = self.new_var_name.trim().to_string();
                 let problem = if name.is_empty() { None } else { brainbend_doc::variables::check_name(&name).err().or_else(|| proj.variables.iter().any(|v| v.name == name).then(|| format!("A variable called \"{name}\" already exists."))) };
-                if ui.add_enabled(!name.is_empty() && problem.is_none(), egui::Button::new("Add")).clicked() {
+                if ui.add_enabled(!name.is_empty() && problem.is_none(), egui::Button::new("Add Variable")).clicked() {
                     add_var = Some((name, self.new_var_kind));
                 }
                 new_var_problem = problem;
-            });
+            }
             if let Some(why) = &new_var_problem { ui.colored_label(egui::Color32::from_rgb(230, 90, 80), why); }
         });
         if var_edited {
@@ -11787,7 +11792,7 @@ mod tests {
 
     fn a_add_is_disabled(h: &egui_kittest::Harness<'static, App>, disabled: bool) {
         use egui_kittest::kittest::{NodeT, Queryable};
-        assert_eq!(h.get_by_label("Add").accesskit_node().is_disabled(), disabled);
+        assert_eq!(h.get_by_label("Add Variable").accesskit_node().is_disabled(), disabled);
     }
 
     #[test]
@@ -11875,7 +11880,7 @@ mod tests {
         h.state_mut().var_query = "zzz".into();
         h.run_steps(3);
         assert!(h.query_by_label("No variables match.").is_some());
-        h.get_by_label("Clear").click();
+        h.get_by_label("Clear Filters").click();
         h.run_steps(3);
         assert!((h.state().var_query.is_empty(), h.state().var_kind, h.state().var_use) == (true, 0, 0), "Clear resets the search and both filters");
         assert!(h.query_by_label("Score =").is_some(), "everything is back");
@@ -11974,7 +11979,7 @@ mod tests {
         assert!(h.state().variables_open, "the window opened");
         h.state_mut().new_var_name = "score".into();
         h.run_steps(2);
-        h.get_by_label("Add").click();
+        h.get_by_label("Add Variable").click();
         h.run_steps(3);
         assert!(h.state().project.as_ref().unwrap().variables.iter().any(|v| v.name == "score"), "a variable was added from the window");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
@@ -13829,7 +13834,7 @@ mod tests {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
         use brainbend_doc::Rgba;
         struct Sample { on: bool, off: bool, n: u32, pct: f32, nav: usize, prog: usize, colors: Vec<(String, String, Rgba)>, font: String, pick: usize }
-        for (name, w) in [("narrow", 230.0f32), ("middle", 330.0), ("wide", 620.0)] {
+        for (name, w) in [("tiny", 200.0f32), ("narrow", 230.0f32), ("middle", 330.0), ("wide", 620.0)] {
             for dark in [true, false] {
                 let sample = Sample { on: true, off: false, n: 3, pct: 80.0, nav: 0, prog: 1, font: "Montserrat".into(), pick: 0,
                     colors: ["Text", "Background", "Dark Accent", "Light Accent", "Accent 1", "Accent 2", "Accent 3", "Accent 4", "Accent 5", "Accent 6"].iter().enumerate()
@@ -13849,6 +13854,12 @@ mod tests {
                             panel::note(ui, "Off, learners move with the Next buttons only.");
                             ui.add_space(panel::GAP);
                             let _ = panel::button(ui, "Choose logo…", "");
+                        }
+                        { ui.add_space(8.0); ui.strong("Pairs");
+                            panel::pair(ui, ("Color", ""), ("Highlight", ""), |ui, cw, k| { ui.add_sized([cw, panel::ROW_H], egui::Button::new(if k == 0 { "Text" } else { "None" })); });
+                            panel::pair(ui, ("Letter Spacing", ""), ("Case", ""), |ui, cw, k| { ribbon::format_panel::fit_combo(ui, &format!("g-pair-{k}"), cw, if k == 0 { "Normal" } else { "Sentence case" }, |_| {}); });
+                            panel::pair(ui, ("Width", ""), ("Height", ""), |ui, cw, _| { let mut v = 1920.0f32; ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(&mut v).suffix(" px")); });
+                            panel::pair(ui, ("Direction", ""), ("", ""), |ui, cw, _| { ribbon::format_panel::fit_combo(ui, "g-pair-dir", cw, "Left to Right", |_| {}); });
                         }
                         { ui.add_space(8.0); ui.strong("Pickers");
                             let nav = [panel::Tile { label: "Sidebar", tip: "", art: &panel::art::nav_sidebar }, panel::Tile { label: "Compact", tip: "", art: &panel::art::nav_compact }, panel::Tile { label: "Overlay", tip: "", art: &panel::art::nav_overlay }];
