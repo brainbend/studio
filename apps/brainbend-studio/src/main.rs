@@ -285,6 +285,8 @@ struct App {
     /// How the Outline of a web lesson and the Slide List of a media lesson show their items (Large, Icons or Text).
     outline_list: list_view::ListMode,
     slides_list: list_view::ListMode,
+    /// A branching scene in the Slide List: drawn as a flow (true) or as an outline (false).
+    slides_flow: bool,
     /// The last click was on a slide in the slide list, so the keys act on slides (the Scene View always counts).
     slides_focus: bool,
     /// The States panel has the keyboard (a press landed in it): the keys are about its states, and `state_cmd` carries one to it.
@@ -561,7 +563,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false,
@@ -1269,7 +1271,17 @@ impl App {
         }
         if new_scene { self.add_scene(); self.scene_view = false; }
         ui.add_space(4.0);
-        list_view::mode_bar(ui, &mut self.slides_list, "slides");
+        let branching = self.scene_branches(cur_scene);
+        let mut flow = self.slides_flow;
+        list_view::mode_bar_with(ui, &mut self.slides_list, "slides", &mut |ui| {
+            if !branching { return; }
+            ui.add_space(6.0);
+            for (on, label, tip) in [(false, "Outline", "Each slide under the slide that jumps to it"), (true, "Flow", "The branches drawn with arrows between the slides")] {
+                let r = ui.add(egui::Button::new(label).selected(flow == on).min_size(egui::vec2(0.0, 24.0))).on_hover_text(tip);
+                if r.clicked() { flow = on; }
+            }
+        });
+        if flow != self.slides_flow { self.slides_flow = flow; if !cfg!(test) { prefs::set_bool("slides_flow", flow); } }
         ui.add_space(4.0);
         let mut clicked: Option<usize> = None;
         let fit_w = ui.available_width() - 6.0;
@@ -1279,8 +1291,8 @@ impl App {
         list_bg.context_menu(|ui| self.new_slide_items(ui, Some(cur_scene)));
         let mode = self.slides_list;
         egui::ScrollArea::both().id_salt("slides").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
-            // A scene that branches is a flow in all three views (only the size of a slide changes); a sequential scene lists its slides in order in Icons and Text.
-            let (sel, opn) = if mode == list_view::ListMode::Large || self.scene_branches(cur_scene) { self.scene_flow(ui, ctx, cur_scene, 64.0, Some(fit_w), mode) } else { self.scene_rows(ui, ctx, cur_scene, mode) };
+            // A branching scene is a flow or an outline as chosen (the three modes only change the size of a slide); a sequential scene is a flow in Large and a list in Icons and Text.
+            let (sel, opn) = if self.slides_as_flow(cur_scene) { self.scene_flow(ui, ctx, cur_scene, 64.0, Some(fit_w), mode) } else { self.scene_rows(ui, ctx, cur_scene, mode) };
             clicked = sel.or(opn);
         });
         if let Some(i) = clicked {
@@ -3533,6 +3545,34 @@ impl App {
         slides.iter().any(|&i| p.slide(i).triggers.iter().any(|t| matches!(&t.action, Action::JumpToSlide(to) if slides.iter().any(|&j| j != i && p.slide(j).id == *to))))
     }
 
+    /// A scene that branches as an outline: (slide, depth, how many other slides also jump to it), each slide under the one that reaches
+    /// it first, in the order the flow uses. Empty for a sequential scene.
+    fn scene_outline(&self, si: usize) -> Vec<(usize, usize, usize)> {
+        if !self.scene_branches(si) { return vec![]; }
+        let p = self.project.as_ref().unwrap();
+        let slides = p.scene_slides(si);
+        let jumps_to = |j: usize, id: &str| p.slide(j).triggers.iter().any(|t| matches!(&t.action, Action::JumpToSlide(to) if to == id));
+        let (_, edges) = self.scene_layout(si);
+        let mut kids: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &(a, b) in &edges { kids.entry(a).or_default().push(b); }
+        fn walk(v: usize, depth: usize, kids: &HashMap<usize, Vec<usize>>, out: &mut Vec<(usize, usize)>) {
+            out.push((v, depth));
+            for &k in kids.get(&v).into_iter().flatten() { walk(k, depth + 1, kids, out); }
+        }
+        let mut flat: Vec<(usize, usize)> = vec![];
+        for &r in slides.iter().filter(|r| !edges.iter().any(|e| e.1 == **r)) { walk(r, 0, &kids, &mut flat); }
+        flat.into_iter().map(|(v, depth)| {
+            let id = p.slide(v).id.clone();
+            let from = slides.iter().filter(|&&j| j != v && jumps_to(j, &id)).count();
+            (v, depth, from.saturating_sub(1))
+        }).collect()
+    }
+
+    /// Whether the Slide List draws scene `si` as a flow: a branching scene as the author chose (Flow or Outline), a sequential one in the Large view.
+    fn slides_as_flow(&self, si: usize) -> bool {
+        if self.scene_branches(si) { self.slides_flow } else { self.slides_list == list_view::ListMode::Large }
+    }
+
     /// Display number of each slide in a scene: reading order of the flow (top to bottom, left to right),
     /// so the numbers follow what the layout shows. Keyed by slide index.
     fn scene_numbers(&self, si: usize) -> HashMap<usize, usize> {
@@ -3544,13 +3584,16 @@ impl App {
     /// One scene as rows in the order of its slides (the Icons and Text modes of the Slide List): the same clicks as the flow's thumbnails.
     /// Returns the slide clicked and the slide double-clicked.
     fn scene_rows(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, si: usize, mode: list_view::ListMode) -> (Option<usize>, Option<usize>) {
-        let slides = self.project.as_ref().unwrap().scene_slides(si);
+        // A scene that branches is an outline: each slide under the one that reaches it. A sequential scene is a plain list.
+        let outline = self.scene_outline(si);
+        let order: Vec<(usize, usize, usize)> = if outline.is_empty() { self.project.as_ref().unwrap().scene_slides(si).into_iter().map(|i| (i, 0, 0)).collect() } else { outline.clone() };
+        let numbers = if outline.is_empty() { None } else { Some(self.scene_numbers(si)) };
         let (mut select, mut open) = (None, None);
         ui.spacing_mut().item_spacing.y = 2.0;
         let drag_id = egui::Id::new("slides-drag");
         let mut dragging: Option<usize> = ui.data(|d| d.get_temp(drag_id));
         let mut rects: Vec<(egui::Rect, usize)> = vec![];
-        for i in slides {
+        for (i, depth, also) in order {
             let sl = self.project.as_ref().unwrap().slide(i).clone();
             let in_selection = i == self.view.slide || self.slide_multi.contains(&sl.id);
             let marked = in_selection || self.menu_pick.as_ref().is_some_and(|mp| mp.picked == sl.id);
@@ -3569,8 +3612,14 @@ impl App {
             let kind = match &sl.kind { SlideKind::Normal => "Slide", SlideKind::Question(_) => "Question", SlideKind::Results => "Results" };
             let icon = match &sl.kind { SlideKind::Normal => ribbon::FRAME, SlideKind::Question(_) => ribbon::QUESTION, SlideKind::Results => ribbon::CHECK };
             let objects: usize = sl.layers.iter().map(|l| l.objects.len()).sum();
-            let detail = format!("{kind}, {objects} object{}", if objects == 1 { "" } else { "s" });
-            let spec = list_view::RowSpec { icon, title: &sl.name, detail: &detail, number: Some(self.slide_number(i)), depth: 0, selected: marked, bold: false, caret: None };
+            let mut detail = format!("{kind}, {objects} object{}", if objects == 1 { "" } else { "s" });
+            let mut title = sl.name.clone();
+            if also > 0 {
+                title = format!("{title} (+{also})");
+                detail = format!("{detail}, also reached from {also} other slide{}", if also == 1 { "" } else { "s" });
+            }
+            let number = match &numbers { Some(n) => n.get(&i).map(|n| format!("{}.{}", si + 1, n)), None => Some(self.slide_number(i)) };
+            let spec = list_view::RowSpec { icon, title: &title, detail: &detail, number, depth, selected: marked, bold: false, caret: None };
             let out = list_view::row(ui, mode, &spec, &mut |p, r| {
                 if matches!(sl.kind, SlideKind::Normal) {
                     self.paint_backdrop(ctx, p, r.min, r.width() / sl.width, &sl);
@@ -4112,7 +4161,7 @@ impl App {
     /// Whether the menus offer Move up and Move down at all. Not in the flow views (the Large slide list and the Scene View), where a slide sits
     /// where its links put it, and not when a chosen slide takes part in a branch.
     fn move_slides_offered(&self) -> bool {
-        if self.scene_view || self.slides_list == list_view::ListMode::Large { return false; }
+        if self.scene_view || (self.project.is_some() && self.slides_as_flow(self.current_scene())) { return false; }
         self.slide_selection().iter().all(|&i| self.slide_follows_order(i))
     }
 
@@ -13054,8 +13103,21 @@ mod tests {
         assert!(a.scene_branches(0));
         let (cells, _) = a.scene_layout(0);
         let mut h = harness(a);
-        for m in list_view::ListMode::ALL { h.state_mut().slides_list = m; h.state_mut().right_tab = P_SLIDES; h.run_steps(3); }
+        for flow in [true, false] {
+            for m in list_view::ListMode::ALL { h.state_mut().slides_flow = flow; h.state_mut().slides_list = m; h.state_mut().right_tab = P_SLIDES; h.run_steps(3); }
+        }
         assert_eq!(h.state().scene_layout(0).0, cells, "the layout does not depend on the view");
+        // The outline puts each slide under the one that reaches it; slide 4 is reached from two slides, and shows once.
+        let outline = h.state().scene_outline(0);
+        assert_eq!(outline.len(), 4);
+        assert_eq!(outline[0], (0, 0, 0));
+        assert!(outline.iter().any(|o| o.0 == 3 && o.1 >= 1 && o.2 == 1), "marked as also reached from another slide");
+        h.state_mut().slides_flow = true;
+        assert!(h.state().slides_as_flow(0));
+        h.state_mut().slides_flow = false;
+        assert!(!h.state().slides_as_flow(0), "a branching scene is an outline when it is chosen, in every mode");
+        h.state_mut().slides_list = list_view::ListMode::Large;
+        assert!(!h.state().slides_as_flow(0));
     }
 
     #[test]
@@ -13953,22 +14015,25 @@ mod tests {
     #[test]
     fn shot_branching_slide_list() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
-        for (name, mode) in [("large", list_view::ListMode::Large), ("icon", list_view::ListMode::Icon), ("text", list_view::ListMode::Text)] {
-            let mut a = app();
-            for _ in 0..4 { a.add_slide(SlideKind::Normal); }
-            let id = |a: &App, i: usize| a.project.as_ref().unwrap().slide(i).id.clone();
-            let mk = |n: &str, to: String| brainbend_doc::Trigger { id: n.into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::JumpToSlide(to) };
-            for (k, n) in ["01 • Echoes of Tomorrow", "09 • The kingdoms above the clouds", "11 • Power without an anchor", "19 • Before the final tomorrow", "20 • An unexpected ally"].iter().enumerate() { a.project.as_mut().unwrap().slide_mut(k).name = n.to_string(); }
-            let (s1, s2, s3, s4) = (id(&a, 1), id(&a, 2), id(&a, 3), id(&a, 4));
-            a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j1", s1));
-            a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j2", s2));
-            a.project.as_mut().unwrap().slide_mut(1).triggers.push(mk("j3", s3.clone()));
-            a.project.as_mut().unwrap().slide_mut(2).triggers.push(mk("j4", s3));
-            a.project.as_mut().unwrap().slide_mut(3).triggers.push(mk("j5", s4));
-            a.slides_list = mode;
-            let mut h = harness(a);
-            h.run_steps(8);
-            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("lists-branch-{name}.png"))).unwrap();
+        for (shape, flow) in [("flow", true), ("outline", false)] {
+            for (name, mode) in [("large", list_view::ListMode::Large), ("icon", list_view::ListMode::Icon), ("text", list_view::ListMode::Text)] {
+                let mut a = app();
+                for _ in 0..4 { a.add_slide(SlideKind::Normal); }
+                for (k, n) in ["01 • Echoes of Tomorrow", "09 • The kingdoms above the clouds", "11 • Power without an anchor", "19 • Before the final tomorrow", "20 • An unexpected ally"].iter().enumerate() { a.project.as_mut().unwrap().slide_mut(k).name = n.to_string(); }
+                let id = |a: &App, i: usize| a.project.as_ref().unwrap().slide(i).id.clone();
+                let mk = |n: &str, to: String| brainbend_doc::Trigger { id: n.into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::JumpToSlide(to) };
+                let (s1, s2, s3, s4) = (id(&a, 1), id(&a, 2), id(&a, 3), id(&a, 4));
+                a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j1", s1));
+                a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j2", s2));
+                a.project.as_mut().unwrap().slide_mut(1).triggers.push(mk("j3", s3.clone()));
+                a.project.as_mut().unwrap().slide_mut(2).triggers.push(mk("j4", s3));
+                a.project.as_mut().unwrap().slide_mut(3).triggers.push(mk("j5", s4));
+                a.slides_list = mode;
+                a.slides_flow = flow;
+                let mut h = harness(a);
+                h.run_steps(8);
+                h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("lists-branch-{shape}-{name}.png"))).unwrap();
+            }
         }
     }
 

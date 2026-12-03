@@ -51,7 +51,10 @@ impl ListMode {
 }
 
 /// The switch between the three modes, at the top of a list panel. True when it changed.
-pub(crate) fn mode_bar(ui: &mut egui::Ui, mode: &mut ListMode, panel: &str) -> bool {
+pub(crate) fn mode_bar(ui: &mut egui::Ui, mode: &mut ListMode, panel: &str) -> bool { mode_bar_with(ui, mode, panel, &mut |_| {}) }
+
+/// The same, with more controls drawn after the three buttons, on the same line.
+pub(crate) fn mode_bar_with(ui: &mut egui::Ui, mode: &mut ListMode, panel: &str, extra: &mut dyn FnMut(&mut egui::Ui)) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -62,6 +65,7 @@ pub(crate) fn mode_bar(ui: &mut egui::Ui, mode: &mut ListMode, panel: &str) -> b
             r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, m.label()));
             if r.clicked() && !on { *mode = m; m.save(panel); changed = true; }
         }
+        extra(ui);
     });
     changed
 }
@@ -121,15 +125,17 @@ pub(crate) fn row(ui: &mut egui::Ui, mode: ListMode, spec: &RowSpec, thumb: &mut
         ListMode::Text => {
             let clip = egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(rect.right() - 4.0, rect.bottom()));
             let p = painter.with_clip_rect(clip);
-            p.text(egui::pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, &title, font.clone(), fg);
-            if heavy > 0.0 { p.text(egui::pos2(x + heavy, rect.center().y), egui::Align2::LEFT_CENTER, &title, font, fg); }
+            let g = ellipsis(&p, &title, font, fg, rect.right() - 4.0 - x);
+            p.galley(egui::pos2(x, rect.center().y - g.size().y / 2.0), g.clone(), fg);
+            if heavy > 0.0 { p.galley(egui::pos2(x + heavy, rect.center().y - g.size().y / 2.0), g, fg); }
         }
         ListMode::Icon => {
             painter.text(egui::pos2(x + 9.0, rect.center().y), egui::Align2::CENTER_CENTER, ribbon::icon_str(spec.icon), ribbon::icon_font(spec.icon, 16.0), fg);
             let clip = egui::Rect::from_min_max(egui::pos2(x + 26.0, rect.top()), egui::pos2(rect.right() - 4.0, rect.bottom()));
             let p = painter.with_clip_rect(clip);
-            p.text(egui::pos2(x + 26.0, rect.center().y), egui::Align2::LEFT_CENTER, &title, font.clone(), fg);
-            if heavy > 0.0 { p.text(egui::pos2(x + 26.0 + heavy, rect.center().y), egui::Align2::LEFT_CENTER, &title, font, fg); }
+            let g = ellipsis(&p, &title, font, fg, rect.right() - 4.0 - (x + 26.0));
+            p.galley(egui::pos2(x + 26.0, rect.center().y - g.size().y / 2.0), g.clone(), fg);
+            if heavy > 0.0 { p.galley(egui::pos2(x + 26.0 + heavy, rect.center().y - g.size().y / 2.0), g, fg); }
         }
         ListMode::Large => {
             let tw = ((rect.width() - (x - rect.left()) - 8.0) * 0.45).clamp(48.0, 96.0);
@@ -150,6 +156,14 @@ pub(crate) fn row(ui: &mut egui::Ui, mode: ListMode, spec: &RowSpec, thumb: &mut
         }
     }
     RowOut { resp, caret_clicked }
+}
+
+/// One line of text that ends in "…" when it does not fit `width`.
+fn ellipsis(p: &egui::Painter, text: &str, font: egui::FontId, color: egui::Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap.max_width = width.max(10.0);
+    job.wrap.max_rows = 1;
+    p.layout_job(job)
 }
 
 /// A line where a dragged item would land.
