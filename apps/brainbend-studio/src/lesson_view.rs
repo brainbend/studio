@@ -1384,7 +1384,7 @@ fn crop_row(ui: &mut egui::Ui, asset: Option<&str>, crop: &mut Option<[f32; 4]>,
     };
     let mut changed = false;
     panel::row(ui, "Crop To", "", |ui, cw| {
-        combo("block-crop").width(cw).selected_text(current).show_ui(ui, |ui| {
+        combo("block-crop").width(cw + 8.0).selected_text(current).show_ui(ui, |ui| {
             if ui.selectable_label(crop.is_none(), "Whole picture").clicked() { *crop = None; changed = true; }
             for (name, r) in CROP_SHAPES {
                 if ui.selectable_label(current == name, name).clicked() { *crop = crop_for_ratio(iw, ih, r, fx, fy); changed = true; }

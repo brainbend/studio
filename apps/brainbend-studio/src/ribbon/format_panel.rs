@@ -113,18 +113,15 @@ pub(crate) fn expand_buttons(ui: &mut egui::Ui) {
     }
 }
 
-/// One setting: its name on the left, its control filling the rest of the row.
+/// One setting: its name on the left (or above, in a narrow panel), its control filling the rest of the row. The same row as every other panel's
+/// (`crate::panel::row`), so the Properties panels of slides, layers and objects line up with Project Settings and a web lesson's panels.
 pub(crate) fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, f32)) {
-    let total = ui.available_width();
-    let label_w = (total * 0.36).clamp(60.0, 104.0);
-    let ctrl_w = (total - label_w - ui.spacing().item_spacing.x).max(40.0);
-    ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(egui::vec2(label_w, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_size(egui::vec2(label_w, ROW_H));
-            ui.add(egui::Label::new(egui::RichText::new(label).color(ui.visuals().text_color().gamma_multiply(0.85))).truncate());
-        });
-        ui.allocate_ui_with_layout(egui::vec2(ctrl_w, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| { ui.set_min_size(egui::vec2(ctrl_w, ROW_H)); add(ui, ctrl_w) });
-    });
+    crate::panel::row(ui, label, "", |ui, w| add(ui, w));
+}
+
+/// A row whose control returns whether it changed, for callers that need the answer back.
+pub(crate) fn row_value(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, f32) -> bool) -> bool {
+    crate::panel::row(ui, label, "", |ui, w| add(ui, w))
 }
 
 /// A bar of the color, as wide as the row; it opens the same color choices as the ribbon.
@@ -155,7 +152,7 @@ pub(crate) fn color_field(ui: &mut egui::Ui, w: f32, cur: &mut Option<Rgba>, non
 /// A drop-down as wide as the row: returns the choice made, if any.
 pub(crate) fn pick<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, w: f32, shown: &str, options: &[(T, &str)], cur: Option<T>) -> Option<T> {
     let mut picked = None;
-    egui::ComboBox::from_id_salt(id).width(w - 8.0).selected_text(shown).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(id).width(w + 8.0).selected_text(shown).show_ui(ui, |ui| {
         for (v, l) in options {
             if ui.selectable_label(cur == Some(*v), *l).clicked() { picked = Some(*v); }
         }
@@ -203,7 +200,7 @@ impl App {
         let open = matches!(obj.kind, Kind::Text);
         section(ui, "text", "Text Formatting", open, |ui| {
             row(ui, "Style", |ui, _| self.text_styles_menu(ui));
-            row(ui, "Font", |ui, w| { *changed |= crate::font_store::font_menu(ui, "pf-font", &mut obj.style.font_family, w - 8.0); });
+            row(ui, "Font", |ui, w| { *changed |= crate::font_store::font_menu(ui, "pf-font", &mut obj.style.font_family, w); });
             row(ui, "Size", |ui, w| {
                 *changed |= number(ui, (w - 104.0).max(44.0), &mut obj.style.size, 4.0..=400.0, " pt");
                 let sizes = ui.add_sized([22.0, ROW_H], egui::Button::new("▾")).on_hover_text("Common sizes");
@@ -255,7 +252,7 @@ impl App {
                 let mut apply = false;
                 ui.add_enabled_ui(can, |ui| {
                     let clear_w = if cur.is_empty() { 0.0 } else { 26.0 };
-                    let r = ui.add_sized([(w - 8.0 - clear_w).max(40.0), ROW_H], egui::TextEdit::singleline(&mut text).hint_text("https://example.com")).on_hover_text("Where the chosen words (or all the text) link to. Press Enter to apply.");
+                    let r = ui.add_sized([(w - clear_w - if cur.is_empty() { 0.0 } else { 4.0 }).max(40.0), ROW_H], egui::TextEdit::singleline(&mut text).hint_text("https://example.com")).on_hover_text("Where the chosen words (or all the text) link to. Press Enter to apply.");
                     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { apply = true; }
                     if !cur.is_empty() && icon_button(ui, '\u{e4f6}', false, "Remove link").clicked() { text.clear(); apply = true; }
                 }).response.on_disabled_hover_text("This object has no text to link");
@@ -305,7 +302,7 @@ impl App {
                 if icon_button(ui, INDENT_OUT, false, "Decrease indent").clicked() { self.edit_text_range(|o, a, b, _| o.format_range(a, b, &Attr::Indent(-1))); }
                 if icon_button(ui, INDENT_IN, false, "Increase indent").clicked() { self.edit_text_range(|o, a, b, _| o.format_range(a, b, &Attr::Indent(1))); }
             });
-            row(ui, "Line spacing", |ui, w| {
+            row(ui, "Line Spacing", |ui, w| {
                 let opts = [(0.0f32, "Default"), (1.2, "1.0"), (1.38, "1.15"), (1.8, "1.5"), (2.4, "2.0"), (3.0, "2.5")];
                 let hit = opts.iter().find(|(v, _)| (obj.line_spacing - v).abs() < 0.01);
                 if let Some(v) = pick(ui, "pf-linespace", w, hit.map(|o| o.1).unwrap_or("Custom"), &opts, hit.map(|o| o.0)) { obj.line_spacing = v; *changed = true; }
@@ -372,7 +369,7 @@ fn starts_row(ui: &mut egui::Ui, id: &str, step: &mut u32) -> bool {
             if !on_click && *step > 0 { *step = 0; changed = true; }
         }
     });
-    if *step > 0 { row(ui, "Click number", |ui, w| { changed |= ui.add_sized([w, ROW_H], egui::DragValue::new(step).range(1..=99)).changed(); }); }
+    if *step > 0 { row(ui, "Click Number", |ui, w| { changed |= ui.add_sized([w, ROW_H], egui::DragValue::new(step).range(1..=99)).changed(); }); }
     changed
 }
 
@@ -460,7 +457,7 @@ fn panel_animation(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
         if let Some(m) = obj.motion.as_mut() {
             *changed |= starts_row(ui, "pa-motion-starts", &mut obj.click_steps.motion);
             row(ui, "Takes", |ui, w| { *changed |= number_u32(ui, w, &mut m.duration_ms, 100..=120_000, " ms"); });
-            row(ui, "Curve", |ui, _| { *changed |= ui.checkbox(&mut m.smooth, "Smooth").on_hover_text("Smooth curve through the points").changed(); });
+            *changed |= crate::panel::toggle(ui, &mut m.smooth, "Smooth Curve", "Smooth curve through the points");
             row(ui, "Points", |ui, _| {
                 if ui.small_button("+ Point").on_hover_text("Add a point after the last one. Drag the points on the slide to shape the path").clicked() {
                     let (lx, ly) = m.points.last().copied().unwrap_or((0.0, 0.0));
@@ -472,6 +469,6 @@ fn panel_animation(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
             *changed |= delay_leftover(ui, &mut m.delay_ms);
         }
         ui.separator();
-        row(ui, "Visibility", |ui, _| { *changed |= ui.checkbox(&mut obj.hidden, "Hidden when the slide starts").changed(); });
+        *changed |= crate::panel::toggle(ui, &mut obj.hidden, "Hidden When the Slide Starts", "");
     });
 }

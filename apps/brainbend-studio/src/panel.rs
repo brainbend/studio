@@ -34,6 +34,39 @@ pub(crate) fn heading(ui: &mut egui::Ui, text: &str) {
     ui.add_space(2.0);
 }
 
+/// `text` in Title Case: the larger words start with a capital and the small ones (a, an, the, and, or, of, in, on, to, for, with, as, at, by) do not,
+/// except as the first or the last word. Used for the names of what is selected, which the code keeps in capitals.
+pub(crate) fn title_case(text: &str) -> String {
+    const SMALL: [&str; 14] = ["a", "an", "the", "and", "or", "of", "in", "on", "to", "for", "with", "as", "at", "by"];
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let last = words.len().saturating_sub(1);
+    words.iter().enumerate().map(|(i, w)| {
+        let lower = w.to_lowercase();
+        if i != 0 && i != last && SMALL.contains(&lower.as_str()) { lower } else {
+            let mut c = lower.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+    }).collect::<Vec<_>>().join(" ")
+}
+
+/// The same top line as `heading`, with a grey note after the title and extra buttons before Expand all and Collapse all (the Copy and Paste
+/// Style buttons of an object, say).
+pub(crate) fn heading_with(ui: &mut egui::Ui, text: &str, note: Option<&str>, extra: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.set_min_height(ROW_H);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ribbon::format_panel::expand_buttons(ui);
+            extra(ui);
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(text).strong()).truncate());
+                if let Some(n) = note { ui.add(egui::Label::new(egui::RichText::new(format!("· {n}")).weak().size(12.0)).truncate()); }
+            });
+        });
+    });
+    ui.add_space(2.0);
+}
+
 /// A label and a control. `control` is given the width of the control column to fill.
 pub(crate) fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, control: impl FnOnce(&mut egui::Ui, f32) -> R) -> R {
     let w = ui.available_width();

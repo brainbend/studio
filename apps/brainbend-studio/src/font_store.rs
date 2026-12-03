@@ -169,7 +169,7 @@ pub(super) fn font_menu(ui: &mut egui::Ui, id: &str, current: &mut String, width
     let known = brainbend_fonts::available(current);
     want(current);
     let label = if known || current.is_empty() { current.clone() } else { format!("{current} (not installed)") };
-    egui::ComboBox::from_id_salt(id).width(width).selected_text(label).height(460.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(id).width(width + 8.0).selected_text(label).height(460.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
         ui.set_min_width(280.0);
         changed = font_list(ui, id, current, 300.0, true);
     });

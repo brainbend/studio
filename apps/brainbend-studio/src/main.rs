@@ -1659,17 +1659,9 @@ impl App {
                 ui.add_space(2.0);
                 let layer_idx = self.view.layer;
                 // With no object chosen, the panel is about the layer picked in the list below, or the slide when that is the base layer.
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(if layer_idx > 0 { "LAYER" } else { "SLIDE" }).strong().size(12.5).color(egui::Color32::from_rgb(70, 150, 230)));
-                    if let Some(n) = self.active_window_note() { ui.add(egui::Label::new(egui::RichText::new(format!("· {n}")).weak().size(12.0)).truncate()); }
-                    if layer_idx > 0 {
-                        let name = self.project.as_ref().and_then(|p| p.slide_get(slide_idx)).and_then(|s| s.layers.get(layer_idx)).map(|l| l.name.clone()).unwrap_or_default();
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.add(egui::Label::new(egui::RichText::new(name).weak()).truncate()); });
-                    } else {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ribbon::format_panel::expand_buttons(ui));
-                    }
-                });
-                ui.add_space(2.0);
+                let layer_name = if layer_idx > 0 { self.project.as_ref().and_then(|p| p.slide_get(slide_idx)).and_then(|s| s.layers.get(layer_idx)).map(|l| l.name.clone()) } else { None };
+                let note = match (self.active_window_note(), layer_name) { (Some(n), Some(l)) => Some(format!("{l} · {n}")), (Some(n), None) => Some(n), (None, Some(l)) => Some(l), (None, None) => None };
+                panel::heading_with(ui, if layer_idx > 0 { "Layer" } else { "Slide" }, note.as_deref(), |_| {});
                 let mut ctr = self.id_counter;
                 let t0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
                 let mut gen = || { ctr += 1; format!("ch-{t0:x}-{ctr}") };
@@ -1695,12 +1687,12 @@ impl App {
                     // In the Layout Builder the slide is a layout: its switch decides whether the master's shapes show behind it.
                     if let Some(l) = proj.layouts.iter().find(|l| l.id == id) {
                         let mut on = l.show_master;
-                        if ui.checkbox(&mut on, "Show master shapes").on_hover_text("Draw the master's shapes behind this layout").changed() { show_master_set = Some((id, on)); }
+                        if crate::panel::toggle(ui, &mut on, "Show Master Shapes", "Draw the master's shapes behind this layout") { show_master_set = Some((id, on)); }
                     }
                 } else if in_layout {
                     ui.label(egui::RichText::new("Shapes and background here appear on every layout").weak().size(12.0));
                 } else if proj.slide(slide_idx).layout.is_some() {
-                    changed |= ui.checkbox(&mut proj.slide_mut(slide_idx).hide_backdrop, "Hide Background Graphics").on_hover_text("Do not draw the master's and layout's shapes on this slide").changed();
+                    changed |= crate::panel::toggle(ui, &mut proj.slide_mut(slide_idx).hide_backdrop, "Hide Background Graphics", "Do not draw the master's and layout's shapes on this slide");
                 }
                 }); }
                 let (slide_w, slide_h) = (proj.slide(slide_idx).width, proj.slide(slide_idx).height);
@@ -1730,19 +1722,19 @@ impl App {
                 ribbon::format_panel::section(ui, "timeline", "Timeline", false, |ui| {
                     let last = proj.slide(slide_idx).layers.len() - 1;
                     let li = layer_idx.min(last);
-                    ui.horizontal(|ui| {
+                    {
                         let layer = &mut proj.slide_mut(slide_idx).layers[li];
                         let mut timed = layer.duration_ms.is_some();
-                        if ui.checkbox(&mut timed, if li == 0 { "Slide length" } else { "Layer length" }).on_hover_text("Length of the timeline; timed objects follow it").changed() {
+                        if crate::panel::toggle(ui, &mut timed, if li == 0 { "Slide Length" } else { "Layer Length" }, "Length of the timeline; timed objects follow it") {
                             layer.duration_ms = if timed { Some(5000) } else { None };
                             changed = true;
                         }
                         if let Some(d) = layer.duration_ms.as_mut() {
-                            changed |= ui.add(egui::DragValue::new(d).range(250..=3_600_000).speed(50.0).suffix(" ms")).changed();
+                            changed |= panel::number(ui, "Length", "", d, 250..=3_600_000, " ms");
                         }
-                    });
+                    }
                     if li == 0 {
-                        changed |= ui.checkbox(&mut proj.slide_mut(slide_idx).auto_advance, "Go to the next slide when it ends").changed();
+                        changed |= crate::panel::toggle(ui, &mut proj.slide_mut(slide_idx).auto_advance, "Go to the Next Slide When It Ends", "");
                     }
                 });
                 if !in_layout { ribbon::format_panel::section(ui, "transition", "Transition", false, |ui| {
@@ -1781,24 +1773,16 @@ impl App {
                 }); }
                 ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
                     let nav = &mut proj.slide_mut(slide_idx).nav;
-                    ui.horizontal(|ui| {
-                        ui.label("Next button");
-                        let label = match nav.next { NextRule::Always => "always works", NextRule::AfterTimeline => "after the timeline ends", NextRule::Never => "never works" };
-                        combo("nav-next").selected_text(label).show_ui(ui, |ui| {
-                            for (r, l) in [(NextRule::Always, "always works"), (NextRule::AfterTimeline, "after the timeline ends"), (NextRule::Never, "never works")] {
-                                if ui.selectable_label(nav.next == r, l).clicked() { nav.next = r; changed = true; }
-                            }
-                        });
+                    ribbon::format_panel::row(ui, "Next Button", |ui, w| {
+                        let opts = [(NextRule::Always, "Always works"), (NextRule::AfterTimeline, "After the timeline ends"), (NextRule::Never, "Never works")];
+                        let shown = opts.iter().find(|o| o.0 == nav.next).map(|o| o.1).unwrap_or("Always works");
+                        if let Some(r) = ribbon::format_panel::pick(ui, "nav-next", w, shown, &opts, Some(nav.next)) { nav.next = r; changed = true; }
                     });
-                    changed |= ui.checkbox(&mut nav.previous_allowed, "Previous button works").changed();
-                    ui.horizontal(|ui| {
-                        ui.label("On return");
-                        let label = match nav.revisit { Revisit::Reset => "start over", Revisit::Resume => "resume where left" };
-                        combo("nav-revisit").selected_text(label).show_ui(ui, |ui| {
-                            for (r, l) in [(Revisit::Reset, "start over"), (Revisit::Resume, "resume where left")] {
-                                if ui.selectable_label(nav.revisit == r, l).clicked() { nav.revisit = r; changed = true; }
-                            }
-                        });
+                    changed |= crate::panel::toggle(ui, &mut nav.previous_allowed, "Previous Button Works", "");
+                    ribbon::format_panel::row(ui, "On Return", |ui, w| {
+                        let opts = [(Revisit::Reset, "Start over"), (Revisit::Resume, "Resume where left")];
+                        let shown = opts.iter().find(|o| o.0 == nav.revisit).map(|o| o.1).unwrap_or("Start over");
+                        if let Some(r) = ribbon::format_panel::pick(ui, "nav-revisit", w, shown, &opts, Some(nav.revisit)) { nav.revisit = r; changed = true; }
                     });
                 });
                 // Random questions: a scene can show each learner a different selection of its question slides.
@@ -1808,17 +1792,13 @@ impl App {
                     ribbon::format_panel::section(ui, "random-questions", "Random Questions", false, |ui| {
                     if let Some(sc) = proj.scenes.iter_mut().find(|c| c.id == scene_id) {
                         let mut on = sc.bank.is_some();
-                        if ui.checkbox(&mut on, "Show a random selection of this scene's questions").on_hover_text("Each attempt draws different question slides from this scene, so two learners (or two tries) do not see the same quiz. The score counts only the questions shown.").changed() {
+                        if crate::panel::toggle(ui, &mut on, "Show a Random Selection of This Scene's Questions", "Each attempt draws different question slides from this scene, so two learners (or two tries) do not see the same quiz. The score counts only the questions shown.") {
                             sc.bank = if on { Some(Bank { draw: (questions as u32).min(5).max(1), shuffle: false }) } else { None };
                             changed = true;
                         }
                         if let Some(b) = sc.bank.as_mut() {
-                            ui.horizontal(|ui| {
-                                ui.label("Show");
-                                changed |= ui.add(egui::DragValue::new(&mut b.draw).range(0..=999).speed(0.2)).changed();
-                                ui.label(format!("of {questions} (0 = all)"));
-                            });
-                            changed |= ui.checkbox(&mut b.shuffle, "Shuffle the order").changed();
+                            changed |= panel::number(ui, "Questions Shown", &format!("Of {questions} in this scene (0 shows all of them)"), &mut b.draw, 0..=999, "");
+                            changed |= crate::panel::toggle(ui, &mut b.shuffle, "Shuffle the Order", "");
                         }
                     }
                     });
@@ -1827,22 +1807,20 @@ impl App {
                     // A layer other than the base layer: what it does to the slide while it shows, and how long it runs.
                     ribbon::format_panel::section(ui, "layer-shows", "When This Layer Shows", true, |ui| {
                         let layer = &mut proj.slide_mut(slide_idx).layers[layer_idx];
-                        changed |= ui.checkbox(&mut layer.modal, "Block clicks on the layers beneath").on_hover_text("While this layer shows, learners cannot click the base layer").changed();
-                        changed |= ui.checkbox(&mut layer.hide_others, "Hide the slide's other layers when it shows").changed();
-                        changed |= ui.checkbox(&mut layer.pause_base, "Pause the base layer while it shows").on_hover_text("The slide's timeline and its video or audio stop, and run on when this layer hides").changed();
+                        changed |= crate::panel::toggle(ui, &mut layer.modal, "Block Clicks on the Layers Beneath", "While this layer shows, learners cannot click the base layer");
+                        changed |= crate::panel::toggle(ui, &mut layer.hide_others, "Hide the Slide's Other Layers When It Shows", "");
+                        changed |= crate::panel::toggle(ui, &mut layer.pause_base, "Pause the Base Layer While It Shows", "The slide's timeline and its video or audio stop, and run on when this layer hides");
                     });
                     ribbon::format_panel::section(ui, "layer-timeline", "Timeline", false, |ui| {
                         let layer = &mut proj.slide_mut(slide_idx).layers[layer_idx];
-                        ui.horizontal(|ui| {
-                            let mut timed = layer.duration_ms.is_some();
-                            if ui.checkbox(&mut timed, "Layer length").on_hover_text("Length of the timeline; timed objects follow it").changed() {
-                                layer.duration_ms = if timed { Some(5000) } else { None };
-                                changed = true;
-                            }
-                            if let Some(d) = layer.duration_ms.as_mut() {
-                                changed |= ui.add(egui::DragValue::new(d).range(250..=3_600_000).speed(50.0).suffix(" ms")).changed();
-                            }
-                        });
+                        let mut timed = layer.duration_ms.is_some();
+                        if crate::panel::toggle(ui, &mut timed, "Layer Length", "Length of the timeline; timed objects follow it") {
+                            layer.duration_ms = if timed { Some(5000) } else { None };
+                            changed = true;
+                        }
+                        if let Some(d) = layer.duration_ms.as_mut() {
+                            changed |= panel::number(ui, "Length", "", d, 250..=3_600_000, " ms");
+                        }
                     });
                 }
                 ui.add_space(8.0);
@@ -1903,101 +1881,37 @@ impl App {
             let Some(obj) = proj.slide_mut(slide_idx).layers.get_mut(li).and_then(|l| l.objects.get_mut(oi)) else { return; };
             let mut changed = false;
             // What is selected, in the main color, with the Format Painter beside it.
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                let title = kind_title.map(str::to_string).unwrap_or_else(|| kind_name(&obj.kind).to_uppercase());
-                ui.label(egui::RichText::new(title).strong().size(12.5).color(egui::Color32::from_rgb(70, 150, 230)));
-                if let Some(n) = editor_note.as_ref() { ui.add(egui::Label::new(egui::RichText::new(format!("· {n}")).weak().size(12.0)).truncate()); }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ribbon::format_panel::expand_buttons(ui);
-                    let (copy, paste) = ribbon::format_panel::style_buttons(ui, can_paste);
-                    if copy { w.copy_look = true; }
-                    if paste { w.paste_look = true; }
-                });
+            let title = panel::title_case(&kind_title.map(str::to_string).unwrap_or_else(|| kind_name(&obj.kind).to_string()));
+            panel::heading_with(ui, &title, editor_note.as_deref(), |ui| {
+                let (copy, paste) = ribbon::format_panel::style_buttons(ui, can_paste);
+                if copy { w.copy_look = true; }
+                if paste { w.paste_look = true; }
             });
-            ui.add_space(2.0);
             ribbon::format_panel::section(ui, "settings", "Settings", true, |ui| {
-            match obj.alt_use(clickable, group_role) {
-                AltUse::Hidden => {}
-                AltUse::ButtonText => {
-                    // "Use the text" is an empty alt text; unticking it shows the box (remembered while it is still empty).
-                    let id = egui::Id::new(("alt-uses-text", obj.id.clone()));
-                    let mut uses_text = obj.alt.trim().is_empty() && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
-                    let what = if group_role.is_some() { "group's text" } else if obj.check.is_some() { "label text" } else { "button text" };
-                    if ui.checkbox(&mut uses_text, format!("Use the {what} for screen readers")).on_hover_text("Screen readers read the text on it. Untick to give it a different description, such as \"Next: Fire exits\".").changed() {
-                        ctx.data_mut(|d| d.insert_temp(id, uses_text));
-                        if uses_text { obj.alt.clear(); }
-                        changed = true;
-                    }
-                    if !uses_text {
-                        ui.horizontal(|ui| {
-                            ui.label("Alt text");
-                            changed |= ui.add(egui::TextEdit::singleline(&mut obj.alt).hint_text("what it does, if not its text").desired_width(f32::INFINITY)).changed();
-                        });
-                    }
-                }
-                AltUse::Field(label, hint) => {
-                    ui.horizontal(|ui| {
-                        ui.label(label);
-                        changed |= ui.add(egui::TextEdit::singleline(&mut obj.alt).hint_text(hint).desired_width(f32::INFINITY)).changed();
-                    });
-                    changed |= ui.checkbox(&mut obj.decorative, "Decorative (screen readers skip it)").changed();
-                }
-            }
-            if !matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Path(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_)) {
-                ui.horizontal(|ui| {
-                    ui.label("Read as");
-                    combo("text-role").selected_text(obj.role.label()).show_ui(ui, |ui| {
-                        for r in TextRole::CHOICES {
-                            changed |= ui.selectable_value(&mut obj.role, r, r.label()).changed();
-                        }
-                    }).response.on_hover_text("What screen readers announce this text as: a heading (a Heading 1 is the page's main heading) or ordinary text");
-                });
-            }
-            let mut pick_captions = false;
-            if matches!(obj.kind, Kind::Video) {
-                ui.horizontal(|ui| {
-                    ui.label(if obj.captions.is_some() { "Captions: attached" } else { "Captions: none" });
-                    if ui.button("Choose .vtt…").clicked() { pick_captions = true; }
-                    if obj.captions.is_some() && ui.small_button("Remove").clicked() { obj.captions = None; changed = true; }
-                });
-            }
-            if pick_captions { w.want_captions = Some((li, oi)); }
             if matches!(obj.kind, Kind::Video) {
                 // The picture shown before the video plays: its first frame unless the author picks another.
-                ui.label("Poster frame").on_hover_text("The picture shown before the video plays. It starts as the video's first frame.");
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Choose picture…").on_hover_text("Use a picture from a file").clicked() { w.want_poster = Some((li, oi, PosterWant::Picture)); }
-                    if ui.button("First frame").on_hover_text("Go back to the video's first frame").clicked() { w.want_poster = Some((li, oi, PosterWant::Frame(0.0))); }
-                });
-                ui.horizontal(|ui| {
+                let tip = "The picture shown before the video plays. It starts as the video's first frame.";
+                panel::row(ui, "Poster Frame", tip, |ui, _| { if panel::button(ui, "Choose Picture…", "Use a picture from a file").clicked() { w.want_poster = Some((li, oi, PosterWant::Picture)); } });
+                panel::row(ui, "", "", |ui, _| { if panel::button(ui, "First Frame", "Go back to the video's first frame").clicked() { w.want_poster = Some((li, oi, PosterWant::Frame(0.0))); } });
+                {
                     let id = ui.id().with(("poster-secs", &obj.id));
                     let mut secs: f64 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
-                    ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=36000.0).suffix(" s"));
+                    panel::number(ui, "Frame At", "", &mut secs, 0.0..=36000.0, " s");
                     ui.data_mut(|d| d.insert_temp(id, secs));
-                    if ui.button("Use frame at this time").clicked() { w.want_poster = Some((li, oi, PosterWant::Frame(secs))); }
-                });
+                    panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Use Frame at This Time", "").clicked() { w.want_poster = Some((li, oi, PosterWant::Frame(secs))); } });
+                }
             }
             if let Some(e) = &obj.equation {
-                ui.horizontal(|ui| {
-                    ui.label("Equation");
-                    if ui.button("Edit equation…").clicked() { w.want_equation = Some((li, oi)); }
-                });
+                panel::row(ui, "Equation", "", |ui, _| { if panel::button(ui, "Edit Equation…", "").clicked() { w.want_equation = Some((li, oi)); } });
                 ui.label(egui::RichText::new(&e.latex).monospace().size(12.0).weak());
                 ui.weak("Its color is Shape Fill; resize it like any shape. Screen readers get the equation as MathML.");
             }
             if let Some(m) = obj.marker.as_mut() {
-                ui.horizontal(|ui| {
-                    ui.label("Title");
-                    changed |= ui.add(egui::TextEdit::singleline(&mut m.title).desired_width(f32::INFINITY).hint_text("shown when the marker is hovered")).changed();
-                });
+                panel::row(ui, "Title", "", |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut m.title).hint_text("Shown when the marker is hovered")).changed(); });
                 ui.label("Description");
                 changed |= ui.add(egui::TextEdit::multiline(&mut m.description).desired_rows(4).desired_width(f32::INFINITY).hint_text("shown in a card when the marker is clicked")).changed();
-                ui.horizontal(|ui| {
-                    ui.label("Card");
-                    changed |= ui.add(egui::DragValue::new(&mut m.card_w).range(160.0..=1800.0).speed(2.0).suffix(" wide")).changed();
-                    changed |= ui.add(egui::DragValue::new(&mut m.card_h).range(100.0..=1000.0).speed(2.0).suffix(" high")).changed();
-                });
+                changed |= panel::number(ui, "Card Width", "", &mut m.card_w, 160.0..=1800.0, " px");
+                changed |= panel::number(ui, "Card Height", "", &mut m.card_h, 100.0..=1000.0, " px");
                 ui.weak("The title shows on hover or keyboard focus; clicking opens the card, and clicking anywhere else closes it. The card is shown here while the marker is selected.");
             }
             if let Kind::Input(f) = &mut obj.kind {
@@ -2005,19 +1919,13 @@ impl App {
                 ui.weak("What the learner types is kept in the variable; triggers can react when it changes. Add a label above: it is the field's name for screen readers.");
             }
             if let Kind::Pano(p) = &obj.kind {
-                ui.horizontal(|ui| {
-                    ui.label("360° image");
-                    if ui.button("Edit markers and hotspots…").clicked() { w.want_pano = Some((li, oi)); }
-                });
+                panel::row(ui, "360° Image", "", |ui, _| { if panel::button(ui, "Edit Markers and Hotspots…", "").clicked() { w.want_pano = Some((li, oi)); } });
                 ui.weak(format!("{} annotation{}. Starts looking {:.0}° across, {:.0}° up, zoom {:.0}°{}.", p.pins.len(), if p.pins.len() == 1 { "" } else { "s" }, p.yaw, p.pitch, p.fov, if p.auto_rotate { ", turning slowly" } else { "" }));
                 ui.weak("Add alt text above: it describes the scene for screen readers. The learner can look around with the mouse, touch or the arrow keys.");
             }
             if let Kind::Web(w) = &mut obj.kind {
-                ui.horizontal(|ui| {
-                    ui.label("Web address");
-                    changed |= ui.add(egui::TextEdit::singleline(&mut w.url).hint_text("https://example.com").desired_width(f32::INFINITY)).changed();
-                });
-                changed |= ui.checkbox(&mut w.scroll, "Learner can scroll the page").changed();
+                panel::row(ui, "Web Address", "", |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut w.url).hint_text("https://example.com")).changed(); });
+                changed |= crate::panel::toggle(ui, &mut w.scroll, "Learner Can Scroll the Page", "");
                 if !w.url.trim().is_empty() && w.safe_url().is_none() { ui.colored_label(ui.visuals().warn_fg_color, "The address must start with https:// (or http://)."); }
                 else if w.url.trim_start().starts_with("http://") { ui.colored_label(ui.visuals().warn_fg_color, "http:// pages are blocked inside https:// courses by most browsers. Use https:// if the site has it."); }
                 ui.weak("Some sites refuse to be shown inside another page. Add alt text above: it names the frame for screen readers.");
@@ -2042,13 +1950,13 @@ impl App {
             if matches!(obj.kind, Kind::Video | Kind::Audio) {
                 ribbon::format_panel::section(ui, "playback", "Playback", true, |ui| {
                     let m = &mut obj.media;
-                    changed |= ui.checkbox(&mut m.autoplay, "Start automatically").on_hover_text("Plays when the object's turn on the timeline comes; otherwise the learner presses play").changed();
-                    changed |= ui.checkbox(&mut m.looped, "Loop").changed();
-                    changed |= ui.checkbox(&mut m.muted, "Muted").changed();
-                    ui.horizontal(|ui| {
-                        ui.label("Volume");
+                    changed |= crate::panel::toggle(ui, &mut m.autoplay, "Start Automatically", "Plays when the object's turn on the timeline comes; otherwise the learner presses play");
+                    changed |= crate::panel::toggle(ui, &mut m.looped, "Loop", "");
+                    changed |= crate::panel::toggle(ui, &mut m.muted, "Muted", "");
+                    panel::row(ui, "Volume", "", |ui, cw| {
+                        ui.spacing_mut().slider_width = (cw - 64.0).max(40.0);
                         let mut pct = (m.volume * 100.0).round();
-                        if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%")).changed() { m.volume = pct / 100.0; changed = true; }
+                        if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %")).changed() { m.volume = pct / 100.0; changed = true; }
                     });
                 });
             }
@@ -2098,18 +2006,58 @@ impl App {
                     ui.weak("This object is not drawn while any ticked layer is showing.");
                     for (lid, lname) in layer_choices.iter().skip(1) {
                         let mut on = obj.hide_on_layers.contains(lid);
-                        if ui.checkbox(&mut on, lname).changed() {
+                        if crate::panel::toggle(ui, &mut on, lname, "") {
                             if on { obj.hide_on_layers.push(lid.clone()); } else { obj.hide_on_layers.retain(|x| x != lid); }
                             changed = true;
                         }
                     }
                 });
             }
+            // How the object is described to assistive technology: its alt text, whether it is decorative, how it is read, and a video's captions.
+            let role_applies = !matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Path(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_)) && obj.equation.is_none() && obj.marker.is_none();
+            let alt_use = obj.alt_use(clickable, group_role);
+            if !matches!(alt_use, AltUse::Hidden) || role_applies || matches!(obj.kind, Kind::Video) {
+                ribbon::format_panel::section(ui, "accessibility", "Accessibility", false, |ui| {
+                    match alt_use {
+                        AltUse::Hidden => {}
+                        AltUse::ButtonText => {
+                            // "Use the text" is an empty alt text; unticking it shows the box (remembered while it is still empty).
+                            let id = egui::Id::new(("alt-uses-text", obj.id.clone()));
+                            let mut uses_text = obj.alt.trim().is_empty() && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
+                            let what = if group_role.is_some() { "group's text" } else if obj.check.is_some() { "label text" } else { "button text" };
+                            if crate::panel::toggle(ui, &mut uses_text, &format!("Use the {what} for screen readers"), "Screen readers read the text on it. Untick to give it a different description, such as \"Next: Fire exits\".") {
+                                ctx.data_mut(|d| d.insert_temp(id, uses_text));
+                                if uses_text { obj.alt.clear(); }
+                                changed = true;
+                            }
+                            if !uses_text {
+                                panel::row(ui, "Alt Text", "", |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut obj.alt).hint_text("What it does, if not its text")).changed(); });
+                            }
+                        }
+                        AltUse::Field(label, hint) => {
+                            let label = panel::title_case(label);
+                            panel::row(ui, &label, "", |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut obj.alt).hint_text(hint)).changed(); });
+                            changed |= crate::panel::toggle(ui, &mut obj.decorative, "Decorative", "Screen readers skip it");
+                        }
+                    }
+                    if role_applies {
+                        panel::row(ui, "Read As", "What screen readers announce this text as: a heading (a Heading 1 is the page's main heading) or ordinary text", |ui, cw| {
+                            combo("text-role").width(cw + 8.0).selected_text(obj.role.label()).show_ui(ui, |ui| {
+                                for r in TextRole::CHOICES { changed |= ui.selectable_value(&mut obj.role, r, r.label()).changed(); }
+                            });
+                        });
+                    }
+                    if matches!(obj.kind, Kind::Video) {
+                        let name = if obj.captions.is_some() { "Captions Attached" } else { "Choose Captions (.vtt)…" };
+                        panel::row(ui, "Captions", "", |ui, _| { if panel::button(ui, name, "").clicked() { w.want_captions = Some((li, oi)); } });
+                        if obj.captions.is_some() { panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Remove Captions", "").clicked() { obj.captions = None; changed = true; } }); }
+                    }
+                });
+            }
             if states_panel::supports_states(obj) && !obj.states.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.label("Button set").on_hover_text("Buttons that share a name work as a set: pressing one selects it and releases the others");
+                panel::row(ui, "Button Set", "Buttons that share a name work as a set: pressing one selects it and releases the others", |ui, cw| {
                     let mut set = obj.button_set.clone().unwrap_or_default();
-                    if ui.add(egui::TextEdit::singleline(&mut set).desired_width(120.0).hint_text("none")).changed() {
+                    if ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut set).hint_text("None")).changed() {
                         obj.button_set = (!set.trim().is_empty()).then_some(set);
                         changed = true;
                     }
@@ -10589,7 +10537,7 @@ mod tests {
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("web-object.png")).unwrap();
         }
-        { use egui_kittest::kittest::Queryable; assert!(h.query_by_label("Web address").is_some(), "Properties offers the address"); }
+        { use egui_kittest::kittest::Queryable; assert!(h.query_by_label("Web Address").is_some(), "Properties offers the address"); }
         let issues = h.state().project.as_ref().unwrap().check();
         assert!(issues.iter().any(|i| i.message.contains("no title for screen readers")), "the checker asks for a title");
     }
@@ -10932,20 +10880,20 @@ mod tests {
         }
         let mut h = harness(a);
         h.run_steps(3);
-        let show = |h: &mut egui_kittest::Harness<'static, App>, i: usize| { h.state_mut().view.selected = Some((0, i)); h.run_steps(3); };
+        let show = |h: &mut egui_kittest::Harness<'static, App>, i: usize| { h.state_mut().view.selected = Some((0, i)); open_bars(h, 0, &["accessibility"]); h.run_steps(3); };
         // Text: nothing to describe.
         show(&mut h, 0);
-        assert!(h.query_by_label("Alt text").is_none() && h.query_by_label_contains("Decorative").is_none() && h.query_by_label_contains("Use the").is_none(), "plain text has no alt text control");
+        assert!(h.query_by_label("Alt Text").is_none() && h.query_by_label_contains("Decorative").is_none() && h.query_by_label_contains("Use the").is_none(), "plain text has no alt text control");
         // A picture: the alt box, and Decorative.
         show(&mut h, 1);
-        assert!(h.query_by_label("Alt text").is_some() && h.query_by_label_contains("Decorative").is_some());
+        assert!(h.query_by_label("Alt Text").is_some() && h.query_by_label_contains("Decorative").is_some());
         // A button with text: "Use the button text", ticked, with no box until it is unticked.
         show(&mut h, 2);
         assert!(h.query_by_label_contains("Use the button text").is_some(), "a button with text offers its text");
-        assert!(h.query_by_label("Alt text").is_none() && h.query_by_label_contains("Decorative").is_none());
+        assert!(h.query_by_label("Alt Text").is_none() && h.query_by_label_contains("Decorative").is_none());
         h.get_by_label_contains("Use the button text").click();
         h.run_steps(3);
-        assert!(h.query_by_label("Alt text").is_some(), "unticking shows the alt text box");
+        assert!(h.query_by_label("Alt Text").is_some(), "unticking shows the alt text box");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("alt-button.png")).unwrap(); }
         assert!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[2].alt.is_empty(), "and nothing is stored until something is typed");
         // An alt text already on a button with text keeps the box showing, and ticking the choice clears it.
@@ -10953,11 +10901,11 @@ mod tests {
         h.state_mut().view.selected = Some((0, 3));
         h.run_steps(3);
         show(&mut h, 2);
-        assert!(h.query_by_label("Alt text").is_some(), "an alt text of its own shows the box");
+        assert!(h.query_by_label("Alt Text").is_some(), "an alt text of its own shows the box");
         h.get_by_label_contains("Use the button text").click();
         h.run_steps(3);
         assert!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[2].alt.is_empty(), "using the text clears the alt text, so it cannot override the label");
-        assert!(h.query_by_label("Alt text").is_none());
+        assert!(h.query_by_label("Alt Text").is_none());
         // A clickable shape with no text: it needs a name, so there is no choice to use text, and the box is called Label.
         show(&mut h, 3);
         assert!(h.query_by_label_contains("Use the button text").is_none() && h.query_by_label("Label").is_some(), "an icon-only button needs a label");
@@ -11233,7 +11181,7 @@ mod tests {
         let id = format!("obj-{}-", h.state().selected_object().unwrap().id);
         let slots = h.state().pano.views.keys().filter(|k| k.starts_with(&id)).count();
         assert!((1..=2).contains(&slots), "the canvas and the thumbnail each keep one rendered view, got {slots}");
-        h.get_by_label("Edit markers and hotspots…").click();
+        h.get_by_label("Edit Markers and Hotspots…").click();
         h.run_steps(3);
         assert!(h.state().pano.edit.is_some(), "Properties opens the editing mode");
     }
@@ -13728,9 +13676,9 @@ mod tests {
                     egui::Frame::new().fill(if ui.visuals().dark_mode { egui::Color32::from_gray(32) } else { egui::Color32::from_gray(244) }).inner_margin(8).show(ui, |ui| {
                         ui.set_min_height(880.0);
                         { ui.strong("Rows");
-                            panel::row(ui, "Heading font", "", |ui, cw| crate::font_store::font_menu(ui, "g-font", &mut st.font, cw));
+                            panel::row(ui, "Heading Font", "", |ui, cw| crate::font_store::font_menu(ui, "g-font", &mut st.font, cw));
                             panel::row(ui, "Menu", "", |ui, cw| { egui::ComboBox::from_id_salt("g-combo").width(cw).selected_text("Sidebar").show_ui(ui, |_| {}); });
-                            panel::row(ui, "Page title", "", |ui, cw| { let mut t = String::from("Welcome"); ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut t)); });
+                            panel::row(ui, "Page Title", "", |ui, cw| { let mut t = String::from("Welcome"); ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut t)); });
                             panel::row(ui, "Align", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::Button::new("A full-width button")); });
                             panel::number(ui, "Pass Mark", "", &mut st.pct, 0.0..=100.0, " %");
                             panel::number(ui, "Slides Viewed", "", &mut st.n, 1..=99, "");
@@ -13854,6 +13802,25 @@ mod tests {
         };
         shot("props-web-imagetext.png", &|a| add_kind(a, &|k| matches!(k, brainbend_doc::lesson::BlockKind::ImageText { .. })), &["Layout", "Accessibility"]);
         shot("props-web-items.png", &|a| add_kind(a, &|k| matches!(k, brainbend_doc::lesson::BlockKind::Items { .. })), &["Layout"]);
+    }
+
+    /// The media lesson's Properties panel for a slide, a shape and a picture (BRAINBEND_SHOT_DIR: props-media-*.png).
+    #[test]
+    fn shot_media_properties_panels() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let shot = |name: &str, prep: &dyn Fn(&mut App), open: &[&str]| {
+            let mut a = app();
+            a.one_section = false;
+            prep(&mut a);
+            let mut h = harness(a);
+            h.run_steps(8);
+            for g in open { if let Some(n) = h.query_all_by_label(g).last() { n.click(); h.run_steps(6); } }
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        };
+        shot("props-media-slide.png", &|a| { a.view.selected = None; }, &["Background", "Timeline", "Transition", "Navigation"]);
+        shot("props-media-shape.png", &|a| { a.insert_rect(); }, &["Fill and Line", "Size and Position", "Accessibility"]);
+        shot("props-media-text.png", &|a| { a.insert_text(); }, &["Text Formatting", "Accessibility"]);
     }
 
     #[test]
@@ -15565,13 +15532,13 @@ mod tests {
         a.view.selected = Some((0, 0));
         let mut h = harness(a);
         h.run_steps(5);
-        assert!(h.query_by_label("Read as").is_some() && h.query_by_label("Width").is_none(), "Settings starts open");
+        assert!(h.query_by_label_contains("To format part of the text").is_some() && h.query_by_label("Width").is_none(), "Settings starts open");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Read as").is_none(), "opening Size and Position closed Settings");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label_contains("To format part of the text").is_none(), "opening Size and Position closed Settings");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Read as").is_none(), "clicking the open bar closes it, and nothing else opens");
+        assert!(h.query_by_label("Width").is_none() && h.query_by_label_contains("To format part of the text").is_none(), "clicking the open bar closes it, and nothing else opens");
     }
 
     #[test]
@@ -15584,23 +15551,23 @@ mod tests {
         a.one_section = false;
         let mut h = harness(a);
         h.run_steps(5);
-        assert!(h.query_by_label("Read as").is_some(), "Settings starts open");
+        assert!(h.query_by_label_contains("To format part of the text").is_some(), "Settings starts open");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Read as").is_some(), "with the option off, opening one leaves the other open");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label_contains("To format part of the text").is_some(), "with the option off, opening one leaves the other open");
         h.get_by_label("Collapse all").click();
         h.run_steps(5);
-        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Read as").is_none(), "Collapse all closes every section");
+        assert!(h.query_by_label("Width").is_none() && h.query_by_label_contains("To format part of the text").is_none(), "Collapse all closes every section");
         h.get_by_label("Expand all").click();
         h.run_steps(5);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Read as").is_some(), "Expand all opens every section");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label_contains("To format part of the text").is_some(), "Expand all opens every section");
         h.state_mut().one_section = true;
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Read as").is_some(), "a click on an open bar still closes just that bar");
+        assert!(h.query_by_label("Width").is_none() && h.query_by_label_contains("To format part of the text").is_some(), "a click on an open bar still closes just that bar");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Read as").is_none(), "with the option on, opening one closes the rest");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label_contains("To format part of the text").is_none(), "with the option on, opening one closes the rest");
     }
 
     #[test]
@@ -15664,7 +15631,7 @@ mod tests {
         h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 0u8)), vec!["interactive-s".to_string()]));
         h.run_steps(8);
         let acts = |h: &egui_kittest::Harness<'_, App>| h.query_all_by_role(egui::accesskit::Role::ComboBox).find(|c| c.accesskit_node().value().as_deref().is_some_and(|v| matches!(v, "Nothing special" | "Check box" | "Dial"))).map(|c| c.rect().center());
-        assert!(h.query_by_label("Acts as").is_some(), "the bar opened");
+        assert!(h.query_by_label("Acts As").is_some(), "the bar opened");
         let found: Vec<_> = h.query_all_by_role(egui::accesskit::Role::ComboBox).map(|c| c.accesskit_node().value().map(|v| v.to_string())).collect();
         let at = acts(&h).unwrap_or_else(|| panic!("the Acts as drop-down is there: {found:?}"));
         h.query_all_by_role(egui::accesskit::Role::ComboBox).find(|c| c.rect().center() == at).unwrap().click();
@@ -15695,7 +15662,7 @@ mod tests {
         h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 0u8)), vec!["animation".to_string()]));
         h.run_steps(8);
         for label in ["Entrance", "Exit", "Emphasis", "Motion"] { assert!(h.query_by_label(label).is_some(), "{label} row"); }
-        h.get_by_label("Hidden when the slide starts").click();
+        h.get_by_label("Hidden When the Slide Starts").click();
         h.run_steps(3);
         assert!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].hidden, "hidden at the start, set in the panel");
         // The slide's transition, with nothing selected.
@@ -15748,18 +15715,18 @@ mod tests {
         open_bars(&h, 0, &["effects"]);
         h.run_steps(8);
         let obj = |h: &egui_kittest::Harness<'_, App>| h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].clone();
-        for label in ["Soft shadow", "Warm glow", "Mirror", "Use shadow", "Use glow", "Use reflection", "Use soft edges"] {
+        for label in ["Soft shadow", "Warm glow", "Mirror", "Use Shadow", "Use Glow", "Use Reflection", "Use Soft Edges"] {
             assert!(h.query_by_label(label).is_some(), "{label} is in the Effects bar");
         }
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("effects-bar.png")).unwrap(); }
         h.get_by_label("Soft shadow").click();
         h.run_steps(4);
         assert!(obj(&h).shadow.is_some() && obj(&h).glow.is_none(), "the preset turns on a shadow");
-        h.get_by_label("Use shadow").click();
+        h.get_by_label("Use Shadow").click();
         h.run_steps(4);
         assert!(obj(&h).shadow.is_none(), "the switch turns the shadow off again");
         // (Soft edges is further down the bar than a short window shows, so its switch is not clicked here.)
-        for switch in ["Use glow", "Use reflection"] {
+        for switch in ["Use Glow", "Use Reflection"] {
             h.get_by_label(switch).click();
             h.run_steps(4);
         }
@@ -17192,7 +17159,7 @@ mod tests {
         page(&mut h, "Player Settings", backstage::FilePage::Player);
         assert!(h.query_all_by_label_contains("Features").next().is_some(), "the player's tabs are on the page");
         page(&mut h, "Studio Settings", backstage::FilePage::Settings);
-        assert!(h.query_all_by_label_contains("Show the menu bar").next().is_some());
+        assert!(h.query_all_by_label_contains("Show the Menu Bar").next().is_some());
         page(&mut h, "Help", backstage::FilePage::Help);
         assert!(h.query_all_by_label_contains("Set up AI").next().is_some());
         // Back to the project.

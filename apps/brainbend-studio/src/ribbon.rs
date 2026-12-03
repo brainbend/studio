@@ -963,7 +963,8 @@ pub(super) fn quick_look(row: usize, accent: Rgba, theme: &[Rgba]) -> QuickLook 
 fn quick_styles(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
     let theme: Vec<Rgba> = ui.ctx().data(|d| d.get_temp(egui::Id::new("theme-colors"))).unwrap_or_default();
     let accents: Vec<Rgba> = if theme.len() >= 10 { theme[4..10].to_vec() } else { vec![Rgba(3, 83, 158, 255), Rgba(232, 119, 34, 255), Rgba(46, 139, 87, 255), Rgba(142, 68, 173, 255), Rgba(200, 50, 70, 255), Rgba(90, 100, 115, 255)] };
-    big_menu(ui, SHAPES, "Quick Styles", "Give the shape a ready-made fill, outline and shadow in the theme's colors", |ui| {
+    let tip = "Give the shape a ready-made fill, outline and shadow in the theme's colors";
+    let mut content = |ui: &mut egui::Ui| {
         ui.set_min_width(0.0);
         let labels = ["Outline", "Light fill", "Solid fill", "Intense"];
         egui::Grid::new("quick-styles").spacing([5.0, 5.0]).show(ui, |ui| {
@@ -990,7 +991,14 @@ fn quick_styles(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
                 ui.end_row();
             }
         });
-    });
+    };
+    // In a panel the button fills the control column like every other control; elsewhere it is a ribbon button.
+    if panel_compact(ui) {
+        let r = crate::panel::button(ui, "Quick Styles", tip);
+        egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| { ui.set_min_width(190.0); content(ui); });
+    } else {
+        big_menu(ui, SHAPES, "Quick Styles", tip, content);
+    }
 }
 
 fn drawing_group(ui: &mut egui::Ui, obj: &mut Object, enabled: bool, changed: &mut bool) {
@@ -1199,7 +1207,7 @@ pub(crate) fn bar_choices(ui: &mut egui::Ui, groups: &BarGroups, hidden: &mut Ve
         ui.label(egui::RichText::new(heading).weak().size(12.0));
         for (label, tip) in entries {
             let mut on = !hidden.iter().any(|h| h == label);
-            if ui.checkbox(&mut on, label).on_hover_text(tip).changed() {
+            if crate::panel::toggle(ui, &mut on, label, tip) {
                 if on { hidden.retain(|h| h != label); } else { hidden.push(label.clone()); }
             }
         }
@@ -1238,12 +1246,12 @@ pub(crate) struct SettingsDraft {
 /// The Studio Settings controls, in the window and on the File page.
 pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
         ui.label(egui::RichText::new("Windows and panels").strong());
-        ui.checkbox(&mut d.one, "Open one section at a time").on_hover_text("In the Properties panel, opening a section closes the one that was open. Turn it off to keep several open at once.");
-        ui.checkbox(&mut d.each_tab, "Open every slide in a new tab").on_hover_text("Otherwise a slide chosen in the slide list replaces the one in the tab. Double-click or middle-click a slide, or use its menu, to open it in a tab of its own.");
-    ui.checkbox(&mut d.insert_bar, "Show the insert bar").on_hover_text("The row above the slide with + Add and the objects you add most");
+        crate::panel::toggle(ui, &mut d.one, "Open One Section At a Time", "In the Properties panel, opening a section closes the one that was open. Turn it off to keep several open at once.");
+        crate::panel::toggle(ui, &mut d.each_tab, "Open Every Slide in a New Tab", "Otherwise a slide chosen in the slide list replaces the one in the tab. Double-click or middle-click a slide, or use its menu, to open it in a tab of its own.");
+    crate::panel::toggle(ui, &mut d.insert_bar, "Show the Insert Bar", "The row above the slide with + Add and the objects you add most");
         ui.collapsing("Objects on the insert bar", |ui| { ui.weak("Right-click the bar to do the same. Everything stays in the Insert menu and in command search."); insert_choices(ui, &mut d.hidden); });
         ui.collapsing("Buttons on a web lesson's bar", |ui| { ui.weak("Right-click the bar to do the same."); bar_choices(ui, &crate::lesson_view::lesson_bar_choices(), &mut d.hidden_blocks); });
-        ui.checkbox(&mut d.menu_bar, "Show the menu bar").on_hover_text("File, Edit, View, Window and Help along the top of the window");
+        crate::panel::toggle(ui, &mut d.menu_bar, "Show the Menu Bar", "File, Edit, View, Window and Help along the top of the window");
         ui.add_space(10.0);
         ui.label(egui::RichText::new("Where things are").strong());
         ui.weak("Drag a tab to move it: onto another group, to the edge of a group for a new row or column, to the left or top edge of the slide for a panel there, or out of the app for a window. Right-click a tab for the same moves from a menu.");
@@ -1259,23 +1267,23 @@ pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
         ui.add_space(2.0);
         ui.label("Bottom panel");
         ui.horizontal(|ui| {
-            ui.checkbox(&mut d.panels.timeline, "Timeline").on_hover_text("When things appear and move");
-            ui.checkbox(&mut d.panels.notes, "Slide Notes");
-            ui.checkbox(&mut d.panels.states, "States").on_hover_text("The looks of a button or object in each state");
+            crate::panel::toggle(ui, &mut d.panels.timeline, "Timeline", "When things appear and move");
+            crate::panel::toggle(ui, &mut d.panels.notes, "Slide Notes", "");
+            crate::panel::toggle(ui, &mut d.panels.states, "States", "The looks of a button or object in each state");
         });
         ui.label("Side panel");
         ui.horizontal(|ui| {
-            ui.checkbox(&mut d.panels.properties, "Properties").on_hover_text("The settings of the slide or object you pick");
-            ui.checkbox(&mut d.panels.triggers, "Triggers");
-            ui.checkbox(&mut d.panels.ai, "AI");
+            crate::panel::toggle(ui, &mut d.panels.properties, "Properties", "The settings of the slide or object you pick");
+            crate::panel::toggle(ui, &mut d.panels.triggers, "Triggers", "");
+            crate::panel::toggle(ui, &mut d.panels.ai, "AI", "");
         });
         ui.label("Slide");
         ui.horizontal(|ui| {
-            ui.checkbox(&mut d.panels.slides, "Slide List").on_hover_text("The slides of the scene, as thumbnails");
-            ui.checkbox(&mut d.panels.layers, "Slide Layers");
+            crate::panel::toggle(ui, &mut d.panels.slides, "Slide List", "The slides of the scene, as thumbnails");
+            crate::panel::toggle(ui, &mut d.panels.layers, "Slide Layers", "");
         });
         ui.label("Scene View and Overview");
-        ui.checkbox(&mut d.panels.project, "Project Settings").on_hover_text("The project's settings, beside the Scene View and the Overview");
+        crate::panel::toggle(ui, &mut d.panels.project, "Project Settings", "The project's settings, beside the Scene View and the Overview");
 }
 
 impl App {
@@ -1709,17 +1717,17 @@ impl App {
                 if !panel_mode(ui) {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        opts_changed |= ui.checkbox(&mut opts.header_row, "Header row").changed();
-                        opts_changed |= ui.checkbox(&mut opts.banded_rows, "Banded rows").changed();
-                        opts_changed |= ui.checkbox(&mut opts.first_column, "First column bold").changed();
+                        opts_changed |= crate::panel::toggle(ui, &mut opts.header_row, "Header Row", "");
+                        opts_changed |= crate::panel::toggle(ui, &mut opts.banded_rows, "Banded Rows", "");
+                        opts_changed |= crate::panel::toggle(ui, &mut opts.first_column, "First Column Bold", "");
                     });
                 }
             });
             // In the Properties panel the options go under the swatches, where there is room for their words.
             if panel_mode(ui) {
-                opts_changed |= ui.checkbox(&mut opts.header_row, "Header row").changed();
-                opts_changed |= ui.checkbox(&mut opts.banded_rows, "Banded rows").changed();
-                opts_changed |= ui.checkbox(&mut opts.first_column, "First column bold").changed();
+                opts_changed |= crate::panel::toggle(ui, &mut opts.header_row, "Header Row", "");
+                opts_changed |= crate::panel::toggle(ui, &mut opts.banded_rows, "Banded Rows", "");
+                opts_changed |= crate::panel::toggle(ui, &mut opts.first_column, "First Column Bold", "");
             }
         });
         // Rows and columns, merging and choosing cells: two menus rather than a row of word buttons.
@@ -1769,7 +1777,7 @@ impl App {
                 });
                 }
                 let line = Some(Stroke { color: self.border_color, width: self.border_width });
-                let menu = if panel_mode(ui) { let mut r = None; format_panel::row(ui, "Apply to", |ui, w| { fill_next(ui, w); r = Some(compact_widget(ui, SQUARE_BORDER, "Borders", true, false)); }); r.unwrap() } else { caret_button(ui, "Borders") };
+                let menu = if panel_mode(ui) { let mut r = None; format_panel::row(ui, "Apply To", |ui, w| { fill_next(ui, w); r = Some(compact_widget(ui, SQUARE_BORDER, "Borders", true, false)); }); r.unwrap() } else { caret_button(ui, "Borders") };
                 egui::Popup::from_toggle_button_response(&menu).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     use t::BorderSet::*;
                     for (label, set, ln) in [("All", All, line), ("Outside", Outside, line), ("Inside", Inside, line), ("Top", Top, line), ("Bottom", Bottom, line), ("Left", Left, line), ("Right", Right, line), ("No borders", All, None)] {
@@ -1806,13 +1814,13 @@ impl App {
                     if let Some(st) = obj.states.iter_mut().find(|s| s.name == name) {
                         pr(ui, "Shine", |ui, _| {
                             let mut on = st.shine.is_some();
-                            if ui.checkbox(&mut on, "").on_hover_text("A soft white gloss over the fill, bright at the top. Hover is usually stronger and Down reversed").changed() {
+                            if crate::panel::toggle(ui, &mut on, "", "A soft white gloss over the fill, bright at the top. Hover is usually stronger and Down reversed") {
                                 st.shine = on.then_some(brainbend_doc::Shine { alpha: 0.4, reverse: false });
                                 *changed = true;
                             }
                             if let Some(sh) = &mut st.shine {
                                 *changed |= ui.add(egui::Slider::new(&mut sh.alpha, 0.0..=1.0).show_value(false)).changed();
-                                *changed |= ui.checkbox(&mut sh.reverse, "reversed").changed();
+                                *changed |= crate::panel::toggle(ui, &mut sh.reverse, "Reversed", "");
                             }
                         });
                     }
@@ -1834,12 +1842,12 @@ impl App {
                     let m = &mut obj.media;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 14.0;
-                        *changed |= ui.checkbox(&mut m.autoplay, "Start automatically").on_hover_text("Plays when the object's turn on the timeline comes; otherwise the learner presses play").changed();
+                        *changed |= crate::panel::toggle(ui, &mut m.autoplay, "Start Automatically", "Plays when the object's turn on the timeline comes; otherwise the learner presses play");
                     });
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 14.0;
-                        *changed |= ui.checkbox(&mut m.looped, "Loop").changed();
-                        *changed |= ui.checkbox(&mut m.muted, "Muted").changed();
+                        *changed |= crate::panel::toggle(ui, &mut m.looped, "Loop", "");
+                        *changed |= crate::panel::toggle(ui, &mut m.muted, "Muted", "");
                     });
                     ui.horizontal(|ui| {
                         ui.label("Volume");
@@ -2503,7 +2511,7 @@ impl App {
 /// One effect in the Effects popup: a header with its on/off switch, and its controls underneath while it is on.
 /// Returns true when the switch or anything under it changed.
 fn effect_section(ui: &mut egui::Ui, title: &str, on: &mut bool, body: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
-    let mut changed = ui.checkbox(on, egui::RichText::new(title).strong()).changed();
+    let mut changed = crate::panel::toggle(ui, on, title, "");
     if *on {
         ui.indent(title, |ui| { changed |= body(ui); });
     }
@@ -2660,13 +2668,13 @@ fn effect_pane_in(ui: &mut egui::Ui, obj: &mut Object, pane: EffectPane, inline:
         EffectPane::Shadow => {
             let mut sh = obj.shadow.unwrap_or(Shadow { dx: 4.0, dy: 4.0, blur: 8.0, spread: 0.0, color: Rgba(0, 0, 0, 90) });
             let mut on = obj.shadow.is_some();
-            changed |= effect_section(ui, "Use shadow", &mut on, |ui| shadow_controls(ui, &mut sh));
+            changed |= effect_section(ui, "Use Shadow", &mut on, |ui| shadow_controls(ui, &mut sh));
             obj.shadow = if on { Some(sh) } else { None };
         }
         EffectPane::Glow => {
             let mut gl = obj.glow.unwrap_or(Glow { radius: 12.0, color: Rgba(255, 190, 40, 200) });
             let mut on = obj.glow.is_some();
-            changed |= effect_section(ui, "Use glow", &mut on, |ui| {
+            changed |= effect_section(ui, "Use Glow", &mut on, |ui| {
                 let mut c = false;
                 egui::Grid::new("glow-look").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     c |= effect_slider(ui, "Size", &mut gl.radius, 1.0..=100.0, " px");
@@ -2679,7 +2687,7 @@ fn effect_pane_in(ui: &mut egui::Ui, obj: &mut Object, pane: EffectPane, inline:
         EffectPane::Reflection => {
             let mut rf = obj.reflection.unwrap_or(Reflection { size: 0.5, opacity: 0.4, gap: 2.0 });
             let mut on = obj.reflection.is_some();
-            changed |= effect_section(ui, "Use reflection", &mut on, |ui| {
+            changed |= effect_section(ui, "Use Reflection", &mut on, |ui| {
                 let mut c = false;
                 egui::Grid::new("refl-look").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     c |= effect_percent(ui, "Size", &mut rf.size, 0.1);
@@ -2695,7 +2703,7 @@ fn effect_pane_in(ui: &mut egui::Ui, obj: &mut Object, pane: EffectPane, inline:
             let mut soft = obj.soft_edge;
             let was = soft > 0.0;
             let mut on = was;
-            changed |= effect_section(ui, "Use soft edges", &mut on, |ui| {
+            changed |= effect_section(ui, "Use Soft Edges", &mut on, |ui| {
                 let mut c = false;
                 if !was { soft = 10.0; c = true; }   // just switched on: start with a visible fade
                 egui::Grid::new("soft-look").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| { c |= effect_slider(ui, "Fade", &mut soft, 1.0..=100.0, " px"); });

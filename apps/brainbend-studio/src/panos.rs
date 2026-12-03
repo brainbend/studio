@@ -440,10 +440,10 @@ impl App {
             ui.add_space(6.0);
             if ui.radio(!pano.tour, "Free navigation").on_hover_text("The learner looks around and presses what they find").clicked() { pano.tour = false; }
             if ui.radio(pano.tour, "Guided tour").on_hover_text("The learner is taken from one item to the next, in the order of this list, and is shown how many they have seen").clicked() { pano.tour = true; }
-            ui.checkbox(&mut pano.progress, "Show progress indicator");
+            crate::panel::toggle(ui, &mut pano.progress, "Show Progress Indicator", "");
             ui.separator();
-            ui.checkbox(&mut pano.auto_rotate, "Turn slowly on its own").on_hover_text("Stops as soon as the learner drags it, and they can pause it with a button");
-            ui.checkbox(&mut pano.zoom, "Learner can zoom");
+            crate::panel::toggle(ui, &mut pano.auto_rotate, "Turn Slowly on Its Own", "Stops as soon as the learner drags it, and they can pause it with a button");
+            crate::panel::toggle(ui, &mut pano.zoom, "Learner Can Zoom", "");
             ui.separator();
             egui::ScrollArea::vertical().id_salt("pano-list").show(ui, |ui| {
                 for i in 0..pano.pins.len() {
@@ -541,11 +541,11 @@ impl App {
                         ui.selectable_value(&mut pano.rounded, true, "Rounded");
                     });
                     let mut hide = !pano.connector;
-                    if ui.checkbox(&mut hide, "Hide connector").changed() { pano.connector = !hide; }
+                    if crate::panel::toggle(ui, &mut hide, "Hide Connector", "") { pano.connector = !hide; }
                 });
                 section(ui, "pano-effects", "Effects", false, |ui| {
-                    ui.checkbox(&mut pano.pulse, "Pulse items if unvisited");
-                    ui.checkbox(&mut pano.reveal, "Reveal hotspots").on_hover_text("Hotspots are shaded all the time. Off: they show only under the pointer, and a guided tour gives a hint");
+                    crate::panel::toggle(ui, &mut pano.pulse, "Pulse Items If Unvisited", "");
+                    crate::panel::toggle(ui, &mut pano.reveal, "Reveal Hotspots", "Hotspots are shaded all the time. Off: they show only under the pointer, and a guided tour gives a hint");
                 });
                 section(ui, "pano-view", "View", false, |ui| {
                     if ui.button("Set initial view").on_hover_text("The learner starts by looking at what is on the canvas now").clicked() { cmd = Some(Cmd::SetInitialView); }

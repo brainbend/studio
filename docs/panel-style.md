@@ -14,7 +14,7 @@ The aim is two things at once: panels that look good, and panels that are organi
 
 ## 2. Words
 
-- **Title Case for labels:** group names, row labels, switch labels, button labels, picker names and sub-headings capitalize the larger words and leave the small ones (a, an, the, and, or, of, in, on, to, for, with, as) lower case: "Pass Mark", "Table of Contents", "Show a Title Banner", "Learners Can Skip Questions From the Menu". The first and last word are always capitalized.
+- **Title Case for labels:** group names, row labels, switch labels, button labels, picker names and sub-headings capitalize the larger words and leave the small ones (a, an, the, and, or, of, in, on, to, for, with, as, at, by) lower case: "Pass Mark", "Table of Contents", "Show a Title Banner", "Learners Can Skip Questions From the Menu". The first and last word are always capitalized.
 - **Sentence case for everything that is read as a sentence:** notes, hover tips, and the values in a drop-down ("Horizontal bar").
 - Labels are nouns or short noun phrases: "Heading Font". A switch says what is on: "Show Menu".
 - No trailing punctuation on labels. Units are shown in the control ("80 %"), not in the label.
