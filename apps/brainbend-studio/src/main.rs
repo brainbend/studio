@@ -3659,22 +3659,23 @@ impl App {
         let n_cols = cells.iter().map(|c| c.2).fold(0.0f32, f32::max) + 1.0;
         // Icons and Text draw the same flow with small nodes (the row of the plain list) in place of thumbnails.
         let compact = mode != list_view::ListMode::Large;
-        let tw = fit.map(|w| ((w + 14.0) / n_cols - 22.0).clamp(if compact { 60.0 } else { 40.0 }, if compact { 170.0 } else { 130.0 })).unwrap_or(tw);
+        let tw = fit.map(|w| ((w + 14.0) / n_cols - 22.0).clamp(if compact { 116.0 } else { 72.0 }, if compact { 190.0 } else { 130.0 })).unwrap_or(tw);
         let (sw, sh) = {
             let p = self.project.as_ref().unwrap();
             let f = &p.slide(cells[0].0);
             (f.width, f.height)
         };
-        let node_h = mode.row_height();
+        // A name wraps onto two lines under a thumbnail and inside a small node, so enough of it shows to tell the slides apart.
+        let node_h = 40.0;
         let th = if compact { node_h - 8.0 - 18.0 } else { tw * sh / sw };
-        let (cw, ch) = (tw + 8.0 + 14.0, if compact { node_h + 22.0 } else { th + 8.0 + 18.0 + 24.0 });
+        let (cw, ch) = (tw + 8.0 + 14.0, if compact { node_h + 22.0 } else { th + 8.0 + 32.0 + 22.0 });
         let cols = cells.iter().map(|c| c.2).fold(0.0f32, f32::max) + 1.0;
         let rows = cells.iter().map(|c| c.1).max().unwrap_or(0) + 1;
         // The last column has no trailing gap, so the flow is centred on what is actually drawn.
         let flow_w = cols * cw - 14.0;
         let (outer, _) = ui.allocate_exact_size(egui::vec2(flow_w.max(fit.unwrap_or(0.0)), rows as f32 * ch), egui::Sense::hover());
         let rect = egui::Rect::from_min_size(outer.min + egui::vec2((outer.width() - flow_w) / 2.0, 0.0), egui::vec2(flow_w, outer.height()));
-        let cell_rect = |row: usize, col: f32| egui::Rect::from_min_size(rect.min + egui::vec2(col * cw, row as f32 * ch), egui::vec2(tw + 8.0, if compact { node_h } else { th + 8.0 + 18.0 }));
+        let cell_rect = |row: usize, col: f32| egui::Rect::from_min_size(rect.min + egui::vec2(col * cw, row as f32 * ch), egui::vec2(tw + 8.0, if compact { node_h } else { th + 8.0 + 32.0 }));
         let mut by_slide: HashMap<usize, egui::Rect> = HashMap::new();
         for &(i, row, col) in &cells { by_slide.insert(i, cell_rect(row, col)); }
         let stroke = egui::Stroke::new(1.5, ui.visuals().text_color().gamma_multiply(0.55));
@@ -3729,9 +3730,23 @@ impl App {
                     }
                     let sl = self.project.as_ref().unwrap().slide(i);
                     let icon = match &sl.kind { SlideKind::Normal => ribbon::FRAME, SlideKind::Question(_) => ribbon::QUESTION, SlideKind::Results => ribbon::CHECK };
-                    let spec = list_view::RowSpec { icon, title: &name, detail: "", number: Some(format!("{}.{}", si + 1, numbers.get(&i).copied().unwrap_or(0))), depth: 0, selected: marked, bold: false, caret: None };
-                    let resp = list_view::row(ui, mode, &spec, &mut |_, _| {}).resp;
-                    resp.on_hover_text(name)
+                    let (nr, resp) = ui.allocate_exact_size(egui::vec2(tw + 8.0, node_h), egui::Sense::click_and_drag());
+                    let painter = ui.painter_at(nr);
+                    if marked { painter.rect_filled(nr, 4.0, ribbon::ACCENT); } else if resp.hovered() { painter.rect_filled(nr, 4.0, ui.visuals().text_color().gamma_multiply(0.08)); }
+                    let fg = if marked { egui::Color32::WHITE } else { ui.visuals().text_color() };
+                    let mut x = nr.left() + 6.0;
+                    if mode == list_view::ListMode::Icon {
+                        painter.text(egui::pos2(x + 8.0, nr.center().y), egui::Align2::CENTER_CENTER, ribbon::icon_str(icon), ribbon::icon_font(icon, 16.0), fg);
+                        x += 24.0;
+                    }
+                    // (room is kept at the right for the jump marker when there is one)
+                    let right = nr.right() - 6.0 - if chips.iter().any(|c| c.0 == i) { 20.0 } else { 0.0 };
+                    let mut job = egui::text::LayoutJob::simple(name.clone(), egui::FontId::proportional(12.5), fg, (right - x).max(20.0));
+                    job.wrap.max_rows = 2;
+                    let g = painter.layout_job(job);
+                    painter.galley(egui::pos2(x, nr.center().y - g.size().y / 2.0), g, fg);
+                    // (a narrow node has room for the name, not the number; the number is in the tip)
+                    resp.on_hover_text(format!("{}.{}  {}", si + 1, numbers.get(&i).copied().unwrap_or(0), name))
                 } else {
                     self.slide_thumbnail(ui, ctx, i, tw, marked)
                 };
@@ -3783,7 +3798,9 @@ impl App {
                     }
                 } else {
                     let p = self.project.as_ref().unwrap();
-                    let l = ui.add(egui::Label::new(egui::RichText::new(format!("{}.{} {}", si + 1, n, p.slide(i).name)).size(11.5)).truncate().sense(egui::Sense::click()));
+                    let mut job = egui::text::LayoutJob::simple(format!("{}.{} {}", si + 1, n, p.slide(i).name), egui::FontId::proportional(11.5), ui.visuals().text_color(), tw + 8.0);
+                    job.wrap.max_rows = 2;
+                    let l = ui.add(egui::Label::new(job).sense(egui::Sense::click()));
                     if l.double_clicked() { start_slide_rename = Some(i); }
                 }
             });
@@ -13939,6 +13956,7 @@ mod tests {
             for _ in 0..4 { a.add_slide(SlideKind::Normal); }
             let id = |a: &App, i: usize| a.project.as_ref().unwrap().slide(i).id.clone();
             let mk = |n: &str, to: String| brainbend_doc::Trigger { id: n.into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::JumpToSlide(to) };
+            for (k, n) in ["01 • Echoes of Tomorrow", "09 • The kingdoms above the clouds", "11 • Power without an anchor", "19 • Before the final tomorrow", "20 • An unexpected ally"].iter().enumerate() { a.project.as_mut().unwrap().slide_mut(k).name = n.to_string(); }
             let (s1, s2, s3, s4) = (id(&a, 1), id(&a, 2), id(&a, 3), id(&a, 4));
             a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j1", s1));
             a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j2", s2));
