@@ -77,6 +77,21 @@ impl App {
         self.web_place(WebTab::Section(id));
     }
 
+    /// Show section `si` in a tab of its own (the one it has, if it has one), leaving the tab that is showing as it was.
+    pub(super) fn web_show_section_in_new_tab(&mut self, si: usize) {
+        let ids = self.web_section_ids();
+        let Some(id) = ids.get(si).cloned() else { return };
+        self.sec = si;
+        self.blk = None;
+        self.toc_pick = TocPick::Nothing;
+        let tab = WebTab::Section(id);
+        if self.web_tabs.is_empty() { self.web_tabs.push(WebTab::Toc); }
+        match self.web_tabs.iter().position(|t| *t == tab) {
+            Some(k) => self.web_active = k,
+            None => { self.web_tabs.push(tab); self.web_active = self.web_tabs.len() - 1; }
+        }
+    }
+
     /// Show the cover in a tab, the same way.
     pub(super) fn web_show_cover(&mut self) {
         self.blk = None;

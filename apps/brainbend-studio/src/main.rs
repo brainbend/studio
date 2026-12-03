@@ -2266,9 +2266,10 @@ impl App {
             self.spell = Some(st);
             if let Some((slide, object, block)) = spell_jump {
                 if web_check {
-                    self.sec = slide;
+                    self.web_show_section_in_new_tab(slide);
                     self.blk = block;
                 } else {
+                    self.new_tab_request = true;
                     self.view.slide = slide;
                     self.view.layer = object.map(|o| o.0).unwrap_or(0);
                     self.view.selected = object;
@@ -2277,9 +2278,10 @@ impl App {
             }
             if let Some(at) = jump {
                 if web_check {
-                    self.sec = at.slide;
+                    self.web_show_section_in_new_tab(at.slide);
                     self.blk = at.object.map(|o| o.0);
                 } else {
+                    self.new_tab_request = true;
                     self.view.slide = at.slide;
                     self.view.layer = at.object.map(|o| o.0).unwrap_or(0);
                     self.view.selected = at.object;
@@ -12250,6 +12252,31 @@ mod tests {
         h.get_by_label("Replace All").click();
         h.run_steps(3);
         assert_eq!(text(&h), "Safety second. Safety always.");
+    }
+
+    #[test]
+    fn gui_project_check_go_to_opens_a_new_tab() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        {
+            let p = a.project.as_mut().unwrap();
+            let mut second = p.slides[0].clone();
+            second.id = "second".into();
+            let mut q = Question::new_dropdowns();
+            q.prompt.clear();
+            second.kind = SlideKind::Question(q);
+            p.slides.push(second);
+        }
+        a.check_results = a.project.as_ref().map(|p| p.check());
+        let mut h = harness(a);
+        h.run_steps(4);
+        let before = h.state().tabs.len();
+        let first = h.state().active_tab;
+        h.query_all_by_label("Go To").next().expect("a Go To button").click();
+        h.run_steps(4);
+        assert_eq!(h.state().tabs.len(), before + 1, "the problem's slide opens in a tab of its own");
+        assert_eq!(h.state().view.slide, 1);
+        assert_ne!(h.state().active_tab, first);
     }
 
     #[test]
