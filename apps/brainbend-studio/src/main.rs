@@ -14347,6 +14347,24 @@ mod tests {
     }
 
     #[test]
+    fn the_scorm_page_of_publish_shows_the_completion_rules_and_a_button_to_edit_them() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.file_view = false;
+        a.project.as_mut().unwrap().completion = Some(brainbend_doc::CompletionRules { all_viewed: true, quiz_passed: true, ..Default::default() });
+        a.open_file_page(backstage::FilePage::Publish);
+        a.publish_page = publish_dialog::PublishPage::OtherLms;
+        let mut h = harness(a);
+        h.run_steps(8);
+        assert!(h.query_by_label_contains("All Slides Viewed and Quiz Passed").is_some(), "the rules are told in words");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("publish-scorm.png")).unwrap(); }
+        h.get_by_label("Edit Completion Rules…").click();
+        h.run_steps(6);
+        assert!(!h.state().file_view, "back to the project");
+        assert!(h.state().scene_view, "on the page that holds Project Settings");
+    }
+
+    #[test]
     fn gui_project_settings_have_a_completion_group_in_both_lesson_types() {
         use egui_kittest::kittest::Queryable;
         // A media lesson: nothing is set at first, and ticking a condition sets the rules.

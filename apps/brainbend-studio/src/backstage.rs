@@ -528,6 +528,21 @@ mod tests {
     }
 }
 
+/// What the lesson completes on, as a sentence: the author's rules, or the ones it uses when none were chosen.
+pub(crate) fn completion_summary(p: &Project) -> String {
+    use brainbend_doc::CompletionRules;
+    let web = p.is_web();
+    let has_questions = if web {
+        p.lesson.as_ref().is_some_and(|l| l.sections.iter().any(|s| s.blocks.iter().any(|b| matches!(b.kind, brainbend_doc::lesson::BlockKind::KnowledgeCheck(_)))))
+    } else {
+        p.slides.iter().any(|s| matches!(s.kind, SlideKind::Question(_)))
+    };
+    let rules = p.completion.clone().unwrap_or_else(|| {
+        if web { p.lesson.as_ref().map(|l| CompletionRules::from_web(l.completion)).unwrap_or_default() } else { CompletionRules::default_for(has_questions) }
+    });
+    rules.summary(if web { "Sections" } else { "Slides" })
+}
+
 /// The Completion group of Project Settings, the same in a media lesson and a web lesson: what has to happen for the lesson to count as complete.
 pub(crate) fn completion_group(ui: &mut egui::Ui, p: &mut Project, changed: &mut bool) {
     use brainbend_doc::CompletionRules;

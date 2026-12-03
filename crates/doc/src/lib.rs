@@ -2049,6 +2049,19 @@ impl CompletionRules {
     pub fn count(&self) -> usize {
         self.all_viewed as usize + self.viewed_count.is_some() as usize + self.quiz_completed as usize + self.quiz_passed as usize
     }
+    /// The rules in words, for a page that shows them without the switches: "All Slides Viewed and Quiz Passed". `units` is "Slides" or "Sections".
+    pub fn summary(&self, units: &str) -> String {
+        let mut parts: Vec<String> = vec![];
+        if self.all_viewed { parts.push(format!("All {units} Viewed")); }
+        if let Some(n) = self.viewed_count { parts.push(format!("At Least {n} {units} Viewed")); }
+        if self.quiz_completed { parts.push("Quiz Completed".into()); }
+        if self.quiz_passed { parts.push("Quiz Passed".into()); }
+        match parts.len() {
+            0 => "No conditions: the lesson completes as soon as it opens".into(),
+            1 => parts.remove(0),
+            _ => parts.join(if self.any { " or " } else { " and " }),
+        }
+    }
     /// The rules a web lesson's older three-way choice stands for.
     pub fn from_web(c: lesson::Completion) -> Self {
         match c {

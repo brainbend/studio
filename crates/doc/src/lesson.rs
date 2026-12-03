@@ -752,4 +752,13 @@ mod tests {
         for t in k.texts_mut() { t.push('!'); }
         assert_eq!(k.texts(), vec!["A!".to_string(), "b!".to_string()]);
     }
+
+    #[test]
+    fn the_completion_rules_read_as_a_sentence() {
+        use crate::CompletionRules;
+        assert_eq!(CompletionRules { quiz_passed: true, ..Default::default() }.summary("Slides"), "Quiz Passed");
+        assert_eq!(CompletionRules { all_viewed: true, quiz_passed: true, ..Default::default() }.summary("Sections"), "All Sections Viewed and Quiz Passed");
+        assert_eq!(CompletionRules { viewed_count: Some(3), quiz_completed: true, any: true, ..Default::default() }.summary("Slides"), "At Least 3 Slides Viewed or Quiz Completed");
+        assert!(CompletionRules::default().summary("Slides").starts_with("No conditions"));
+    }
 }

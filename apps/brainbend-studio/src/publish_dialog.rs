@@ -143,6 +143,7 @@ impl App {
             Some(r) => r,
             None => { let r = brainbend_publish_html::fonts_report(p); ctx.data_mut(|d| d.insert_temp(fonts_id, r.clone())); r }
         };
+        let completion = crate::backstage::completion_summary(p);
         let (mut go, mut cancel) = (false, false);
         ui.heading("Publish");
         ui.add_space(8.0);
@@ -182,6 +183,13 @@ impl App {
                         let cur = if lms == Lms::Scorm12 { 0 } else { 1 };
                         if let Some(i) = panel::choice(ui, &["SCORM 1.2", "SCORM 2004"], cur) { lms = if i == 0 { Lms::Scorm12 } else { Lms::Scorm2004 }; }
                         panel::note(ui, "SCORM 1.2 works in most LMSs, including Canvas. SCORM 2004 is the 4th Edition.");
+                        ui.add_space(12.0);
+                        // The rules live in Project Settings; they are shown here because they are what the LMS is told.
+                        panel::subhead(ui, "Completion");
+                        panel::note(ui, &format!("The LMS marks the lesson complete when: {completion}."));
+                        if panel::button(ui, "Edit Completion Rules…", "Opens Project Settings, where the rules are chosen").clicked() {
+                            ctx.data_mut(|d| d.insert_temp(egui::Id::new("publish-edit-completion"), true));
+                        }
                         ui.add_space(12.0);
                     }
                     if matches!(page, PublishPage::Pdf | PublishPage::Print | PublishPage::Word) {
@@ -299,6 +307,17 @@ impl App {
 
     /// What the page decided: publish to the destination (when the button was pressed).
     fn publish_finish(&mut self, ctx: &egui::Context, out: PublishOutcome) {
+        // "Edit Completion Rules…": back to the project, on the page that holds Project Settings.
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("publish-edit-completion"))).unwrap_or(false) {
+            self.file_view = false;
+            self.set_panel_shown(P_PROJECT, true);
+            if self.is_web_lesson() {
+                if let Some(i) = self.web_tabs.iter().position(|t| matches!(t, crate::web_tabs::WebTab::Toc)) { self.web_active = i; }
+            } else {
+                self.scene_view = true;
+            }
+            self.status = "Project Settings: the Completion group holds the rules".into();
+        }
         if out.go { ctx.data_mut(|d| d.remove_temp::<brainbend_publish_html::FontsReport>(out.fonts_id)); }
         if out.go { self.publish_run(out.page, out.lms); }
     }
