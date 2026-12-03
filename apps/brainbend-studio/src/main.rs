@@ -2189,47 +2189,67 @@ impl App {
             let mut add: Option<String> = None;
             let mut ignore: Option<String> = None;
             crate::dock_tool(ui, "Project Check", &mut open, |ui| {
+                let errors = issues.iter().filter(|i| i.severity == brainbend_doc::check::Severity::Error).count();
+                let warnings = issues.len() - errors;
                 if issues.is_empty() && found.is_empty() {
                     ui.label("No problems found.");
                 } else {
-                    let errors = issues.iter().filter(|i| i.severity == brainbend_doc::check::Severity::Error).count();
-                    ui.label(format!("{} problem(s): {} error(s), {} warning(s), {} possible misspelling(s)", issues.len() + found.len(), errors, issues.len() - errors, found.len()));
-                    ui.separator();
-                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                        for i in &issues {
+                    ui.label(format!("{} problem(s)", issues.len() + found.len()));
+                    // The counts, each in its own color, so what needs fixing first is plain.
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(egui::Color32::from_rgb(220, 70, 60), format!("{errors} error(s)"));
+                        ui.colored_label(egui::Color32::from_rgb(220, 170, 40), format!("{warnings} warning(s)"));
+                        ui.colored_label(egui::Color32::from_rgb(90, 150, 230), format!("{} misspelled", found.len()));
+                    });
+                }
+                if crate::panel::button(ui, "Run Again", "Check the project again").clicked() {
+                    self.check_results = self.project.as_ref().map(|p| p.check());
+                }
+                if issues.is_empty() && found.is_empty() { return; }
+                ui.add_space(4.0);
+                let card = |ui: &mut egui::Ui, tint: egui::Color32, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    egui::Frame::new().fill(tint.gamma_multiply(0.10)).stroke(egui::Stroke::new(1.0, tint.gamma_multiply(0.35))).corner_radius(4).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        add(ui);
+                    });
+                    ui.add_space(4.0);
+                };
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    for i in &issues {
+                        let col = match i.severity {
+                            brainbend_doc::check::Severity::Error => egui::Color32::from_rgb(220, 70, 60),
+                            brainbend_doc::check::Severity::Warning => egui::Color32::from_rgb(220, 170, 40),
+                        };
+                        let tag = if i.severity == brainbend_doc::check::Severity::Error { "Error" } else { "Warning" };
+                        card(ui, col, &mut |ui| {
+                            ui.colored_label(col, egui::RichText::new(if web_check { tag.to_string() } else { format!("{tag}  ·  Slide {}", i.at.slide + 1) }).strong());
+                            ui.add(egui::Label::new(&i.message).wrap());
+                            if ui.small_button("Go To").clicked() { jump = Some(i.at.clone()); }
+                        });
+                    }
+                    for m in &found {
+                        let col = egui::Color32::from_rgb(90, 150, 230);
+                        card(ui, col, &mut |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                let (tag, col) = match i.severity {
-                                    brainbend_doc::check::Severity::Error => ("Error", egui::Color32::from_rgb(220, 70, 60)),
-                                    brainbend_doc::check::Severity::Warning => ("Warning", egui::Color32::from_rgb(220, 170, 40)),
-                                };
-                                ui.colored_label(col, tag);
-                                if web_check { ui.label(&i.message); } else { ui.label(format!("Slide {}: {}", i.at.slide + 1, i.message)); }
-                                if ui.small_button("Go To").clicked() { jump = Some(i.at.clone()); }
-                            });
-                        }
-                        for m in &found {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.colored_label(egui::Color32::from_rgb(90, 150, 230), "Spelling");
+                                ui.colored_label(col, egui::RichText::new("Spelling").strong());
                                 ui.strong(&m.word);
-                                ui.label(format!("{} {}: {}", if web_check { "Section" } else { "Slide" }, m.slide + 1, m.context));
                             });
+                            ui.add(egui::Label::new(egui::RichText::new(format!("{} {}: {}", if web_check { "Section" } else { "Slide" }, m.slide + 1, m.context)).weak()).wrap());
                             let sugg = st.suggestions.entry(m.word.clone()).or_insert_with(|| brainbend_spell::suggest(&m.word)).clone();
                             ui.horizontal_wrapped(|ui| {
                                 for s in &sugg { if ui.small_button(s).on_hover_text("Change this word here").clicked() { change = Some((m.clone(), s.clone())); } }
                                 if sugg.is_empty() { ui.weak("No suggestions"); }
+                            });
+                            ui.horizontal_wrapped(|ui| {
                                 if ui.small_button("Go To").clicked() {
                                     spell_jump = Some((m.slide, if let brainbend_doc::find::Place::Object(l, o) = m.place { Some((l, o)) } else { None }, if let brainbend_doc::find::Place::Block(b) = m.place { Some(b) } else { None }));
                                 }
                                 if ui.small_button("Ignore").clicked() { ignore = Some(m.word.to_lowercase()); }
                                 if ui.small_button("Add to Dictionary").on_hover_text("Saved with the project").clicked() { add = Some(m.word.to_lowercase()); }
                             });
-                            ui.add_space(4.0);
-                        }
-                    });
-                }
-                if ui.button("Run Again").clicked() {
-                    self.check_results = self.project.as_ref().map(|p| p.check());
-                }
+                        });
+                    }
+                });
             });
             if let Some((m, to)) = change {
                 self.snapshot();
@@ -10346,6 +10366,10 @@ mod tests {
         h.state_mut().open_spelling();
         h.run_steps(3);
         shot(&mut h, "5m3-spelling.png");
+        if let SlideKind::Question(q) = &mut h.state_mut().project.as_mut().unwrap().slides[1].kind { q.prompt.clear(); }
+        h.state_mut().open_spelling();
+        h.run_steps(3);
+        shot(&mut h, "5m3b-check-mixed.png");
         h.state_mut().spell = None;
         h.state_mut().project.as_mut().unwrap().slides[0].layers[0].objects[0].text = "Safty first, teh plan".into();
         h.state_mut().view.editing = Some((0, 0));
