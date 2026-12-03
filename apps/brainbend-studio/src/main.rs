@@ -14767,6 +14767,10 @@ mod tests {
         h.run_steps(6);
         assert!(!h.state().file_view, "back to the project");
         assert!(h.state().scene_view, "on the page that holds Project Settings");
+        h.run_steps(6);
+        let open: Vec<String> = h.ctx.data(|d| d.get_temp(egui::Id::new(("format-bar-open", 10u8)))).unwrap_or_default();
+        assert_eq!(open, vec!["completion".to_string()], "the Completion group is the one open");
+        assert!(h.query_by_label("Quiz Passed").is_some(), "its rules show");
     }
 
     #[test]

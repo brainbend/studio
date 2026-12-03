@@ -311,6 +311,8 @@ impl App {
         if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("publish-edit-completion"))).unwrap_or(false) {
             self.file_view = false;
             self.set_panel_shown(P_PROJECT, true);
+            // The Completion group of Project Settings is the one open when it arrives.
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 10u8)), vec!["completion".to_string()]));
             if self.is_web_lesson() {
                 if let Some(i) = self.web_tabs.iter().position(|t| matches!(t, crate::web_tabs::WebTab::Toc)) { self.web_active = i; }
             } else {
