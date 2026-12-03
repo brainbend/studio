@@ -7401,6 +7401,16 @@ fn value_editor(ui: &mut egui::Ui, v: &mut Value) -> bool {
     }
 }
 
+/// `value_editor` filling the width it is given, as the other fields of a trigger card do.
+fn value_editor_fill(ui: &mut egui::Ui, v: &mut Value) -> bool {
+    let w = ui.available_width().max(40.0);
+    match v {
+        Value::Bool(_) => value_editor(ui, v),
+        Value::Num(n) => ui.add_sized([w, panel::ROW_H], egui::DragValue::new(n).speed(0.1)).changed(),
+        Value::Text(t) => ui.add_sized([w, panel::ROW_H], egui::TextEdit::singleline(t)).changed(),
+    }
+}
+
 /// The 360° images of a slide with their annotations (object id, name, [(annotation id, label)]).
 type PanoList = Vec<(String, String, Vec<(String, String)>)>;
 
@@ -7643,7 +7653,7 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                     line(ui, "", &mut |ui, _| {
                         if pick_var(ui, (i, "var"), variable, &var_list) { *value = default_value(vars, variable); changed = true; }
                     });
-                    line(ui, "To", &mut |ui, cw| { ui.scope(|ui| { ui.set_max_width(cw); changed |= value_editor(ui, value); }); });
+                    line(ui, "To", &mut |ui, cw| { ui.scope(|ui| { ui.set_max_width(cw); changed |= value_editor_fill(ui, value); }); });
                 }
                 Action::SetObjectState { object, state } => {
                     line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "obj"), object, &objects); });
@@ -7657,7 +7667,7 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                         ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-aop"), opw, op.label(), |ui| {
                             for o in AdjustOp::ALL { if ui.selectable_label(*op == o, o.label()).clicked() { *op = o; changed = true; } }
                         });
-                        ui.scope(|ui| { ui.set_max_width((cw - opw - 6.0).max(40.0)); changed |= value_editor(ui, value); });
+                        ui.scope(|ui| { ui.set_max_width((cw - opw - ui.spacing().item_spacing.x).max(40.0)); changed |= value_editor_fill(ui, value); });
                     });
                 }
                 Action::OpenUrl(u) => line(ui, "", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(u).hint_text("https://")).changed(); }),
@@ -7704,7 +7714,7 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                             if ui.selectable_label(c.cmp == o, l).clicked() { c.cmp = o; changed = true; }
                         }
                     });
-                    ui.scope(|ui| { ui.set_max_width((cw - opw - 6.0 - 30.0).max(40.0)); changed |= value_editor(ui, &mut c.value); });
+                    ui.scope(|ui| { ui.set_max_width((cw - opw - 30.0 - ui.spacing().item_spacing.x * 2.0).max(40.0)); changed |= value_editor_fill(ui, &mut c.value); });
                     if panel::tool_button(ui, '\u{e4f6}', "Remove Condition", true).clicked() { drop_cond = Some(ci); }
                 });
             }
@@ -14233,6 +14243,41 @@ mod tests {
                 h.run_steps(8);
                 h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("lists-branch-{shape}-{name}.png"))).unwrap();
             }
+        }
+    }
+
+    /// The trigger cards of every kind of action, in the Triggers tab at its usual width (BRAINBEND_SHOT_DIR: triggers-actions-*.png).
+    #[test]
+    fn shot_trigger_cards_for_each_action() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let groups: Vec<(&str, Vec<fn(&str, &str, &str) -> Action>)> = vec![
+            ("a", vec![|_, _, _| Action::SetVariable { variable: "score".into(), value: brainbend_doc::Value::Num(10.0) }, |_, _, _| Action::AdjustVariable { variable: "score".into(), op: AdjustOp::Add, value: brainbend_doc::Value::Num(5.0) }, |o, _, _| Action::SetObjectState { object: o.into(), state: "Hover".into() }, |_, _, _| Action::ShowLayer("none".into()), |_, _, _| Action::HideLayer("none".into())]),
+            ("b", vec![|_, _, _| Action::RunJavaScript("alert(1)".into()), |_, s, _| Action::JumpToSlide(s.into()), |_, _, _| Action::SeekTimeline { target: String::new(), ms: 2500 }, |_, _, _| Action::OpenUrl("https://example.com".into()), |o, _, _| Action::PlayAnimation(o.into())]),
+            ("c", vec![|o, _, _| Action::PlayMedia(o.into()), |o, _, _| Action::PauseMedia(o.into()), |o, _, _| Action::StopMedia(o.into()), |o, _, _| Action::ShowObject(o.into()), |o, _, _| Action::HideObject(o.into()), |_, _, _| Action::NextSlide, |_, _, _| Action::PreviousSlide, |_, _, _| Action::CompleteCourse, |_, _, _| Action::ExitCourse, |_, _, _| Action::RestartCourse, |_, _, _| Action::Unsupported("Imported action".into())]),
+        ];
+        for (name, makers) in groups {
+            let mut a = app();
+            a.add_slide(SlideKind::Normal);
+            a.view.slide = 0;
+            a.insert_rect();
+            a.insert_ellipse();
+            let (rect, other) = { let ob = &a.project.as_ref().unwrap().slides[0].layers[0].objects; (ob[0].id.clone(), ob[1].id.clone()) };
+            let second = a.project.as_ref().unwrap().slides[1].id.clone();
+            a.project.as_mut().unwrap().variables.push(brainbend_doc::Variable { id: "score".into(), name: "score".into(), initial: brainbend_doc::Value::Num(0.0), built_in: false });
+            let slide = &mut a.project.as_mut().unwrap().slides[0];
+            for (k, mk) in makers.iter().enumerate() {
+                slide.triggers.push(Trigger { id: format!("t{k}"), owner: Owner::Object(rect.clone()), event: Event::Click, action: mk(&other, &second, ""), conditions: vec![] });
+            }
+            a.view.selected = Some((0, 0));
+            a.right_tab = 1;
+            // Tall, so every card of the group shows.
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 2300.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+            install_fonts(&h.ctx);
+            install_theme(&h.ctx);
+            h.run_steps(2);
+            *h.state_mut() = a;
+            h.run_steps(5);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("triggers-actions-{name}.png"))).unwrap();
         }
     }
 
