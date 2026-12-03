@@ -447,7 +447,7 @@ impl App {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             if ui.add_enabled(!checking, egui::Button::new("Check for updates")).clicked() { self.updater.start(ui.ctx()); }
-            if ui.checkbox(&mut self.updater.on_launch, "Check when BrainBend Studio starts").changed() { self.updater.save(); }
+            if crate::panel::toggle(ui, &mut self.updater.on_launch, "Check When BrainBend Studio Starts", "") { self.updater.save(); }
         });
         ui.add_space(6.0);
         if open.is_some() { self.updater.dialog_open = true; }

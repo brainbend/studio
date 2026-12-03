@@ -170,91 +170,87 @@ impl App {
                         ui.weak("This option is not available in this version of BrainBend Studio.");
                         return;
                     }
+                    use crate::panel;
+                    let range_options = |ui: &mut egui::Ui, range: &mut HandoutRange| {
+                        let opts = [(HandoutRange::All, format!("All slides ({})", counts.0)), (HandoutRange::Scene, format!("The current scene ({})", counts.1)), (HandoutRange::Selected, format!("The selected slides ({})", counts.2))];
+                        let shown = opts.iter().find(|o| o.0 == *range).map(|o| o.1.clone()).unwrap_or_default();
+                        let refs: Vec<(HandoutRange, &str)> = opts.iter().map(|(r, l)| (*r, l.as_str())).collect();
+                        panel::row(ui, "Slides to Include", "", |ui, w| { if let Some(r) = crate::ribbon::format_panel::pick(ui, "publish-range", w, &shown, &refs, Some(*range)) { *range = r; } });
+                    };
                     if page == PublishPage::OtherLms {
-                        ui.label(egui::RichText::new("Standard").strong());
-                        ui.radio_value(&mut lms, Lms::Scorm12, "SCORM 1.2 (most LMSs, Canvas)");
-                        ui.radio_value(&mut lms, Lms::Scorm2004, "SCORM 2004 4th Edition");
+                        panel::subhead(ui, "Standard");
+                        let cur = if lms == Lms::Scorm12 { 0 } else { 1 };
+                        if let Some(i) = panel::choice(ui, &["SCORM 1.2", "SCORM 2004"], cur) { lms = if i == 0 { Lms::Scorm12 } else { Lms::Scorm2004 }; }
+                        panel::note(ui, "SCORM 1.2 works in most LMSs, including Canvas. SCORM 2004 is the 4th Edition.");
                         ui.add_space(12.0);
                     }
                     if matches!(page, PublishPage::Pdf | PublishPage::Print | PublishPage::Word) {
-                        ui.label(egui::RichText::new("Page").strong());
+                        panel::subhead(ui, "Page");
                         if page == PublishPage::Word {
                             // Word cannot fit content to a page the way PDF can, so it offers a page that is always portrait,
                             // with one slide and its notes, or two slides and nothing else.
                             handout.orientation = HandoutOrientation::Portrait;
                             handout.per_page = handout.per_page.clamp(1, 2);
-                            ui.horizontal(|ui| {
-                                ui.label("Slides per page");
-                                for n in [1u8, 2] { ui.radio_value(&mut handout.per_page, n, if n == 1 { "1 slide".to_string() } else { format!("{n} slides") }); }
+                            panel::row(ui, "Slides per Page", "", |ui, _| {
+                                let cur = (handout.per_page as usize).clamp(1, 2) - 1;
+                                if let Some(i) = panel::choice(ui, &["1 slide", "2 slides"], cur) { handout.per_page = i as u8 + 1; }
                             });
-                            ui.weak("Portrait.");
+                            panel::note(ui, "Portrait.");
                         } else {
-                            ui.horizontal(|ui| {
-                                for o in HandoutOrientation::ALL { ui.radio_value(&mut handout.orientation, o, o.label()); }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("Slides per page");
-                                for n in brainbend_publish_html::HandoutOptions::PER_PAGE { ui.radio_value(&mut handout.per_page, n, if n == 1 { "1 slide".to_string() } else { format!("{n} slides") }); }
-                            });
+                            let labels: Vec<&str> = HandoutOrientation::ALL.iter().map(|o| o.label()).collect();
+                            let cur = HandoutOrientation::ALL.iter().position(|o| *o == handout.orientation).unwrap_or(0);
+                            panel::row(ui, "Orientation", "", |ui, _| { if let Some(i) = panel::choice(ui, &labels, cur) { handout.orientation = HandoutOrientation::ALL[i]; } });
+                            let per: Vec<String> = brainbend_publish_html::HandoutOptions::PER_PAGE.iter().map(|n| if *n == 1 { "1 slide".to_string() } else { format!("{n} slides") }).collect();
+                            let per_refs: Vec<&str> = per.iter().map(|s| s.as_str()).collect();
+                            let cur = brainbend_publish_html::HandoutOptions::PER_PAGE.iter().position(|n| *n == handout.per_page).unwrap_or(0);
+                            panel::row(ui, "Slides per Page", "", |ui, _| { if let Some(i) = panel::choice(ui, &per_refs, cur) { handout.per_page = brainbend_publish_html::HandoutOptions::PER_PAGE[i]; } });
                         }
                         ui.add_space(8.0);
-                        if !is_web {
-                            ui.label(egui::RichText::new("Slides to include").strong());
-                            ui.radio_value(&mut range, HandoutRange::All, format!("All slides ({})", counts.0));
-                            ui.radio_value(&mut range, HandoutRange::Scene, format!("The current scene ({})", counts.1));
-                            ui.radio_value(&mut range, HandoutRange::Selected, format!("The selected slides ({})", counts.2));
-                            ui.add_space(8.0);
-                        }
-                        ui.label(egui::RichText::new("Include").strong());
-                        ui.checkbox(&mut handout.correct_answers, "Correct answers").on_hover_text("Off prints question slides as a blank worksheet");
+                        if !is_web { range_options(ui, &mut range); ui.add_space(8.0); }
+                        panel::subhead(ui, "Include");
+                        panel::toggle(ui, &mut handout.correct_answers, "Correct Answers", "Off prints question slides as a blank worksheet");
                         if page != PublishPage::Word {
-                            ui.checkbox(&mut handout.note_lines, "Space for notes").on_hover_text("Lined space beside or under each slide to write on");
-                            ui.checkbox(&mut handout.slide_notes, "Slide notes").on_hover_text("The notes written for each slide");
-                            ui.checkbox(&mut handout.alt_text, "Alt text").on_hover_text("The descriptions of each slide's pictures and shapes");
-                            ui.weak("Slide sizes, borders and spacing are chosen for you to fit the page.");
+                            panel::toggle(ui, &mut handout.note_lines, "Space for Notes", "Lined space beside or under each slide to write on");
+                            panel::toggle(ui, &mut handout.slide_notes, "Slide Notes", "The notes written for each slide");
+                            panel::toggle(ui, &mut handout.alt_text, "Alt Text", "The descriptions of each slide's pictures and shapes");
+                            panel::note(ui, "Slide sizes, borders and spacing are chosen for you to fit the page.");
                         } else if handout.per_page == 2 {
                             handout.note_lines = false; handout.slide_notes = false; handout.alt_text = false;
-                            ui.weak("Two slides to a page leave no room for notes, alt text or lines to write on.");
+                            panel::note(ui, "Two slides to a page leave no room for notes, alt text or lines to write on.");
                         } else {
                             // One slide to a page: with its notes and alt text under it, or just the slide. No lines to
                             // write on: in Word the reader can type their own notes.
                             handout.note_lines = false;
                             let mut with_notes = handout.slide_notes || handout.alt_text;
                             let before = with_notes;
-                            ui.radio_value(&mut with_notes, false, "Just the slides");
-                            ui.radio_value(&mut with_notes, true, "Slide notes and alt text under each slide");
+                            panel::toggle(ui, &mut with_notes, "Notes and Alt Text Under Each Slide", "Off prints just the slides");
                             if with_notes != before { handout.slide_notes = with_notes; handout.alt_text = with_notes; }
                             if with_notes {
                                 ui.indent("word-notes", |ui| {
-                                    ui.checkbox(&mut handout.slide_notes, "Slide notes").on_hover_text("The notes written for each slide");
-                                    ui.checkbox(&mut handout.alt_text, "Alt text").on_hover_text("The descriptions of each slide's pictures and shapes");
+                                    panel::toggle(ui, &mut handout.slide_notes, "Slide Notes", "The notes written for each slide");
+                                    panel::toggle(ui, &mut handout.alt_text, "Alt Text", "The descriptions of each slide's pictures and shapes");
                                 });
                             }
-                            ui.weak("Long notes run on to the next page. In Word the slides stay editable around the pictures.");
+                            panel::note(ui, "Long notes run on to the next page. In Word the slides stay editable around the pictures.");
                         }
                         ui.add_space(12.0);
                     }
                     if page == PublishPage::Video {
-                        ui.label(egui::RichText::new("Quality").strong());
-                        ui.horizontal(|ui| {
-                            for h in video_export::Options::HEIGHTS { ui.radio_value(&mut video.height, h, format!("{h}p")); }
-                            ui.label("at");
-                            for r in video_export::Options::RATES { ui.radio_value(&mut video.fps, r, format!("{r} frames a second")); }
-                        });
-                        ui.weak("The video is as sharp as the Studio window lets each slide be drawn, so make the window large for the best result.");
+                        panel::subhead(ui, "Quality");
+                        let heights: Vec<(u32, String)> = video_export::Options::HEIGHTS.iter().map(|h| (*h, format!("{h}p"))).collect();
+                        let h_refs: Vec<(u32, &str)> = heights.iter().map(|(h, l)| (*h, l.as_str())).collect();
+                        panel::row(ui, "Height", "", |ui, w| { let shown = format!("{}p", video.height); if let Some(h) = crate::ribbon::format_panel::pick(ui, "video-height", w, &shown, &h_refs, Some(video.height)) { video.height = h; } });
+                        let rates: Vec<(u32, String)> = video_export::Options::RATES.iter().map(|r| (*r, format!("{r} frames a second"))).collect();
+                        let r_refs: Vec<(u32, &str)> = rates.iter().map(|(r, l)| (*r, l.as_str())).collect();
+                        panel::row(ui, "Frame Rate", "", |ui, w| { let shown = format!("{} frames a second", video.fps); if let Some(r) = crate::ribbon::format_panel::pick(ui, "video-fps", w, &shown, &r_refs, Some(video.fps)) { video.fps = r; } });
+                        panel::note(ui, "The video is as sharp as the Studio window lets each slide be drawn, so make the window large for the best result.");
                         ui.add_space(8.0);
-                        ui.label(egui::RichText::new("Slides to include").strong());
-                        ui.radio_value(&mut range, HandoutRange::All, format!("All slides ({})", counts.0));
-                        ui.radio_value(&mut range, HandoutRange::Scene, format!("The current scene ({})", counts.1));
-                        ui.radio_value(&mut range, HandoutRange::Selected, format!("The selected slides ({})", counts.2));
+                        range_options(ui, &mut range);
                         ui.add_space(8.0);
-                        ui.label(egui::RichText::new("Time and sound").strong());
-                        ui.horizontal(|ui| {
-                            ui.label("A slide with no timeline or sound shows for");
-                            ui.add(egui::DragValue::new(&mut video.hold_secs).range(1..=120).suffix(" s"));
-                        });
-                        ui.checkbox(&mut video.audio, "Include sound").on_hover_text("Audio and video that start by themselves, at their place on the timeline");
-                        ui.weak("Sound that waits to be clicked is left out, and so is anything a learner would choose. Question slides are shown as the lesson shows them.");
+                        panel::subhead(ui, "Time and Sound");
+                        panel::number(ui, "Silent Slide Time", "How long a slide with no timeline or sound shows for", &mut video.hold_secs, 1..=120, " s");
+                        panel::toggle(ui, &mut video.audio, "Include Sound", "Audio and video that start by themselves, at their place on the timeline");
+                        panel::note(ui, "Sound that waits to be clicked is left out, and so is anything a learner would choose. Question slides are shown as the lesson shows them.");
                         ui.add_space(12.0);
                     }
                     ui.weak(page.next_step());

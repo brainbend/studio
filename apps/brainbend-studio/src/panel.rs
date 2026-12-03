@@ -150,11 +150,13 @@ pub(crate) fn subhead(ui: &mut egui::Ui, text: &str) {
 /// Returns whether it was changed.
 pub(crate) fn toggle(ui: &mut egui::Ui, value: &mut bool, text: &str, tip: &str) -> bool {
     let enabled = ui.is_enabled();
-    let w = ui.available_width();
+    // In a row of its own the switch fills the row, its pill at the right edge. Among other controls in a line it is only as wide as it needs.
+    let inline = ui.layout().main_dir().is_horizontal();
     let pill = egui::vec2(34.0, 18.0);
     let font = egui::TextStyle::Body.resolve(ui.style());
     let color = if enabled { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
-    let galley = ui.painter().layout(text.to_string(), font, color, (w - pill.x - 10.0).max(40.0));
+    let galley = ui.painter().layout(text.to_string(), font, color, if inline { f32::INFINITY } else { (ui.available_width() - pill.x - 10.0).max(40.0) });
+    let w = if inline { galley.size().x + 10.0 + pill.x + 2.0 } else { ui.available_width() };
     let h = galley.size().y.max(ROW_H);
     let (rect, mut resp) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::click());
     if !tip.is_empty() { resp = resp.on_hover_text(tip); }

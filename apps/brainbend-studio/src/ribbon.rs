@@ -1245,15 +1245,15 @@ pub(crate) struct SettingsDraft {
 
 /// The Studio Settings controls, in the window and on the File page.
 pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
-        ui.label(egui::RichText::new("Windows and panels").strong());
-        crate::panel::toggle(ui, &mut d.one, "Open One Section At a Time", "In the Properties panel, opening a section closes the one that was open. Turn it off to keep several open at once.");
+        ui.label(egui::RichText::new("Windows and Panels").strong());
+        crate::panel::toggle(ui, &mut d.one, "Open One Section at a Time", "In the Properties panel, opening a section closes the one that was open. Turn it off to keep several open at once.");
         crate::panel::toggle(ui, &mut d.each_tab, "Open Every Slide in a New Tab", "Otherwise a slide chosen in the slide list replaces the one in the tab. Double-click or middle-click a slide, or use its menu, to open it in a tab of its own.");
     crate::panel::toggle(ui, &mut d.insert_bar, "Show the Insert Bar", "The row above the slide with + Add and the objects you add most");
-        ui.collapsing("Objects on the insert bar", |ui| { ui.weak("Right-click the bar to do the same. Everything stays in the Insert menu and in command search."); insert_choices(ui, &mut d.hidden); });
-        ui.collapsing("Buttons on a web lesson's bar", |ui| { ui.weak("Right-click the bar to do the same."); bar_choices(ui, &crate::lesson_view::lesson_bar_choices(), &mut d.hidden_blocks); });
+        ui.collapsing("Objects on the Insert Bar", |ui| { ui.weak("Right-click the bar to do the same. Everything stays in the Insert menu and in command search."); insert_choices(ui, &mut d.hidden); });
+        ui.collapsing("Buttons on a Web Lesson's Bar", |ui| { ui.weak("Right-click the bar to do the same."); bar_choices(ui, &crate::lesson_view::lesson_bar_choices(), &mut d.hidden_blocks); });
         crate::panel::toggle(ui, &mut d.menu_bar, "Show the Menu Bar", "File, Edit, View, Window and Help along the top of the window");
         ui.add_space(10.0);
-        ui.label(egui::RichText::new("Where things are").strong());
+        ui.label(egui::RichText::new("Where Things Are").strong());
         ui.weak("Drag a tab to move it: onto another group, to the edge of a group for a new row or column, to the left or top edge of the slide for a panel there, or out of the app for a window. Right-click a tab for the same moves from a menu.");
         ui.horizontal_wrapped(|ui| {
             for pr in crate::dock::Preset::ALL {
@@ -1262,7 +1262,7 @@ pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
         });
         ui.weak("Standard is how the app started. Tools go back to windows of their own.");
         ui.add_space(10.0);
-        ui.label(egui::RichText::new("What shows").strong());
+        ui.label(egui::RichText::new("What Shows").strong());
         ui.weak("Hide what you do not use. For example, hide Properties if the AI does most of the designing.");
         ui.add_space(2.0);
         ui.label("Bottom panel");

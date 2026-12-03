@@ -268,9 +268,9 @@ impl App {
             ui.add_space(6.0);
             let mut changed = false;
             egui::CollapsingHeader::new("What AI may do").show(ui, |ui| {
-                changed |= ui.checkbox(&mut self.mcp.settings.allow_edit, "Change the open project").on_hover_text("Add, change and delete slides and objects. Undo takes it back.").changed();
+                changed |= crate::panel::toggle(ui, &mut self.mcp.settings.allow_edit, "Change the Open Project", "Add, change and delete slides and objects. Undo takes it back.");
                 changed |= ui.add_enabled(false, egui::Checkbox::new(&mut self.mcp.settings.allow_files, "Open, save and publish files (coming soon)")).changed();
-                changed |= ui.checkbox(&mut self.mcp.settings.on_launch, "Let AI tools connect when BrainBend Studio opens").changed();
+                changed |= crate::panel::toggle(ui, &mut self.mcp.settings.on_launch, "Let AI Tools Connect When BrainBend Studio Opens", "");
             });
             if changed { self.mcp.settings.save(); }
             egui::CollapsingHeader::new("Activity").show(ui, |ui| {
@@ -348,7 +348,7 @@ impl App {
         let mut new_token = false;
         let mut copy: Option<String> = None;
         let mut on = self.mcp.running();
-        if ui.checkbox(&mut on, "Let AI tools connect").changed() { if on { start = true; } else { stop = true; } }
+        if crate::panel::toggle(ui, &mut on, "Let AI Tools Connect", "") { if on { start = true; } else { stop = true; } }
         if let Some(e) = &self.mcp.error { ui.colored_label(egui::Color32::from_rgb(220, 70, 70), e); }
         if let Some(url) = self.mcp.url() {
             let token = self.mcp.settings.token.clone();

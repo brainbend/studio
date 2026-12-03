@@ -219,3 +219,43 @@ Draft inventory, from the code and from screenshots (`/tmp/shots/lists-*.png`). 
 - Media Scene View: a visible "+ Add Scene" button under the scene cards.
 - Web Outline: a footer with "+ Add Block" (the catalog of blocks) and a "Block" menu (Duplicate, Move Up, Move Down, Move to Section, Delete) for the chosen block; the list scrolls above it.
 - Title Case on every menu entry of these lists and of the slide, scene card and Overview card right-click menus.
+
+## Dialogs, File Pages and Tool Windows
+
+Draft inventory, from the code and screenshots (`/tmp/shots/dialogs-*.png`). Not built yet.
+
+### What there is
+- **Player Settings** (File view, media lessons): three tabs, Features, Colors & Effects, Resources & Glossary, with a live preview of the player at the right. Features has four blocks under large headings: Player tabs (five checkboxes in one line: Menu, Glossary, Notes, Resources, Search), Player features (Title with a field; Sidebar drop-down and "Starts collapsed"; Logo; Banner photo), Navigation (three checkboxes), Player controls (seven checkboxes). 17 checkboxes in all.
+- **Publish page:** a list of targets at the left (Other LMS, Video, Web, PDF, Print, Word, PowerPoint; two are "Soon"), the chosen target's details at the right (description, a read-only Properties table, the fonts that are included) and a Publish button. The options of a target are radio buttons and checkboxes: SCORM 1.2 or 2004; handouts (slides per page, orientation, range, Correct answers, Space for notes, Slide notes, Alt text); video (height, frame rate).
+- **Studio Settings page:** group names in sentence case (Windows and panels, Where things are, What shows), switches (done in the Properties pass), three layout buttons.
+- **Help page:** a checkbox, "Check when BrainBend Studio starts".
+- **AI settings** (in the AI panel): checkboxes "Let AI tools connect", "Change the open project", and "Let AI tools connect when ... starts".
+- **Tool windows:** Variables, Find and Replace, Spelling, Accessibility Check, Brand Colors, Focus Order, the Equation editor. Each has the same header (title, Dock, ×). Inside: hand-built rows (Find and Replace: "Find" and "Replace" labels with fields; "Match case", "Whole word" checkboxes), small buttons, sentence-case labels.
+- **Left over in Properties:** the question editor of a question slide has its own checkboxes and rows ("Place the question in its own area", "Match upper/lower case", "oval", "Rev") and a tick box for each correct answer. These are in the Properties panel but outside the parts converted so far.
+
+### Out of step
+- Checkboxes and radio buttons everywhere on these pages, where Properties and Project Settings use switches.
+- Player Settings repeats options that Project Settings now mirrors (Menu, Search, Progress, Previous and Next, skipping questions, Sidebar, Logo) under different names ("Menu" and not "Show Menu", "Progress bar" and not "Progress", "Previous / Next buttons" and not "Previous and Next Buttons").
+- Large sentence-case headings, a different style from the group bars used elsewhere.
+- Several rows are a label and a control side by side with their own widths.
+
+### Proposal
+1. **Player Settings:** the same switches, shared rows and Title Case as Project Settings, with the mirrored options named exactly as in Project Settings; the blocks become groups (collapsible, with Expand all and Collapse all); the controls sit in a column of a fixed width beside the live preview.
+2. **Publish:** switches for the yes or no options; the one-of choices become a row of equal buttons when there are two to four short options (SCORM version, slides per page, orientation) and a drop-down when there are more or the names are long (range, video height, frame rate); Title Case labels.
+3. **Studio Settings and Help:** Title Case group names; the Help checkbox becomes a switch.
+4. **AI settings:** switches.
+5. **Tool windows:** the shared rows and switches inside; "Find" and "Replace" as rows; "Match Case" and "Whole Word" as switches; the window header unchanged.
+6. **Question editor:** its checkboxes become switches and its rows the shared rows (done with the final sweep if you prefer).
+
+### To decide
+1. Should the Player Settings blocks be collapsible groups, as in the Properties panels?
+2. Are the Publish choices as proposed (a row of buttons for 2 to 4 short options, a drop-down for the rest)?
+
+### Fixed along the way
+- The Studio Settings page's "What shows" rows overlapped after the switch change in the Properties pass: a switch among other controls in one line filled the whole line. A switch now takes only the width it needs when it is in a line with other controls.
+
+### Built (dialogs, file pages and tool windows)
+- Player Settings: all three tabs use collapsible groups (with Expand all and Collapse all), switches, the shared rows and Title Case; the options Project Settings mirrors have the same names there (Show Menu, Search, Progress, Previous and Next Buttons, Learners Can Skip Questions From the Menu, Sidebar as a picker, Logo as a button); the theme choice is three small pictures of the player; resources and glossary entries use the shared rows.
+- Publish: SCORM version, orientation and slides per page are rows of equal buttons; slides to include, video height and frame rate are drop-downs; the yes or no options are switches; Title Case.
+- Studio Settings, Help, the AI settings, Find and Replace, the Equation editor and the status bar: switches; Studio Settings group names in Title Case.
+- Not done: the rest of the tool windows' rows and words (Variables, Spelling, Accessibility Check, Brand Colors, Focus Order), and the question editor's checkboxes and rows. They are in the final sweep.

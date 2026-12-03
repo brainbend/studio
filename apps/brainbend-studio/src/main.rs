@@ -2194,8 +2194,8 @@ impl App {
                     ui.add(egui::TextEdit::singleline(&mut st.with).desired_width(f32::INFINITY));
                 });
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut st.opts.match_case, "Match case");
-                    ui.checkbox(&mut st.opts.whole_word, "Whole word");
+                    crate::panel::toggle(ui, &mut st.opts.match_case, "Match Case", "");
+                    crate::panel::toggle(ui, &mut st.opts.whole_word, "Whole Word", "");
                 });
                 let total: usize = hits.iter().map(|h| h.count).sum();
                 ui.horizontal(|ui| {
@@ -2973,7 +2973,7 @@ impl App {
                         if ui.add(egui::Button::new(format!("{:.0}%", scale * 100.0)).frame(false)).on_hover_text("Actual size").clicked() { zoom_to = Some(1.0); }
                         // A view setting, with the zoom: it only changes how the canvas draws, and is not saved with the project.
                         ui.separator();
-                        ui.checkbox(&mut self.view.show_hidden, "Outline hidden objects").on_hover_text("Draw a dashed outline where an object that is hidden when the slide starts sits");
+                        crate::panel::toggle(ui, &mut self.view.show_hidden, "Outline Hidden Objects", "Draw a dashed outline where an object that is hidden when the slide starts sits");
                     });
                 }
             });
@@ -9317,6 +9317,7 @@ mod tests {
         a.new_project();
         a.open_file_page(backstage::FilePage::Player);
         let mut h = harness(a);
+        open_bars(&h, 12, &["player-controls"]);
         h.run_steps(4);
         for label in ["Play / Pause", "Seekbar", "Replay"] { assert!(h.query_by_label(label).is_some(), "{label} is listed with the player controls"); }
         assert!(!h.state().project.as_ref().unwrap().player.controls.play_pause);
@@ -9332,10 +9333,11 @@ mod tests {
         a.new_project();
         a.open_file_page(backstage::FilePage::Player);
         let mut h = harness(a);
+        open_bars(&h, 12, &["player-features"]);
         h.run_steps(4);
-        assert!(h.query_by_label("Banner photo").is_some(), "the setting is listed beside the logo");
-        assert!(h.query_by_label("+ Banner photo").is_some(), "with nothing chosen it offers to add one");
-        assert!(h.query_by_label("Remove").is_none());
+        assert!(h.query_by_label("Banner Photo").is_some(), "the setting is listed beside the logo");
+        assert!(h.query_by_label("Choose Photo…").is_some(), "with nothing chosen it offers to add one");
+        assert!(h.query_by_label("Remove Banner Photo").is_none());
         // With one chosen it names the file and can change or remove it, and the preview shows a banner strip.
         let mut png = std::io::Cursor::new(Vec::new());
         image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(16, 3, image::Rgba([3, 83, 158, 255]))).write_to(&mut png, image::ImageFormat::Png).unwrap();
@@ -9348,13 +9350,13 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label_contains("Choose a sidebar above").is_none(), "with a sidebar the warning goes");
         assert!(h.query_by_label("header.png").is_some(), "the file's name is shown");
-        assert!(h.query_by_label("+ Banner photo").is_none());
-        assert!(h.query_by_label("Remove").is_some(), "and it can be removed");
+        assert!(h.query_by_label("Choose Photo…").is_none());
+        assert!(h.query_by_label("Remove Banner Photo").is_some(), "and it can be removed");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("player-banner.png")).unwrap(); }
-        h.get_by_label("Remove").click();
+        h.get_by_label("Remove Banner Photo").click();
         h.run_steps(4);
         assert!(h.state().project.as_ref().unwrap().player.banner.is_none(), "Remove clears it");
-        assert!(h.query_by_label("+ Banner photo").is_some());
+        assert!(h.query_by_label("Choose Photo…").is_some());
     }
 
     #[test]
@@ -13886,6 +13888,27 @@ mod tests {
         }
     }
 
+    /// The File view's pages and the tool windows (BRAINBEND_SHOT_DIR: dialogs-*.png).
+    #[test]
+    fn shot_dialogs_and_pages() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let shot = |name: &str, prep: &dyn Fn(&mut App)| {
+            let mut a = app();
+            prep(&mut a);
+            let mut h = harness(a);
+            h.run_steps(8);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        };
+        shot("dialogs-player-settings.png", &|a| a.open_file_page(backstage::FilePage::Player));
+        shot("dialogs-publish.png", &|a| a.open_file_page(backstage::FilePage::Publish));
+        shot("dialogs-studio-settings.png", &|a| a.open_file_page(backstage::FilePage::Settings));
+        shot("dialogs-project-info.png", &|a| a.open_file_page(backstage::FilePage::Info));
+        shot("dialogs-help.png", &|a| a.open_file_page(backstage::FilePage::Help));
+        shot("dialogs-variables.png", &|a| { a.variables_open = true; });
+        shot("dialogs-find.png", &|a| { a.run_cmd(commands::Cmd::Find); });
+        shot("dialogs-brand-colors.png", &|a| { a.theme_colors_open = true; });
+    }
+
     #[test]
     fn shot_web_toc_cards() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
@@ -16363,9 +16386,9 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         h.run_steps(4);
-        assert_eq!(h.query_all_by_label("Outline hidden objects").count(), 1, "once, by the zoom, and not in the ribbon or the Properties");
+        assert_eq!(h.query_all_by_label("Outline Hidden Objects").count(), 1, "once, by the zoom, and not in the ribbon or the Properties");
         assert!(!h.state().view.show_hidden);
-        h.get_by_label("Outline hidden objects").click();
+        h.get_by_label("Outline Hidden Objects").click();
         h.run_steps(3);
         assert!(h.state().view.show_hidden, "ticking it outlines the hidden objects on the canvas");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("status-outline.png")).unwrap(); }
@@ -16425,7 +16448,8 @@ mod tests {
         let img = h.render().expect("renderer");
         let (w, hgt) = (img.width() as f32, img.height() as f32);
         let mut best: Option<(f32, f32)> = None;
-        for y in (hgt * 0.7) as u32..hgt as u32 {
+        // (Not the status bar at the very bottom, whose switch is a similar grey.)
+        for y in (hgt * 0.7) as u32..(hgt - 60.0) as u32 {
             for x in 0..img.width() {
                 let p = img.get_pixel(x, y);
                 if p.0[0] == 0x50 && p.0[1] == 0x50 && p.0[2] == 0x50 { if best.map_or(true, |b| x as f32 > b.0 || (x as f32 == b.0 && false)) { best = Some((x as f32, y as f32)); } }
@@ -16582,12 +16606,12 @@ mod tests {
         h.run_steps(3);
         assert!(h.state().publish_page == publish_dialog::PublishPage::Video);
         assert!(!disabled_publish(&h), "Video can be published");
-        assert!(h.query_by_label("Quality").is_some() && h.query_by_label_contains("Include sound").is_some(), "its choices are shown");
+        assert!(h.query_by_label("Quality").is_some() && h.query_by_label_contains("Include Sound").is_some(), "its choices are shown");
         h.get_by_label("Other LMS").click();
         h.run_steps(3);
         assert!(!disabled_publish(&h));
         assert!(h.state().publish_lms == brainbend_publish_html::Lms::Scorm12);
-        h.get_by_label("SCORM 2004 4th Edition").click();
+        h.get_by_label("SCORM 2004").click();
         h.run_steps(3);
         assert!(h.state().publish_lms == brainbend_publish_html::Lms::Scorm2004, "the choice is kept");
     }
@@ -16604,16 +16628,23 @@ mod tests {
         h.run_steps(8);
         assert!(h.query_by_label("Pass mark").is_some(), "the properties list shows under the options");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("publish-pdf.png")).unwrap(); }
-        for label in ["Landscape", "Portrait", "1 slide", "2 slides", "3 slides", "All slides (1)", "The current scene (1)", "The selected slides (1)", "Correct answers", "Space for notes", "Slide notes", "Alt text"] {
+        for label in ["Landscape", "Portrait", "1 slide", "2 slides", "3 slides", "Slides to Include", "Correct Answers", "Space for Notes", "Slide Notes", "Alt Text"] {
             assert!(h.query_by_label(label).is_some(), "{label} is offered");
         }
         let o = h.state().handout;
         assert!(o.orientation == HandoutOrientation::Landscape && o.per_page == 1 && o.correct_answers && !o.note_lines && !o.slide_notes && !o.alt_text, "it starts as the plain handout the File menu always made");
         // One click at a time: clicks queued together land on whichever widget the pointer ended on.
-        for label in ["Portrait", "3 slides", "Space for notes", "Alt text", "Correct answers", "The selected slides (1)"] {
+        for label in ["Portrait", "3 slides", "Space for Notes", "Alt Text", "Correct Answers"] {
             h.get_by_label(label).click();
             h.run_steps(3);
         }
+        // The range is a drop-down: open it and choose the selected slides.
+        use egui_kittest::kittest::NodeT;
+        let range_box = h.query_all_by_role(egui::accesskit::Role::ComboBox).find(|c| c.accesskit_node().value().as_deref().is_some_and(|v| v.starts_with("All slides"))).expect("the range drop-down");
+        range_box.click();
+        h.run_steps(3);
+        h.get_by_label("The selected slides (1)").click();
+        h.run_steps(3);
         let o = h.state().handout;
         assert!(o.orientation == HandoutOrientation::Portrait && o.per_page == 3 && o.note_lines && o.alt_text && !o.correct_answers, "{o:?}");
         assert!(h.state().handout_range == publish_dialog::HandoutRange::Selected);
@@ -16995,7 +17026,7 @@ mod tests {
         a.publish_page = publish_dialog::PublishPage::Print;
         let mut h = harness(a);
         h.run_steps(4);
-        for name in ["Landscape", "Portrait", "Slides per page", "Correct answers", "Space for notes", "Slide notes", "Alt text"] {
+        for name in ["Landscape", "Portrait", "Slides per Page", "Correct Answers", "Space for Notes", "Slide Notes", "Alt Text"] {
             assert!(h.query_by_label(name).is_some(), "{name} is offered for Print");
         }
         assert!(h.query_by_label_contains("print dialog").is_some(), "it says what Publish does");
@@ -17035,16 +17066,16 @@ mod tests {
         assert!(h.query_by_label("3 slides").is_none() && h.query_by_label("2 slides").is_some() && h.query_by_label("1 slide").is_some());
         assert_eq!((h.state().handout.orientation, h.state().handout.per_page), (brainbend_publish_html::HandoutOrientation::Portrait, 2), "what PDF had chosen is brought within what Word does");
         assert!(h.state().handout.note_lines == false && !h.state().handout.slide_notes && !h.state().handout.alt_text, "two to a page have nothing else");
-        assert!(h.query_by_label("Correct answers").is_some());
+        assert!(h.query_by_label("Correct Answers").is_some());
         h.get_by_label("1 slide").click();
         h.run_steps(4);
-        for name in ["Just the slides", "Slide notes and alt text under each slide"] { assert!(h.query_by_label(name).is_some(), "{name}"); }
-        assert!(h.query_by_label("Lines to write notes on").is_none() && h.query_by_label("Space for notes").is_none(), "Word is for typing, so it has no lines to write on");
+        assert!(h.query_by_label("Notes and Alt Text Under Each Slide").is_some(), "one slide to a page can have its notes and alt text under it");
+        assert!(h.query_by_label("Lines to write notes on").is_none() && h.query_by_label("Space for Notes").is_none(), "Word is for typing, so it has no lines to write on");
         assert!(!h.state().handout.note_lines, "and any lines PDF had asked for are off");
-        h.get_by_label("Slide notes and alt text under each slide").click();
+        h.get_by_label("Notes and Alt Text Under Each Slide").click();
         h.run_steps(3);
         assert!(h.state().handout.slide_notes && h.state().handout.alt_text, "notes and alt text are on");
-        h.get_by_label("Just the slides").click();
+        h.get_by_label("Notes and Alt Text Under Each Slide").click();
         h.run_steps(3);
         assert!(!h.state().handout.slide_notes && !h.state().handout.alt_text);
         assert!(publish_dialog::PublishPage::Word.available());
