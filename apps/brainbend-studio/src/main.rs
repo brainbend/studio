@@ -228,6 +228,8 @@ struct App {
     video_run: Option<video_export::VideoRun>,
     /// Painting a slide for a picture (a video), not for the editor: no play marks or placeholder names on media.
     paint_clean: bool,
+    /// Wavy red underlines under misspelled words on the slide being edited (never in a preview, a thumbnail or the lesson).
+    spell_marks: bool,
     player_pane: usize,
     /// Open slide tabs (see `doc_tabs`), and which one is being edited (`None` = the Scene View).
     tabs: Vec<doc_tabs::SlideTab>,
@@ -566,7 +568,7 @@ impl Default for App {
             guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
-            stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false,
+            stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
             last_autosave: std::time::Instant::now(), recovery_offer: false, pending_delete: None, master_stash: None, layout_rename: None, layout_tab: false,
         }
     }
@@ -4209,6 +4211,28 @@ impl App {
 
     /// Right-click menu on the slide canvas.
     fn object_context_menu(&mut self, ui: &mut egui::Ui) {
+        if let Some((w, li, oi)) = ui.data(|d| d.get_temp::<Option<(String, usize, usize)>>(egui::Id::new("spell-canvas-pick"))).flatten() {
+            let sugg = brainbend_spell::suggest(&w);
+            for s in &sugg {
+                if ui.button(s).clicked() {
+                    let slide = self.view.slide;
+                    self.snapshot();
+                    if let Some(o) = self.project.as_mut().and_then(|p| p.slide_get_mut(slide)).and_then(|sl| sl.layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) {
+                        if let Some(at) = o.text.find(&w) { o.text.replace_range(at..at + w.len(), s); }
+                    }
+                    ui.close();
+                }
+            }
+            if sugg.is_empty() { ui.weak("No suggestions"); }
+            if ui.button("Ignore").clicked() { self.spell.get_or_insert_with(Default::default).ignore.insert(w.to_lowercase()); ui.close(); }
+            if ui.button("Add to Dictionary").clicked() {
+                self.snapshot();
+                let lw = w.to_lowercase();
+                if let Some(p) = self.project.as_mut() { if !p.custom_words.contains(&lw) { p.custom_words.push(lw); } }
+                ui.close();
+            }
+            ui.separator();
+        }
         let has_sel = self.view.selected.is_some();
         let n = self.selection().len();
         let normal = self.project.is_some();
@@ -6493,6 +6517,43 @@ impl App {
 
     /// Paint `objects` (layer `li` of a slide); `selected` outlines the chosen object.
     #[allow(clippy::too_many_arguments)]
+    /// Misspelled words in `text`: (start char, end char, word), skipping the project's own words and the ignored ones.
+    fn misspelled(&self, ctx: &egui::Context, text: &str) -> Vec<(usize, usize, String)> {
+        let (custom, ignored) = (self.project.as_ref().map_or(0, |p| p.custom_words.len()), self.spell.as_ref().map_or(0, |s| s.ignore.len()));
+        let id = egui::Id::new(("spell-wrong", text));
+        if let Some((v, found)) = ctx.data(|d| d.get_temp::<((usize, usize), Vec<(usize, usize, String)>)>(id)) {
+            if v == (custom, ignored) { return found; }
+        }
+        let mut known: std::collections::HashSet<String> = self.project.as_ref().map(|p| p.custom_words.iter().map(|w| w.to_lowercase()).collect()).unwrap_or_default();
+        if let Some(sp) = &self.spell { known.extend(sp.ignore.iter().cloned()); }
+        let found: Vec<(usize, usize, String)> = brainbend_spell::words(text).into_iter()
+            .map(|(a, b)| (a, b, text[a..b].to_string()))
+            .filter(|(_, _, w)| !brainbend_spell::is_correct(w, &known))
+            .map(|(a, b, w)| (text[..a].chars().count(), text[..b].chars().count(), w))
+            .collect();
+        ctx.data_mut(|d| d.insert_temp(id, ((custom, ignored), found.clone())));
+        found
+    }
+
+    /// Red squiggles under the misspelled words of a text object that is not being edited. Each word's screen box is
+    /// remembered for the frame so a right-click on it offers the suggestions.
+    fn spell_squiggles(&mut self, ctx: &egui::Context, painter: &egui::Painter, galley: &egui::Galley, pos: egui::Pos2, at: (usize, usize)) {
+        let wrong = self.misspelled(ctx, &galley.job.text);
+        for (a, b, w) in wrong {
+            let (ra, rb) = (galley.pos_from_cursor(egui::text::CCursor::new(a)), galley.pos_from_cursor(egui::text::CCursor::new(b)));
+            if (ra.min.y - rb.min.y).abs() > 1.0 { continue; }
+            let (x0, x1, y) = (pos.x + ra.min.x, pos.x + rb.min.x, pos.y + ra.max.y - 1.0);
+            let mut pts = vec![];
+            let mut x = x0;
+            let mut up = false;
+            while x < x1 { pts.push(egui::pos2(x, if up { y - 2.0 } else { y })); x += 2.5; up = !up; }
+            pts.push(egui::pos2(x1, y));
+            if pts.len() > 1 { painter.add(egui::Shape::line(pts, egui::Stroke::new(1.2, egui::Color32::from_rgb(230, 60, 50)))); }
+            let hit = egui::Rect::from_min_max(egui::pos2(x0, pos.y + ra.min.y), egui::pos2(x1, pos.y + ra.max.y));
+            ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<(egui::Rect, String, usize, usize)>>(egui::Id::new("spell-rects")).push((hit, w, at.0, at.1)));
+        }
+    }
+
     fn paint_objects(&mut self, ctx: &egui::Context, painter: &egui::Painter, origin: egui::Pos2, scale: f32, objects: &[Object], li: usize, selected: Option<(usize, usize)>) {
         let show_hidden = self.view.show_hidden;
         let to_screen = |x: f32, y: f32, w: f32, h: f32| {
@@ -6670,7 +6731,9 @@ impl App {
                 // Text taller than its box overflows away from its anchor (top: down, middle: both, bottom: up) and is not clipped.
                 let slack = tr.height() - galley.size().y;
                 let y = tr.top() + match o.style.valign { VAlign::Top => 0.0, VAlign::Middle => slack / 2.0, VAlign::Bottom => slack };
+                let marked = (self.spell_marks && li != usize::MAX && self.view.editing != Some((li, oi))).then(|| galley.clone());
                 painter.galley(egui::pos2(x, y), galley, color(o.style.color));
+                if let Some(g) = marked { self.spell_squiggles(ctx, painter, &g, egui::pos2(x, y), (li, oi)); }
                 }
             }
             if let (true, Some(k), true) = (o.text.is_empty(), o.placeholder, scale > 0.25) {
@@ -8482,6 +8545,8 @@ impl App {
                 _ => self.view.selected,
             }
         } else { None };
+        self.spell_marks = !try_on;
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("spell-rects"), Vec::<(egui::Rect, String, usize, usize)>::new()));
         if let Some((sli, soi)) = state_object.filter(|&(l, o)| slide.layers.get(l).is_some_and(|ly| o < ly.objects.len())) {
             let mut rest = slide.clone();
             let owner = rest.layers[sli].objects.remove(soi);
@@ -8517,6 +8582,7 @@ impl App {
             self.paint_slide(ctx, &painter, origin, scale, &slide, &shown, if try_on { None } else { self.view.selected });
         }
 
+        self.spell_marks = false;
         if !start_shapes.is_empty() {
             let mut only = slide.clone();
             for l in only.layers.iter_mut() { l.objects.clear(); }
@@ -8736,6 +8802,9 @@ impl App {
         }
 
         if resp.secondary_clicked() {
+            // A right-click on a misspelled word remembers it for the menu's suggestions.
+            let word = resp.interact_pointer_pos().and_then(|pos| ctx.data(|d| d.get_temp::<Vec<(egui::Rect, String, usize, usize)>>(egui::Id::new("spell-rects"))).unwrap_or_default().into_iter().find(|(r, ..)| r.contains(pos)));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("spell-canvas-pick"), word.map(|(_, w, l, o)| (w, l, o))));
             // Right-clicking an object outside the selection selects it (or clears the selection on empty canvas).
             if let Some(pos) = resp.interact_pointer_pos() {
                 match hit_object(&slide, &shown, to_slide(pos), scale) {
@@ -12070,6 +12139,30 @@ mod tests {
         // The issue count in the status bar counts misspelled words too.
         let before = brainbend_spell::check_project(h.state().project.as_ref().unwrap(), &Default::default()).len();
         assert_eq!(before, 1);
+    }
+
+    #[test]
+    fn gui_misspelled_words_are_underlined_on_the_canvas_when_not_editing() {
+        let mut a = app();
+        a.insert_text();
+        let (li, oi) = (0, a.project.as_ref().unwrap().slides[0].layers[0].objects.len() - 1);
+        a.project.as_mut().unwrap().slides[0].layers[li].objects[oi].edit_text("the quikc fox");
+        a.view.editing = None;
+        let mut h = harness(a);
+        h.run_steps(4);
+        let rects = |h: &egui_kittest::Harness<'_, App>| h.ctx.data(|d| d.get_temp::<Vec<(egui::Rect, String, usize, usize)>>(egui::Id::new("spell-rects"))).unwrap_or_default();
+        let found = rects(&h);
+        assert_eq!(found.len(), 1, "one underlined word");
+        assert_eq!(found[0].1, "quikc");
+        // Preview shows none.
+        h.state_mut().try_mode = true;
+        h.run_steps(3);
+        assert!(!h.state().spell_marks);
+        h.state_mut().try_mode = false;
+        // Ignoring the word clears it.
+        h.state_mut().spell.get_or_insert_with(Default::default).ignore.insert("quikc".into());
+        h.run_steps(3);
+        assert!(rects(&h).is_empty());
     }
 
     #[test]
