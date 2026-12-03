@@ -477,6 +477,8 @@ impl Project {
         if l.sections.is_empty() {
             out.push(issue(Severity::Error, at(0, None), "The lesson has no sections.".into()));
         }
+        let has_questions = l.sections.iter().any(|s| s.blocks.iter().any(|b| matches!(b.kind, BlockKind::KnowledgeCheck(_))));
+        out.extend(self.completion_issues(has_questions, l.sections.len(), "sections"));
         for (si, s) in l.sections.iter().enumerate() {
             if s.title.trim().is_empty() { out.push(issue(Severity::Warning, at(si, None), format!("Section {} has no title, so the menu shows it blank.", si + 1))); }
             if s.blocks.is_empty() { out.push(issue(Severity::Warning, at(si, None), format!("Section {} has no blocks.", si + 1))); }
@@ -692,6 +694,20 @@ mod tests {
         assert!(msgs.iter().any(|m| m.contains("(Image): has no picture")), "{msgs:?}");
         assert!(msgs.iter().any(|m| m.contains("(Video): has no video")), "{msgs:?}");
         assert!(!msgs.iter().any(|m| m.contains("Button")), "the default button has a valid address: {msgs:?}");
+    }
+
+    #[test]
+    fn the_check_flags_completion_rules_that_cannot_be_met() {
+        use crate::CompletionRules;
+        let mut p = Project::new_web_lesson("L", ProjectKind::WebLesson);
+        assert!(!p.check_lesson().iter().any(|i| i.message.contains("Completion")), "no rules, nothing to flag");
+        p.completion = Some(CompletionRules { quiz_passed: true, viewed_count: Some(9), ..Default::default() });
+        let msgs: Vec<String> = p.check_lesson().into_iter().map(|i| i.message).collect();
+        assert!(msgs.iter().any(|m| m.contains("no questions")), "{msgs:?}");
+        assert!(msgs.iter().any(|m| m.contains("9 sections viewed")), "{msgs:?}");
+        let r = CompletionRules::from_web(crate::lesson::Completion::Both);
+        assert!(r.all_viewed && r.quiz_passed && !r.any && r.count() == 2);
+        assert_eq!(CompletionRules::default_for(true), CompletionRules { quiz_completed: true, ..Default::default() });
     }
 
     #[test]

@@ -68,6 +68,20 @@
           o.set('cmi.exit', 'normal');
         }
       },
+      // The score, and (when `done`) the lesson's completion. `passed` is true or false once there is a quiz result, else null.
+      // SCORM 2004 keeps completion and pass or fail apart; 1.2 has one status, where a failed result outranks completed.
+      result: function (pct, passed, done) {
+        if (pct != null) {
+          if (v12) { o.set('cmi.core.score.min', 0); o.set('cmi.core.score.max', 100); o.set('cmi.core.score.raw', pct); }
+          else { o.set('cmi.score.min', 0); o.set('cmi.score.max', 100); o.set('cmi.score.raw', pct); o.set('cmi.score.scaled', (pct / 100).toFixed(4)); }
+        }
+        if (v12) {
+          if (done) { o.set('cmi.core.lesson_status', passed === null ? 'completed' : passed ? 'passed' : 'failed'); o.set('cmi.core.exit', ''); }
+        } else {
+          if (passed !== null) o.set('cmi.success_status', passed ? 'passed' : 'failed');
+          if (done) { o.set('cmi.completion_status', 'completed'); o.set('cmi.exit', 'normal'); }
+        }
+      },
       limit: v12 ? 4096 : 64000
     };
     return o;

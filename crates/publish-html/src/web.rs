@@ -144,6 +144,7 @@ pub(crate) fn build_web(project: &Project, lms: Lms) -> Result<Vec<(String, Vec<
         "name": project.name,
         "lesson": lesson,
         "pass_mark": project.pass_mark,
+        "completion": project.completion,
         "variables": project.variables,
         "assetUrls": urls,
         "lms": lms.player_mode(),

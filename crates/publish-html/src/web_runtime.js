@@ -22,6 +22,7 @@
   function setVar(id, value) { if (vars[id] === value) return; vars[id] = value; saveSoon(); }
 
   /*@LMS@*/
+  /*@COMPLETION@*/
   /*@QUESTIONS@*/
 
   // ---- state ----------------------------------------------------------------------------------
@@ -447,7 +448,14 @@
     var allViewed = blocks.every(function (b) { return viewed[b.id]; });
     var checksOk = t.answered === checks.length && (t.max === 0 || t.pct >= P.pass_mark);
     var rule = L.completion;
-    var complete = rule === 'AllViewed' ? allViewed : rule === 'ChecksPassed' ? checksOk : (allViewed && checksOk);
+    // The author's completion rules, when there are any (a section is viewed once all its blocks have appeared on the screen);
+    // else the lesson's older three-way choice.
+    var met = P.completion ? bbCompletion(P.completion, {
+      units: L.sections.length,
+      viewed: L.sections.filter(function (x, si) { return modStats(si).pct >= 100; }).length,
+      quizzes: checks.length, answered: t.answered, passed: t.max === 0 || t.pct >= P.pass_mark
+    }) : null;
+    var complete = met !== null ? met : rule === 'AllViewed' ? allViewed : rule === 'ChecksPassed' ? checksOk : (allViewed && checksOk);
     return { t: t, allViewed: allViewed, checksOk: checksOk, complete: complete, viewedCount: blocks.filter(function (b) { return viewed[b.id]; }).length };
   }
   function modStats(si) {
@@ -495,9 +503,11 @@
     done.hidden = !s.complete;
     if (s.complete) {
       done.querySelector('.wl-done-score').textContent = s.t.max > 0 ? 'Your score: ' + s.t.pct + '% (' + s.t.earned + ' of ' + s.t.max + ' points).' : '';
-      if (lms && !reported) {
-        reported = true;
-        if (s.t.max > 0) lms.score(s.t.pct, s.t.pct >= P.pass_mark); else lms.complete();
+      // Reported again when the score changes, so a quiz finished after completion is still told to the LMS.
+      var key = s.t.max > 0 ? s.t.pct + ':' + s.t.answered : 'none';
+      if (lms && reported !== key) {
+        reported = key;
+        lms.result(s.t.max > 0 ? s.t.pct : null, s.t.max > 0 ? s.t.pct >= P.pass_mark : null, true);
         lms.commit();
       }
     }

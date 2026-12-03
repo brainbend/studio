@@ -2022,6 +2022,47 @@ impl ProjectKind {
     }
 }
 
+/// What counts as complete, for a media lesson and a web lesson alike: every box that is ticked must hold, or with `any` one of them.
+/// A project without it (`Project::completion` is `None`) completes as it always did.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompletionRules {
+    /// Every slide (section) has been viewed: it has appeared on the learner's screen.
+    #[serde(default)]
+    pub all_viewed: bool,
+    /// At least this many slides (sections) have been viewed.
+    #[serde(default)]
+    pub viewed_count: Option<u32>,
+    /// Every question has been answered.
+    #[serde(default)]
+    pub quiz_completed: bool,
+    /// Every question has been answered and the score reaches the pass mark.
+    #[serde(default)]
+    pub quiz_passed: bool,
+    /// One of the ticked boxes is enough (the default is all of them).
+    #[serde(default)]
+    pub any: bool,
+}
+
+impl CompletionRules {
+    /// How many conditions are ticked.
+    pub fn count(&self) -> usize {
+        self.all_viewed as usize + self.viewed_count.is_some() as usize + self.quiz_completed as usize + self.quiz_passed as usize
+    }
+    /// The rules a web lesson's older three-way choice stands for.
+    pub fn from_web(c: lesson::Completion) -> Self {
+        match c {
+            lesson::Completion::AllViewed => Self { all_viewed: true, ..Default::default() },
+            lesson::Completion::ChecksPassed => Self { quiz_passed: true, ..Default::default() },
+            lesson::Completion::Both => Self { all_viewed: true, quiz_passed: true, ..Default::default() },
+        }
+    }
+    /// What a project completes on when nothing was chosen: a quiz when it has questions, else every slide.
+    pub fn default_for(has_questions: bool) -> Self {
+        if has_questions { Self { quiz_completed: true, ..Default::default() } } else { Self { all_viewed: true, ..Default::default() } }
+    }
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Project {
@@ -2044,6 +2085,9 @@ pub struct Project {
     /// Percent of quiz points needed to pass.
     #[serde(default = "default_pass_mark")]
     pub pass_mark: u32,
+    /// What counts as complete. `None`: the lesson completes as it always did (a web lesson by its own older choice).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion: Option<CompletionRules>,
     /// Show the player's Previous/Next bar (only appears when there are several slides).
     #[serde(default = "default_true")]
     pub show_nav: bool,

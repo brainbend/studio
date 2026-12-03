@@ -155,6 +155,7 @@
   // Mode comes from the export: 'none' | '1.2' | '2004'. The player finds the LMS API object
   // by walking up parent frames (and the opener), as the standards describe.
 /*@LMS@*/
+/*@COMPLETION@*/
 
   // Suspend data (v2): authored variables, quiz answers, visited slides.
   var saveTimer = null;
@@ -2307,7 +2308,17 @@
     if (!lms) return;
     var t = totals();
     var quizDone = questionSlides.length > 0 && t.answered >= questionSlides.length;
-    if (questionSlides.length > 0) {
+    // The author's completion rules, when there are any; else the lesson completes as it always did.
+    var met = P.completion ? bbCompletion(P.completion, {
+      units: seq.length,
+      viewed: seq.filter(function (i) { return visited[i] || visited[slides[i].id]; }).length,
+      quizzes: questionSlides.length, answered: t.answered, passed: t.passed
+    }) : null;
+    if (met !== null) {
+      // A score is reported once the quiz is done (at the Results slide, when there is one); completion when the rules hold.
+      var scored = quizDone && (!hasResults || kindOf(slides[cur]) === 'Results');
+      lms.result(scored ? t.pct : null, scored ? !!t.passed : null, met);
+    } else if (questionSlides.length > 0) {
       if (quizDone && (!hasResults || kindOf(slides[cur]) === 'Results')) lms.score(t.pct, t.passed);
     } else if (seq.every(function (i) { return visited[i] || visited[slides[i].id]; })) {
       lms.complete();

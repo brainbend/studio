@@ -5,7 +5,7 @@ const path = require('node:path');
 const fixture = (name) => path.join(__dirname, '.fixtures', name);
 
 // A tiny in-memory SCORM API. `mode`: '1.2' | '2004' | null (no LMS).
-function boot(dir, mode = null, init = {}, before = null) {
+function boot(dir, mode = null, init = {}, before = null, transform = null) {
   const store = { ...init };
   const log = [];
   const get = (k) => (store[k] !== undefined ? store[k] : k.includes('status') ? 'not attempted' : '');
@@ -18,7 +18,8 @@ function boot(dir, mode = null, init = {}, before = null) {
   const errors = [];
   const vc = new VirtualConsole();
   vc.on('jsdomError', (e) => errors.push(e.message));
-  const dom = new JSDOM(fs.readFileSync(path.join(dir, 'index.html'), 'utf8'), {
+  const page = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  const dom = new JSDOM(transform ? transform(page) : page, {
     runScripts: 'dangerously',
     pretendToBeVisual: true,
     virtualConsole: vc,

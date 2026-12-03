@@ -13734,7 +13734,7 @@ mod tests {
         a.one_section = false;
         let mut h = harness(a);
         h.run_steps(6);
-        for g in ["Scoring", "Navigation", "Slide Size"] {
+        for g in ["Scoring", "Completion", "Navigation"] {
             h.get_by_label(g).click();
             h.run_steps(6);
         }
@@ -14310,6 +14310,41 @@ mod tests {
         h.query_all_by_label("Heading").last().unwrap().click();
         h.run_steps(4);
         assert_eq!(h.state().lesson_ref().sections[0].blocks.len(), blocks + 1, "a block was added from the footer menu");
+    }
+
+    #[test]
+    fn gui_project_settings_have_a_completion_group_in_both_lesson_types() {
+        use egui_kittest::kittest::Queryable;
+        // A media lesson: nothing is set at first, and ticking a condition sets the rules.
+        let mut a = app();
+        a.open_to_scene_view = true;
+        a.new_project();
+        let mut h = harness(a);
+        open_bars(&h, 10, &["completion"]);
+        h.run_steps(6);
+        assert!(h.state().project.as_ref().unwrap().completion.is_none(), "a lesson completes as it did until the author says otherwise");
+        for label in ["All Slides Viewed", "At Least Some Slides Viewed", "Quiz Completed", "Quiz Passed"] { assert!(h.query_by_label(label).is_some(), "{label} is offered"); }
+        assert!(h.query_by_label("Reset to Default").is_none(), "nothing to reset yet");
+        h.get_by_label("Quiz Passed").click();
+        h.run_steps(4);
+        let r = h.state().project.as_ref().unwrap().completion.clone().expect("ticking sets the rules");
+        assert!(r.quiz_passed && r.all_viewed, "the default for a lesson with no questions was every slide viewed, and the choice adds to it: {r:?}");
+        assert!(h.query_by_label("Complete When").is_some(), "two conditions can be all or any");
+        h.get_by_label("Reset to Default").click();
+        h.run_steps(4);
+        assert!(h.state().project.as_ref().unwrap().completion.is_none(), "Reset to Default goes back to the way it was");
+        // A web lesson: the same group, with sections.
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let mut h = harness(a);
+        open_bars(&h, 10, &["completion"]);
+        h.run_steps(6);
+        assert!(h.query_by_label("All Sections Viewed").is_some() && h.query_by_label("At Least Some Sections Viewed").is_some(), "the same group, counting sections");
+        h.get_by_label("At Least Some Sections Viewed").click();
+        h.run_steps(4);
+        let r = h.state().project.as_ref().unwrap().completion.clone().expect("rules set");
+        assert_eq!(r.viewed_count, Some(1), "three sections would be too many for a lesson with one");
+        assert!(h.query_by_label("Sections Viewed").is_some(), "the number of sections is asked for");
     }
 
     #[test]

@@ -266,3 +266,11 @@ Draft inventory, from the code and screenshots (`/tmp/shots/dialogs-*.png`). Not
 - The question editor (in a media question slide's Properties and in a web lesson's Question block): switches, Title Case captions with their help in notes, and the shared rows for Type, Points, Answer and Within, Minimum Words and Plays Allowed. Its list editors keep their compact rows.
 - The Find and Replace window, the group panel (Name, Alt Text) and the 360 image panel: shared rows and switches.
 - Still hand-built (left on purpose): the compact rows of the list editors; the Variables, Spelling, Accessibility Check, Brand Colors and Focus Order windows' own layouts (their buttons and labels are Title Case); the trigger cards' inputs.
+
+### Built: Completion rules (issue #82)
+- A Completion group in Project Settings of both lesson types, with the same switches: All Slides (Sections) Viewed, At Least Some Slides (Sections) Viewed (with a number), Quiz Completed, Quiz Passed, and "All of These" or "Any of These" once two are ticked. "Reset to Default" goes back to the way the lesson completed before (the project then has no rules).
+- Viewed means it has appeared on the learner's screen: a slide when it is shown; a section when all of its blocks have appeared (a web lesson's blocks scroll into view).
+- Both players use the same check (`shared_completion.js`). A score is told to the LMS once the quiz is done, and completion when the rules hold. SCORM 2004 keeps completion and pass or fail apart (completed and failed is possible); SCORM 1.2 has one status, where failed outranks completed.
+- A Complete Course trigger still completes the lesson at once, whatever the rules say.
+- The issues list warns about a quiz condition with no questions, and about more slides (sections) to view than there are.
+- Old lessons are unchanged: a project with no rules completes as it did (a web lesson by its older three-way choice).

@@ -1837,12 +1837,7 @@ impl App {
                 panel::note(ui, "The score a learner needs to pass the lesson.");
             });
             crate::ribbon::format_panel::section(ui, "completion", "Completion", false, |ui| {
-                if let Some(l) = p.lesson.as_mut() {
-                    let opts: Vec<(Completion, &str)> = Completion::ALL.iter().map(|c| (*c, c.label())).collect();
-                    panel::row(ui, "Complete When", "", |ui, w| {
-                        if let Some(c) = crate::ribbon::format_panel::pick(ui, "completion-rule", w, l.completion.label(), &opts, Some(l.completion)) { l.completion = c; changed = true; }
-                    });
-                }
+                crate::backstage::completion_group(ui, p, &mut changed);
             });
             crate::ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {

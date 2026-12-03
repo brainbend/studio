@@ -347,6 +347,10 @@ impl App {
             changed |= crate::panel::number(ui, "Pass Mark", "", &mut proj.pass_mark, 0..=100, " %");
             crate::panel::note(ui, "The score a learner needs to pass the lesson.");
         });
+        ribbon::format_panel::section(ui, "completion", "Completion", false, |ui| {
+            let proj = self.project.as_mut().unwrap();
+            completion_group(ui, proj, &mut changed);
+        });
         ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
             let proj = self.project.as_mut().unwrap();
             changed |= crate::panel::toggle(ui, &mut proj.show_menu, "Show Menu", "Scenes and slides, in the sidebar");
@@ -521,5 +525,46 @@ mod tests {
         for t in &TEMPLATES {
             assert!(t.available, "{} is on offer", t.kind.label());
         }
+    }
+}
+
+/// The Completion group of Project Settings, the same in a media lesson and a web lesson: what has to happen for the lesson to count as complete.
+pub(crate) fn completion_group(ui: &mut egui::Ui, p: &mut Project, changed: &mut bool) {
+    use brainbend_doc::CompletionRules;
+    use crate::panel;
+    let web = p.is_web();
+    let (units, units_lower) = if web { ("Sections", "sections") } else { ("Slides", "slides") };
+    let (has_questions, unit_count) = if web {
+        let l = p.lesson.as_ref();
+        (l.is_some_and(|l| l.sections.iter().any(|s| s.blocks.iter().any(|b| matches!(b.kind, brainbend_doc::lesson::BlockKind::KnowledgeCheck(_))))), l.map_or(1, |l| l.sections.len()))
+    } else {
+        (p.slides.iter().any(|s| matches!(s.kind, SlideKind::Question(_))), p.slides.len())
+    };
+    let custom = p.completion.is_some();
+    let mut rules = p.completion.clone().unwrap_or_else(|| {
+        if web { p.lesson.as_ref().map(|l| CompletionRules::from_web(l.completion)).unwrap_or_default() } else { CompletionRules::default_for(has_questions) }
+    });
+    let before = rules.clone();
+    panel::toggle(ui, &mut rules.all_viewed, &format!("All {units} Viewed"), "");
+    let mut at_least = rules.viewed_count.is_some();
+    if panel::toggle(ui, &mut at_least, &format!("At Least Some {units} Viewed"), "") {
+        rules.viewed_count = at_least.then(|| 3.min(unit_count.max(1)) as u32);
+    }
+    if let Some(n) = rules.viewed_count.as_mut() { panel::number(ui, &format!("{units} Viewed"), &format!("How many {units_lower} must have been viewed"), n, 1..=999, ""); }
+    panel::toggle(ui, &mut rules.quiz_completed, "Quiz Completed", "Every question has been answered");
+    panel::toggle(ui, &mut rules.quiz_passed, "Quiz Passed", "Every question has been answered and the score reaches the pass mark");
+    if rules.count() >= 2 {
+        panel::stack(ui, "Complete When", "", |ui| {
+            if let Some(i) = panel::choice(ui, &["All of These", "Any of These"], rules.any as usize) { rules.any = i == 1; }
+        });
+    }
+    panel::note(ui, if web { "Viewed means it has appeared on the learner's screen: a section is viewed when all of its blocks have." } else { "Viewed means the slide has appeared on the learner's screen." });
+    if !web { panel::note(ui, "A Complete Course trigger always completes the lesson."); }
+    if (rules.quiz_completed || rules.quiz_passed) && !has_questions { panel::note(ui, "There are no questions yet, so the quiz conditions are left out."); }
+    if rules.count() == 0 { panel::note(ui, "Nothing is ticked, so the lesson completes as it did before."); }
+    if rules != before { p.completion = Some(rules); *changed = true; }
+    if custom {
+        ui.add_space(panel::GAP);
+        if panel::button(ui, "Reset to Default", "Go back to the way the lesson completed before this was set").clicked() { p.completion = None; *changed = true; }
     }
 }
