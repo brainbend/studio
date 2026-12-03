@@ -870,7 +870,7 @@ impl Tool {
     }
     /// How big the tool's floating window starts.
     fn size(self) -> [f32; 2] {
-        match self { Tool::Variables => [420.0, 360.0], Tool::FocusOrder => [340.0, 360.0], Tool::Spelling => [460.0, 440.0], Tool::Find => [420.0, 320.0], Tool::Check => [520.0, 440.0], Tool::Colors => [360.0, 300.0] }
+        match self { Tool::Variables => [420.0, 360.0], Tool::FocusOrder => [340.0, 360.0], Tool::Spelling => [460.0, 440.0], Tool::Find => [420.0, 320.0], Tool::Check => [520.0, 440.0], Tool::Colors => [360.0, 520.0] }
     }
 }
 
@@ -14022,6 +14022,29 @@ mod tests {
         shot("panels-media-layers.png", dock::LAYERS);
     }
 
+    /// The color menu is as wide as its picker, with a long palette in it (BRAINBEND_SHOT_DIR: color-menu.png when set).
+    #[test]
+    fn the_color_menu_is_as_wide_as_its_picker_whatever_the_palette() {
+        use brainbend_doc::Rgba;
+        let palette: Vec<Rgba> = (0..10u8).map(|i| Rgba(i * 25, 255 - i * 20, 90 + i * 8, 255)).collect();
+        let width = std::cell::Cell::new(0.0f32);
+        let mut cur: Option<Rgba> = Some(Rgba(247, 238, 214, 255));
+        let frames = std::cell::Cell::new(0);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 560.0)).build_ui(|ui| {
+            // (the first frame is before the icon font is installed)
+            frames.set(frames.get() + 1);
+            if frames.get() <= 3 { return; }
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("palette-colors"), palette.clone()));
+            let r = egui::Frame::popup(ui.style()).show(ui, |ui| { ribbon::color_popup(ui, &mut cur, Some("No Color")); });
+            width.set(r.response.rect.width());
+        });
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(6);
+        assert!(width.get() <= 232.0 + 24.0, "the menu was {} wide", width.get());
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("color-menu.png")).unwrap(); }
+    }
+
     /// A branching scene in each mode of the Slide List (BRAINBEND_SHOT_DIR: lists-branch-*.png).
     #[test]
     fn shot_branching_slide_list() {
@@ -14104,6 +14127,7 @@ mod tests {
         shot("dialogs-variables.png", &|a| { a.variables_open = true; });
         shot("dialogs-find.png", &|a| { a.run_cmd(commands::Cmd::Find); });
         shot("dialogs-brand-colors.png", &|a| { a.theme_colors_open = true; });
+        shot("dialogs-brand-colors-set.png", &|a| { a.project.as_mut().unwrap().palette = vec![brainbend_doc::Rgba(0, 83, 158, 255), brainbend_doc::Rgba(240, 120, 30, 255), brainbend_doc::Rgba(40, 150, 90, 200)]; a.theme_colors_open = true; });
     }
 
     /// The panel style guide (docs/panel-style.md) in one test: an on or off choice is a switch, and a choice of one is buttons or a drop-down,

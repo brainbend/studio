@@ -734,18 +734,19 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
         let (sw, _) = ui.allocate_exact_size(egui::vec2(34.0, 24.0), egui::Sense::hover());
         ui.painter().rect_filled(sw, 3.0, color(Rgba(cur.0, cur.1, cur.2, 255)));
         ui.painter().rect_stroke(sw, 3.0, egui::Stroke::new(1.0, egui::Color32::from_gray(110)), egui::StrokeKind::Inside);
-        combo(ui.id().with("mode")).width(58.0).selected_text(if rgb_mode { "RGB" } else { "Hex" }).show_ui(ui, |ui| {
+        format_panel::fit_combo(ui, "color-mode", 64.0, if rgb_mode { "RGB" } else { "Hex" }, |ui| {
             if ui.selectable_label(!rgb_mode, "Hex").clicked() { rgb_mode = false; }
             if ui.selectable_label(rgb_mode, "RGB").clicked() { rgb_mode = true; }
         });
         if rgb_mode {
             ui.spacing_mut().item_spacing.x = 3.0;
-            for v in [&mut cur.0, &mut cur.1, &mut cur.2] { changed |= ui.add(egui::DragValue::new(v).range(0..=255).speed(0.5)).changed(); }
+            let each = ((ui.available_width() - 6.0) / 3.0).floor();
+            for v in [&mut cur.0, &mut cur.1, &mut cur.2] { changed |= ui.add_sized([each, 24.0], egui::DragValue::new(v).range(0..=255).speed(0.5)).changed(); }
         } else {
             // A typed code takes effect when Enter is pressed or the box is left, so half a code never sets a color.
             let id = ui.id().with("typed-color");
             let mut text: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| cur.hex());
-            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(86.0).hint_text("#4F81BD"));
+            let r = ui.add_sized([ui.available_width(), 24.0], egui::TextEdit::singleline(&mut text).hint_text("#4F81BD"));
             if r.has_focus() { ui.data_mut(|d| d.insert_temp(id, text.clone())); } else { ui.data_mut(|d| d.remove_temp::<String>(id)); }
             if r.lost_focus() {
                 if let Some(c) = Rgba::parse(&text) { *cur = Rgba(c.0, c.1, c.2, cur.3); changed = true; }
@@ -754,20 +755,20 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
         }
     });
     ui.data_mut(|d| d.insert_temp(rgb_id, rgb_mode));
-    ui.horizontal(|ui| {
-        ui.label("Opacity");
-        let mut pct = (cur.3 as f32 / 255.0 * 100.0).round();
-        ui.spacing_mut().slider_width = 110.0;
-        if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%").integer()).changed() { cur.3 = (pct / 100.0 * 255.0).round() as u8; changed = true; }
-    });
+    ui.add_space(4.0);
+    let mut pct = (cur.3 as f32 / 255.0 * 100.0).round();
+    if crate::panel::row(ui, "Opacity", "", |ui, cw| ui.add_sized([cw, crate::panel::ROW_H], egui::DragValue::new(&mut pct).range(0.0..=100.0).suffix(" %")).changed()) { cur.3 = (pct / 100.0 * 255.0).round() as u8; changed = true; }
     changed
 }
 
 /// The choices in a color menu: "none", the author's palette (when they have made one), recently used colors, and a free
 /// picker with a way to type a code, a + that adds the color to the palette and a pencil that edits the palette.
-fn color_popup(ui: &mut egui::Ui, cur: &mut Option<Rgba>, none_label: Option<&str>) -> bool {
+pub(crate) fn color_popup(ui: &mut egui::Ui, cur: &mut Option<Rgba>, none_label: Option<&str>) -> bool {
     let mut changed = false;
+    // The menu is as wide as its picker: the swatches wrap at that width instead of stretching the menu, and every row below fits it.
     ui.set_min_width(232.0);
+    ui.set_max_width(232.0);
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), 232.0f32));
     if let Some(label) = none_label {
         if ui.selectable_label(cur.is_none(), label).clicked() { *cur = None; changed = true; }
     }
@@ -1528,14 +1529,16 @@ impl App {
                 color_entry(ui, &mut draft);
             }
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if n == 0 {
-                    if ui.button("Add to Palette").clicked() { add = true; }
-                } else {
-                    if ui.add_enabled(n < Project::PALETTE_MAX, egui::Button::new("+ Add Color")).on_hover_text("Add a copy of this color, then change it").clicked() { add = true; }
-                    if ui.button("Remove").on_hover_text("Remove this color from the palette").clicked() { remove = true; }
-                }
-            });
+            if n == 0 {
+                if crate::panel::button(ui, "Add to Palette", "").clicked() { add = true; }
+            } else {
+                let half = ((ui.available_width() - 8.0) / 2.0).floor();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if ui.add_enabled(n < Project::PALETTE_MAX, egui::Button::new("+ Add Color").min_size(egui::vec2(half, crate::panel::ROW_H))).on_hover_text("Add a copy of this color, then change it").clicked() { add = true; }
+                    if ui.add(egui::Button::new("Remove").min_size(egui::vec2(half, crate::panel::ROW_H))).on_hover_text("Remove this color from the palette").clicked() { remove = true; }
+                });
+            }
         });
         if add {
             let c = if proj.palette.is_empty() { draft } else { proj.palette[sel.min(proj.palette.len() - 1)] };
