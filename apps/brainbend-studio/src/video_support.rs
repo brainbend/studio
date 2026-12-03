@@ -141,7 +141,7 @@ impl super::App {
                     ui.horizontal(|ui| {
                         let label = if matches!(phase, Phase::Failed(_)) { "Try again" } else { "Download" };
                         if ui.button(label).clicked() { act = Some(Act::Download); }
-                        if ui.button("Not now").on_hover_text("You can choose a picture for a video yourself instead.").clicked() { act = Some(Act::NotNow); }
+                        if ui.button("Not Now").on_hover_text("You can choose a picture for a video yourself instead.").clicked() { act = Some(Act::NotNow); }
                     });
                 }
             }

@@ -281,7 +281,7 @@ impl App {
             ui.weak("As shapes, each part can be recolored and restyled, and they stay together as one group. As a picture, it is drawn exactly as the file has it.");
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Editable shapes").clicked() { pick = Some(true); }
+                if ui.button("Editable Shapes").clicked() { pick = Some(true); }
                 if ui.button("Picture").clicked() { pick = Some(false); }
             });
         });

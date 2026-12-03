@@ -226,7 +226,7 @@ pub(super) fn font_list(ui: &mut egui::Ui, id: &str, current: &mut String, list_
           });
         });
         ui.separator();
-        if ui.button("More fonts from Google Fonts…").clicked() {
+        if ui.button("More Fonts From Google Fonts…").clicked() {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(MORE_FLAG), true));
             if in_popup { ui.close(); }
         }

@@ -259,3 +259,10 @@ Draft inventory, from the code and screenshots (`/tmp/shots/dialogs-*.png`). Not
 - Publish: SCORM version, orientation and slides per page are rows of equal buttons; slides to include, video height and frame rate are drop-downs; the yes or no options are switches; Title Case.
 - Studio Settings, Help, the AI settings, Find and Replace, the Equation editor and the status bar: switches; Studio Settings group names in Title Case.
 - Not done: the rest of the tool windows' rows and words (Variables, Spelling, Accessibility Check, Brand Colors, Focus Order), and the question editor's checkboxes and rows. They are in the final sweep.
+
+## Final sweep (done)
+- Every check box in the app is now a switch, except the tick that marks a row of a list; the radio buttons are button rows or drop-downs (the Completion rule is a drop-down, a 360 image's navigation is two buttons).
+- Every menu entry and button label is in Title Case. A test guards against new check boxes and radio buttons.
+- The question editor (in a media question slide's Properties and in a web lesson's Question block): switches, Title Case captions with their help in notes, and the shared rows for Type, Points, Answer and Within, Minimum Words and Plays Allowed. Its list editors keep their compact rows.
+- The Find and Replace window, the group panel (Name, Alt Text) and the 360 image panel: shared rows and switches.
+- Still hand-built (left on purpose): the compact rows of the list editors; the Variables, Spelling, Accessibility Check, Brand Colors and Focus Order windows' own layouts (their buttons and labels are Title Case); the trigger cards' inputs.

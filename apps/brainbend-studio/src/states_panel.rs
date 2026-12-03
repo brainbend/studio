@@ -413,12 +413,12 @@ pub fn editor(ui: &mut egui::Ui, o: &mut Object, viewed: &mut String, dim: &mut 
     if o.states.is_empty() {
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("{} has no states yet.", if o.name.is_empty() { "This object" } else { &o.name }));
-            if ui.button("Add button states").on_hover_text("Normal, Hover, Down, Visited and Disabled").clicked() {
+            if ui.button("Add Button States").on_hover_text("Normal, Hover, Down, Visited and Disabled").clicked() {
                 add_button_states(o);
                 *viewed = o.initial_state.clone();
                 out.changed = true;
             }
-            if ui.button("Add a state").clicked() {
+            if ui.button("Add a State").clicked() {
                 o.states.push(state_of(o));
                 o.initial_state = "Normal".into();
                 *viewed = "Normal".into();
@@ -474,7 +474,7 @@ pub fn editor(ui: &mut egui::Ui, o: &mut Object, viewed: &mut String, dim: &mut 
                 r.context_menu(|ui| {
                     if ui.add(egui::Button::new("Rename").shortcut_text("F2")).clicked() { act = Some((Act::Cmd(Cmd::Rename), s.name.clone())); ui.close(); }
                     if ui.add(egui::Button::new("New (a copy of this state)").shortcut_text(if cfg!(target_os = "macos") { "\u{2318}D" } else { "Ctrl+D" })).clicked() { act = Some((Act::Cmd(Cmd::Duplicate), s.name.clone())); ui.close(); }
-                    if ui.add_enabled(s.name != init, egui::Button::new("Start as this")).on_hover_text("The object begins in this state").clicked() { act = Some((Act::StartAs, s.name.clone())); ui.close(); }
+                    if ui.add_enabled(s.name != init, egui::Button::new("Start as This")).on_hover_text("The object begins in this state").clicked() { act = Some((Act::StartAs, s.name.clone())); ui.close(); }
                     ui.separator();
                     if ui.add_enabled(can_delete, egui::Button::new("Delete").shortcut_text("Delete")).clicked() { act = Some((Act::Cmd(Cmd::Delete), s.name.clone())); ui.close(); }
                 });
@@ -499,12 +499,12 @@ pub fn editor(ui: &mut egui::Ui, o: &mut Object, viewed: &mut String, dim: &mut 
         egui::Popup::from_toggle_button_response(&gear).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
             ui.set_min_width(200.0);
             if ui.add(egui::Button::new("Rename").shortcut_text("F2")).clicked() { act = Some((Act::Cmd(Cmd::Rename), viewed.clone())); }
-            if ui.add_enabled(*viewed != init, egui::Button::new("Start as this")).on_hover_text("The object begins in this state").clicked() { act = Some((Act::StartAs, viewed.clone())); }
+            if ui.add_enabled(*viewed != init, egui::Button::new("Start as This")).on_hover_text("The object begins in this state").clicked() { act = Some((Act::StartAs, viewed.clone())); }
             if ui.add(egui::Button::new("New (a copy of this state)").shortcut_text(if cfg!(target_os = "macos") { "\u{2318}D" } else { "Ctrl+D" })).clicked() { act = Some((Act::Cmd(Cmd::Duplicate), viewed.clone())); }
             if ui.add_enabled(can_delete, egui::Button::new("Delete").shortcut_text("Delete")).clicked() { act = Some((Act::Cmd(Cmd::Delete), viewed.clone())); }
             ui.separator();
-            if ui.button("Add the button states").on_hover_text("Add any missing Hover, Down, Visited and Disabled").clicked() { act = Some((Act::ButtonSet, viewed.clone())); }
-            if is_image && ui.button("Choose picture…").clicked() { out.want_picture = true; }
+            if ui.button("Add the Button States").on_hover_text("Add any missing Hover, Down, Visited and Disabled").clicked() { act = Some((Act::ButtonSet, viewed.clone())); }
+            if is_image && ui.button("Choose Picture…").clicked() { out.want_picture = true; }
         });
     });
     crate::panel::toggle(ui, dim, "Dim Other Objects", "Dim the other objects on the slide while you work on this one");

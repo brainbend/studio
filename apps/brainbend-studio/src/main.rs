@@ -1790,7 +1790,7 @@ impl App {
                     }
                     if sl.fade_ms > 0 {
                         ribbon::format_panel::row(ui, "Duration", |ui, w| { changed |= ui.add_sized([w, 22.0], egui::DragValue::new(&mut sl.fade_ms).range(50..=5000).speed(10.0).suffix(" ms")).changed(); });
-                        if ui.button("Apply to all slides").clicked() {
+                        if ui.button("Apply to All Slides").clicked() {
                             let (ms, tr) = (proj.slide_mut(slide_idx).fade_ms, proj.slide_mut(slide_idx).transition);
                             for s2 in proj.slides.iter_mut() { s2.fade_ms = ms; s2.transition = tr; }
                             changed = true;
@@ -2137,11 +2137,11 @@ impl App {
                                 if sugg.is_empty() { ui.weak("No suggestions"); }
                             });
                             ui.horizontal(|ui| {
-                                if ui.small_button("Go to").clicked() {
+                                if ui.small_button("Go To").clicked() {
                                     jump = Some((m.slide, if let brainbend_doc::find::Place::Object(l, o) = m.place { Some((l, o)) } else { None }, if let brainbend_doc::find::Place::Block(b) = m.place { Some(b) } else { None }));
                                 }
                                 if ui.small_button("Ignore").clicked() { ignore = Some(m.word.to_lowercase()); }
-                                if ui.small_button("Add to dictionary").on_hover_text("Saved with the project").clicked() { add = Some(m.word.to_lowercase()); }
+                                if ui.small_button("Add to Dictionary").on_hover_text("Saved with the project").clicked() { add = Some(m.word.to_lowercase()); }
                             });
                         });
                     }
@@ -2184,22 +2184,16 @@ impl App {
             let mut st = self.find.take().unwrap();
             let hits = self.project.as_ref().unwrap().find_text(&st.query, st.opts);
             crate::dock_tool(ui, "Find and Replace", &mut open, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Find     ");
-                    let r = ui.add(egui::TextEdit::singleline(&mut st.query).desired_width(f32::INFINITY));
+                panel::row(ui, "Find", "", |ui, cw| {
+                    let r = ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut st.query));
                     if st.focus { r.request_focus(); st.focus = false; }
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Replace");
-                    ui.add(egui::TextEdit::singleline(&mut st.with).desired_width(f32::INFINITY));
-                });
-                ui.horizontal(|ui| {
-                    crate::panel::toggle(ui, &mut st.opts.match_case, "Match Case", "");
-                    crate::panel::toggle(ui, &mut st.opts.whole_word, "Whole Word", "");
-                });
+                panel::row(ui, "Replace", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut st.with)); });
+                crate::panel::toggle(ui, &mut st.opts.match_case, "Match Case", "");
+                crate::panel::toggle(ui, &mut st.opts.whole_word, "Whole Word", "");
                 let total: usize = hits.iter().map(|h| h.count).sum();
                 ui.horizontal(|ui| {
-                    ui.add_enabled_ui(total > 0, |ui| { if ui.button("Replace all").clicked() { replace = Some(None); } });
+                    ui.add_enabled_ui(total > 0, |ui| { if ui.button("Replace All").clicked() { replace = Some(None); } });
                     if !st.query.is_empty() { ui.label(format!("{total} match{} in {} place{}", if total == 1 { "" } else { "es" }, hits.len(), if hits.len() == 1 { "" } else { "s" })); }
                 });
                 if !st.message.is_empty() { ui.weak(&st.message); }
@@ -2216,7 +2210,7 @@ impl App {
                                 brainbend_doc::find::Place::Block(_) => "block",
                             };
                             ui.label(format!("{} {} ({what}): {}", if web { "Section" } else { "Slide" }, h.slide + 1, h.context));
-                            if ui.small_button("Go to").clicked() {
+                            if ui.small_button("Go To").clicked() {
                                 jump = Some((h.slide, if let brainbend_doc::find::Place::Object(l, o) = h.place { Some((l, o)) } else { None }, if let brainbend_doc::find::Place::Block(b) = h.place { Some(b) } else { None }));
                             }
                             if ui.small_button("Replace").clicked() { replace = Some(Some(h.clone())); }
@@ -2266,12 +2260,12 @@ impl App {
                                 };
                                 ui.colored_label(col, tag);
                                 if web_check { ui.label(&i.message); } else { ui.label(format!("Slide {}: {}", i.at.slide + 1, i.message)); }
-                                if ui.small_button("Go to").clicked() { jump = Some(i.at.clone()); }
+                                if ui.small_button("Go To").clicked() { jump = Some(i.at.clone()); }
                             });
                         }
                     });
                 }
-                if ui.button("Run again").clicked() {
+                if ui.button("Run Again").clicked() {
                     self.check_results = self.project.as_ref().map(|p| p.check());
                 }
             });
@@ -4159,10 +4153,10 @@ impl App {
                 ui.separator();
                 let can_merge = self.cell_block().is_some_and(|(_, (r0, c0, r1, c1))| (r0, c0) != (r1, c1));
                 let can_split = self.selected_object().is_some_and(|o| o.table_span.is_some());
-                if ui.add_enabled(can_merge, egui::Button::new("Merge cells")).clicked() { self.merge_cells(); ui.close(); }
-                if ui.add_enabled(can_split, egui::Button::new("Split cell")).clicked() { self.split_cell(); ui.close(); }
+                if ui.add_enabled(can_merge, egui::Button::new("Merge Cells")).clicked() { self.merge_cells(); ui.close(); }
+                if ui.add_enabled(can_split, egui::Button::new("Split Cell")).clicked() { self.split_cell(); ui.close(); }
             });
-            ui.menu_button("Table style", |ui| {
+            ui.menu_button("Table Style", |ui| {
                 for st in brainbend_doc::tables::TableStyle::ALL {
                     if ui.button(st.label()).clicked() { self.restyle_table(st, self.table_opts); ui.close(); }
                 }
@@ -4174,10 +4168,10 @@ impl App {
             if ui.button("Delete").clicked() { self.delete_selected(); ui.close(); }
             ui.separator();
             ui.menu_button("Arrange", |ui| {
-                if ui.button("Bring to front").clicked() { self.reorder_selected(true); ui.close(); }
-                if ui.button("Bring forward").clicked() { self.reorder_step(true); ui.close(); }
-                if ui.button("Send backward").clicked() { self.reorder_step(false); ui.close(); }
-                if ui.button("Send to back").clicked() { self.reorder_selected(false); ui.close(); }
+                if ui.button("Bring to Front").clicked() { self.reorder_selected(true); ui.close(); }
+                if ui.button("Bring Forward").clicked() { self.reorder_step(true); ui.close(); }
+                if ui.button("Send Backward").clicked() { self.reorder_step(false); ui.close(); }
+                if ui.button("Send to Back").clicked() { self.reorder_selected(false); ui.close(); }
             });
             let can_restore = self.project.as_ref().is_some_and(|p| self.selection().iter().any(|&(li, oi)| p.slide_get(self.view.slide).and_then(|s| s.layers.get(li)).and_then(|l| l.objects.get(oi)).is_some_and(|o| natural_ratio(p, o).is_some())));
             if can_restore && ui.button("Restore Aspect Ratio").on_hover_text("Put a stretched picture or video back to the proportions of its file").clicked() { self.restore_aspect_ratio(); ui.close(); }
@@ -4187,28 +4181,28 @@ impl App {
                 }
                 ui.separator();
                 ui.add_enabled_ui(n > 2, |ui| {
-                    if ui.button("Distribute horizontally").clicked() { self.align_selected(0, 3); ui.close(); }
-                    if ui.button("Distribute vertically").clicked() { self.align_selected(1, 3); ui.close(); }
+                    if ui.button("Distribute Horizontally").clicked() { self.align_selected(0, 3); ui.close(); }
+                    if ui.button("Distribute Vertically").clicked() { self.align_selected(1, 3); ui.close(); }
                 });
             });
             ui.separator();
             ui.add_enabled_ui(n > 1, |ui| { if ui.button("Group").clicked() { self.group_selected(); ui.close(); } });
             if ui.button("Ungroup").clicked() { self.ungroup_selected(); ui.close(); }
             ui.separator();
-            if self.panels.states && self.selected_object().is_some_and(states_panel::supports_states) && ui.button("Edit states…").clicked() { self.show_panel_tab(P_STATES); ui.close(); }
+            if self.panels.states && self.selected_object().is_some_and(states_panel::supports_states) && ui.button("Edit States…").clicked() { self.show_panel_tab(P_STATES); ui.close(); }
             if self.panels.triggers && ui.button("Triggers…").on_hover_text("Show this object's triggers").clicked() { self.right_tab = 1; ui.close(); }
         });
         if !has_sel {
             // On empty canvas: put something on the slide.
             ui.separator();
             ui.menu_button("Objects", |ui| {
-                if ui.button("Text box").clicked() { self.insert_text(); ui.close(); }
+                if ui.button("Text Box").clicked() { self.insert_text(); ui.close(); }
                 if ui.button("Rectangle").clicked() { self.insert_rect(); ui.close(); }
                 if ui.button("Ellipse").clicked() { self.insert_ellipse(); ui.close(); }
                 if ui.button("Button").clicked() { self.insert_button(); ui.close(); }
                 if ui.button("Picture…").clicked() { self.insert_image(); ui.close(); }
             });
-            if ui.button("New layer").clicked() { self.add_layer(); ui.close(); }
+            if ui.button("New Layer").clicked() { self.add_layer(); ui.close(); }
         }
     }
 
@@ -4755,8 +4749,8 @@ impl App {
                             if ui.button("Show for the Whole Timeline").clicked() { row_action = Some((top, 8)); ui.close(); }
                             ui.separator();
                             if ui.button("Duplicate").clicked() { row_action = Some((top, 1)); ui.close(); }
-                            if ui.button("Bring to front").clicked() { row_action = Some((top, 5)); ui.close(); }
-                            if ui.button("Send to back").clicked() { row_action = Some((top, 6)); ui.close(); }
+                            if ui.button("Bring to Front").clicked() { row_action = Some((top, 5)); ui.close(); }
+                            if ui.button("Send to Back").clicked() { row_action = Some((top, 6)); ui.close(); }
                             if ui.button("Ungroup").clicked() { row_action = Some((top, 4)); ui.close(); }
                             ui.separator();
                             if ui.button("Delete").clicked() { row_action = Some((top, 0)); ui.close(); }
@@ -4856,8 +4850,8 @@ impl App {
                 name_resp.context_menu(|ui| {
                     if ui.button("Rename").clicked() { self.snapshot(); self.view.obj_edit = Some((li, oi)); ui.close(); }
                     if ui.button("Duplicate").clicked() { row_action = Some((oi, 1)); ui.close(); }
-                    if ui.button("Bring to front").clicked() { row_action = Some((oi, 2)); ui.close(); }
-                    if ui.button("Send to back").clicked() { row_action = Some((oi, 3)); ui.close(); }
+                    if ui.button("Bring to Front").clicked() { row_action = Some((oi, 2)); ui.close(); }
+                    if ui.button("Send to Back").clicked() { row_action = Some((oi, 3)); ui.close(); }
                     ui.separator();
                     // Grouping and aligning act on what is chosen: this row, unless it is already one of several chosen.
                     let choose = |app: &mut App| { if !app.selection().contains(&(li, oi)) { app.view.selected = Some((li, oi)); app.view.multi.clear(); } };
@@ -4870,8 +4864,8 @@ impl App {
                         }
                     });
                     ui.add_enabled_ui(n_sel > 2, |ui| {
-                        if ui.button("Distribute horizontally").clicked() { choose(self); self.align_selected(0, 3); ui.close(); }
-                        if ui.button("Distribute vertically").clicked() { choose(self); self.align_selected(1, 3); ui.close(); }
+                        if ui.button("Distribute Horizontally").clicked() { choose(self); self.align_selected(0, 3); ui.close(); }
+                        if ui.button("Distribute Vertically").clicked() { choose(self); self.align_selected(1, 3); ui.close(); }
                     });
                     ui.separator();
                     if ui.button("Delete").clicked() { row_action = Some((oi, 0)); ui.close(); }
@@ -5610,18 +5604,18 @@ impl App {
         let owner_name = owner.map(|k| slide.layers[li].objects[k].name.clone()).unwrap_or_default();
         let (mut new_name, mut new_alt) = (name.clone(), owner_alt.clone());
         ui.label(egui::RichText::new(format!("Group of {} objects", members.len())).weak());
-        ui.horizontal(|ui| { ui.label("Name"); ui.add(egui::TextEdit::singleline(&mut new_name).hint_text("Group").desired_width(f32::INFINITY)); });
+        panel::row(ui, "Name", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut new_name).hint_text("Group")); });
         match owner {
             None => { ui.weak("Not clickable. Add a click trigger on the Triggers tab and the group works as one button."); }
             Some(_) => {
                 let id = egui::Id::new(("group-alt-uses-text", gid.clone()));
                 if has_text {
                     let mut uses_text = owner_alt.trim().is_empty() && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
-                    if ui.checkbox(&mut uses_text, "Use the group's text for screen readers").on_hover_text("Screen readers read the words on its parts. Untick to give the group a different description, such as \"Go to Fire exits\".").changed() {
+                    if crate::panel::toggle(ui, &mut uses_text, "Use the Group's Text for Screen Readers", "Screen readers read the words on its parts. Untick to give the group a different description, such as \"Go to Fire exits\".") {
                         ctx.data_mut(|d| d.insert_temp(id, uses_text));
                         if uses_text { new_alt.clear(); }
                     }
-                    if !uses_text { ui.horizontal(|ui| { ui.label("Alt text"); ui.add(egui::TextEdit::singleline(&mut new_alt).hint_text("what it does, if not its text").desired_width(f32::INFINITY)); }); }
+                    if !uses_text { panel::row(ui, "Alt Text", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut new_alt).hint_text("What it does, if not its text")); }); }
                 } else {
                     ui.horizontal(|ui| { ui.label("Label"); ui.add(egui::TextEdit::singleline(&mut new_alt).hint_text("what pressing the group does").desired_width(f32::INFINITY)); });
                 }
@@ -5918,10 +5912,10 @@ impl App {
                     }
                 }) });
                 row.response.context_menu(|ui| {
-                    if ui.button("Copy name").clicked() { ui.ctx().copy_text(v.name.clone()); ui.close(); }
+                    if ui.button("Copy Name").clicked() { ui.ctx().copy_text(v.name.clone()); ui.close(); }
                     if ui.button("Duplicate").clicked() { dup_var = Some(v.id.clone()); ui.close(); }
                     if ui.button("Rename…").clicked() { start_rename = Some((v.id.clone(), v.name.clone())); ui.close(); }
-                    ui.menu_button("Change type", |ui| {
+                    ui.menu_button("Change Type", |ui| {
                         use brainbend_doc::variables::{type_of, VarType};
                         let now = type_of(&v.initial);
                         for t in VarType::ALL {
@@ -6031,15 +6025,15 @@ impl App {
                 rows.push((li, rect));
                 if resp.secondary_clicked() { self.view.layer = li; self.view.selected = None; }
                 resp.context_menu(|ui| {
-                    if ui.button("New layer").clicked() { self.add_layer(); ui.close(); }
+                    if ui.button("New Layer").clicked() { self.add_layer(); ui.close(); }
                     ui.separator();
                     if ui.button("Rename").clicked() { self.snapshot(); self.view.layer = li; self.layer_edit = Some(li); ui.close(); }
                     ui.add_enabled_ui(li > 0, |ui| {
                         let shown = self.view.visible.get(li).copied().unwrap_or(true);
                         if ui.button(if shown { "Hide" } else { "Show" }).clicked() { if let Some(v) = self.view.visible.get_mut(li) { *v = !*v; } ui.close(); }
                         if ui.button("Duplicate").clicked() { self.duplicate_layer(li); ui.close(); }
-                        ui.add_enabled_ui(li + 1 < n, |ui| { if ui.button("Bring forward").clicked() { self.move_layer(li, li + 1); ui.close(); } });
-                        ui.add_enabled_ui(li > 1, |ui| { if ui.button("Send backward").clicked() { self.move_layer(li, li - 1); ui.close(); } });
+                        ui.add_enabled_ui(li + 1 < n, |ui| { if ui.button("Bring Forward").clicked() { self.move_layer(li, li + 1); ui.close(); } });
+                        ui.add_enabled_ui(li > 1, |ui| { if ui.button("Send Backward").clicked() { self.move_layer(li, li - 1); ui.close(); } });
                         ui.separator();
                         if ui.button("Delete").clicked() { self.delete_layer(li); ui.close(); }
                     });
@@ -6789,7 +6783,7 @@ fn question_area_editor(ui: &mut egui::Ui, q: &mut Question, slide_w: f32, slide
     let mut changed = false;
     ui.separator();
     let mut own = q.area.is_some();
-    if ui.checkbox(&mut own, "Place the question in its own area").on_hover_text("Off: the question fills the slide on a pale ground. On: the slide's background and objects show around it.").changed() {
+    if crate::panel::toggle(ui, &mut own, "Place the Question in Its Own Area", "Off: the question fills the slide on a pale ground. On: the slide's background and objects show around it.") {
         q.area = own.then(|| QuestionArea::default_for(slide_w, slide_h));
         changed = true;
     }
@@ -6827,9 +6821,8 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
         QuestionStyle::Dropdowns { .. } => "Choose from lists",
         QuestionStyle::LabelPicture { .. } => "Label the picture",
     };
-    ui.horizontal(|ui| {
-        ui.label("Type");
-        combo("qstyle").selected_text(kind_label).show_ui(ui, |ui| {
+    panel::row(ui, "Type", "", |ui, cw| {
+        combo("qstyle").width(cw + 8.0).selected_text(kind_label).show_ui(ui, |ui| {
             if ui.selectable_label(matches!(q.style, QuestionStyle::Choice) && !q.multiple, "Multiple choice").clicked() {
                 q.style = QuestionStyle::Choice; q.multiple = false;
                 if q.choices.len() < 2 { q.choices = Question::new_single().choices; }
@@ -6885,9 +6878,8 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 q.style = keep.style; q.points = 0.0; q.feedback_correct = keep.feedback_correct; q.feedback_incorrect = keep.feedback_incorrect; changed = true;
             }
         });
-        ui.label("Points");
-        changed |= ui.add(egui::DragValue::new(&mut q.points).range(0.0..=100.0).speed(0.1)).changed();
     });
+    changed |= panel::number(ui, "Points", "", &mut q.points, 0.0..=100.0, "");
     let multiple = q.multiple;
     match &mut q.style {
         QuestionStyle::Choice => {
@@ -6908,7 +6900,7 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { q.choices.remove(i); changed = true; }
-            if ui.button("+ Add choice").clicked() {
+            if ui.button("+ Add Choice").clicked() {
                 q.choices.push(Choice { id: new_id(), text: "New choice".into(), correct: false });
                 changed = true;
             }
@@ -6917,7 +6909,8 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
             }
         }
         QuestionStyle::TextEntry { accepted, case_sensitive } => {
-            ui.label("Accepted answers (any one is correct)");
+            ui.label("Accepted Answers");
+            crate::panel::note(ui, "Any one is correct.");
             let mut remove = None;
             for (i, a) in accepted.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6926,14 +6919,15 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { accepted.remove(i); changed = true; }
-            if ui.button("+ Add answer").clicked() { accepted.push(String::new()); changed = true; }
-            changed |= ui.checkbox(case_sensitive, "Match upper/lower case").changed();
+            if ui.button("+ Add Answer").clicked() { accepted.push(String::new()); changed = true; }
+            changed |= crate::panel::toggle(ui, case_sensitive, "Match Upper/Lower Case", "");
             if accepted.iter().all(|a| a.trim().is_empty()) {
                 ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Add at least one accepted answer.");
             }
         }
         QuestionStyle::Matching { pairs } => {
-            ui.label("Pairs (left item, matching right item)");
+            ui.label("Pairs");
+            crate::panel::note(ui, "Left item, matching right item.");
             let mut remove = None;
             for (i, (l, r)) in pairs.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6944,11 +6938,12 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { pairs.remove(i); changed = true; }
-            if ui.button("+ Add pair").clicked() { pairs.push((String::new(), String::new())); changed = true; }
+            if ui.button("+ Add Pair").clicked() { pairs.push((String::new(), String::new())); changed = true; }
             if pairs.len() < 2 { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Needs at least two pairs."); }
         }
         QuestionStyle::Sequence { items } => {
-            ui.label("Items, in the correct order (learners see them shuffled)");
+            ui.label("Items, in the Correct Order");
+            crate::panel::note(ui, "Learners see them shuffled.");
             let (mut remove, mut up) = (None, None);
             for (i, it) in items.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6960,20 +6955,22 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
             }
             if let Some(i) = up { items.swap(i, i - 1); changed = true; }
             if let Some(i) = remove { items.remove(i); changed = true; }
-            if ui.button("+ Add item").clicked() { items.push(String::new()); changed = true; }
+            if ui.button("+ Add Item").clicked() { items.push(String::new()); changed = true; }
             if items.len() < 2 { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Needs at least two items."); }
         }
         QuestionStyle::FillBlanks { text, case_sensitive } => {
-            ui.label("Passage (put each answer in *stars*; *a/b* accepts either)");
+            ui.label("Passage");
+            crate::panel::note(ui, "Put each answer in *stars*; *a/b* accepts either.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(5).desired_width(f32::INFINITY)).changed();
-            changed |= ui.checkbox(case_sensitive, "Match upper/lower case").changed();
+            changed |= crate::panel::toggle(ui, case_sensitive, "Match Upper/Lower Case", "");
             let n = brainbend_doc::passage::blanks(text).len();
             if n == 0 { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Wrap at least one answer in *stars*."); } else { ui.weak(format!("{n} blank{}", if n == 1 { "" } else { "s" })); }
         }
         QuestionStyle::DragWords { text, distractors } => {
-            ui.label("Passage (put each answer in *stars*)");
+            ui.label("Passage");
+            crate::panel::note(ui, "Put each answer in *stars*.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(5).desired_width(f32::INFINITY)).changed();
-            ui.label("Spare words that belong in no blank");
+            ui.label("Spare Words That Belong in No Blank");
             let mut remove = None;
             for (i, d) in distractors.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6982,35 +6979,32 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { distractors.remove(i); changed = true; }
-            if ui.button("+ Add spare word").clicked() { distractors.push(String::new()); changed = true; }
+            if ui.button("+ Add Spare Word").clicked() { distractors.push(String::new()); changed = true; }
             if brainbend_doc::passage::blanks(text).is_empty() { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Wrap at least one answer in *stars*."); }
         }
         QuestionStyle::MarkWords { text } => {
-            ui.label("Passage (put each correct word in *stars*)");
+            ui.label("Passage");
+            crate::panel::note(ui, "Put each correct word in *stars*.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(5).desired_width(f32::INFINITY)).changed();
             if brainbend_doc::passage::blanks(text).is_empty() { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Mark at least one word with *stars*."); }
         }
         QuestionStyle::Numeric { answer, tolerance } => {
-            ui.horizontal(|ui| {
-                ui.label("Answer");
-                changed |= ui.add(egui::DragValue::new(answer).speed(0.1)).changed();
-                ui.label("within");
-                changed |= ui.add(egui::DragValue::new(tolerance).speed(0.01).range(0.0..=1.0e9)).changed();
-            });
+            changed |= panel::number(ui, "Answer", "", answer, f64::MIN..=f64::MAX, "");
+            changed |= panel::number(ui, "Within", "How far from the answer still counts as correct", tolerance, 0.0..=1.0e9, "");
         }
         QuestionStyle::Hotspot { asset, alt, regions } => {
             ui.horizontal(|ui| {
                 ui.label(if asset.is_some() { "Picture: chosen" } else { "Picture: none" });
-                if ui.button("Choose picture…").clicked() { *want = Some(AssetWant::Image); }
+                if ui.button("Choose Picture…").clicked() { *want = Some(AssetWant::Image); }
             });
-            ui.label("Description for screen readers");
+            ui.label("Description for Screen Readers");
             changed |= ui.add(egui::TextEdit::singleline(alt).desired_width(f32::INFINITY)).changed();
-            ui.label("Correct areas: drag on the picture in the slide preview. A click inside any of them is correct.");
+            crate::panel::note(ui, "Correct areas: drag on the picture in the slide preview. A click inside any of them is correct.");
             let mut remove = None;
             for (i, r) in regions.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(format!("Area {}", i + 1));
-                    changed |= ui.checkbox(&mut r.ellipse, "oval").changed();
+                    changed |= crate::panel::toggle(ui, &mut r.ellipse, "Oval", "");
                     if ui.small_button("x").clicked() { remove = Some(i); }
                 });
             }
@@ -7019,18 +7013,19 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
         }
         QuestionStyle::Likert { statements, scale, reversed, total_variable } => {
             reversed.resize(statements.len(), false);
-            ui.label("Statements to rate");
+            ui.label("Statements to Rate");
             let mut remove = None;
             for (i, t) in statements.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     changed |= ui.add(egui::TextEdit::singleline(t).desired_width(150.0)).changed();
-                    changed |= ui.checkbox(&mut reversed[i], "Rev").on_hover_text("Reverse scored: the last scale point counts as 1").changed();
+                    changed |= crate::panel::toggle(ui, &mut reversed[i], "Reverse", "Reverse scored: the last scale point counts as 1");
                     if ui.small_button("x").clicked() { remove = Some(i); }
                 });
             }
             if let Some(i) = remove { statements.remove(i); reversed.remove(i); changed = true; }
-            if ui.button("+ Add statement").clicked() { statements.push(String::new()); reversed.push(false); changed = true; }
-            ui.label("Scale (left to right)");
+            if ui.button("+ Add Statement").clicked() { statements.push(String::new()); reversed.push(false); changed = true; }
+            ui.label("Scale");
+            crate::panel::note(ui, "Left to right.");
             let mut remove = None;
             let can_remove = scale.len() > 2;
             for (i, t) in scale.iter_mut().enumerate() {
@@ -7040,8 +7035,8 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { scale.remove(i); changed = true; }
-            if ui.button("+ Add scale point").clicked() { scale.push(String::new()); changed = true; }
-            ui.label("Save the total score in");
+            if ui.button("+ Add Scale Point").clicked() { scale.push(String::new()); changed = true; }
+            ui.label("Save the Total Score In");
             let shown = total_variable.as_ref().and_then(|id| number_vars.iter().find(|v| &v.0 == id)).map(|v| v.1.clone()).unwrap_or_else(|| "nothing".into());
             combo("likert_total").selected_text(shown).show_ui(ui, |ui| {
                 if ui.selectable_label(total_variable.is_none(), "nothing").clicked() { *total_variable = None; changed = true; }
@@ -7053,26 +7048,22 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
             ui.weak("A survey is not graded (points stay at 0). The total adds each statement's chosen position, 1 for the first point.");
         }
         QuestionStyle::Reflection { min_words } => {
-            ui.horizontal(|ui| {
-                ui.label("Minimum words");
-                changed |= ui.add(egui::DragValue::new(min_words).range(0..=500)).changed();
-            });
+            changed |= panel::number(ui, "Minimum Words", "", min_words, 0..=500, "");
             ui.weak("The answer is not graded. Learners type in their own words and send it.");
         }
         QuestionStyle::Dictation { asset, text, max_plays } => {
             ui.horizontal(|ui| {
                 ui.label(if asset.is_some() { "Audio: chosen" } else { "Audio: none" });
-                if ui.button("Choose audio…").clicked() { *want = Some(AssetWant::Audio); }
+                if ui.button("Choose Audio…").clicked() { *want = Some(AssetWant::Audio); }
             });
-            ui.label("What the clip says (learners type this; case and punctuation are ignored)");
+            ui.label("What the Clip Says");
+            crate::panel::note(ui, "Learners type this; case and punctuation are ignored.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(3).desired_width(f32::INFINITY)).changed();
-            ui.horizontal(|ui| {
-                ui.label("Plays allowed (0 = no limit)");
-                changed |= ui.add(egui::DragValue::new(max_plays).range(0..=20)).changed();
-            });
+            changed |= panel::number(ui, "Plays Allowed", "0 means no limit", max_plays, 0..=20, "");
         }
         QuestionStyle::Dropdowns { text } => {
-            ui.label("Passage (write each blank as *right/wrong/wrong*; the first option is the correct one)");
+            ui.label("Passage");
+            crate::panel::note(ui, "Write each blank as *right/wrong/wrong*; the first option is the correct one.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(5).desired_width(f32::INFINITY)).changed();
             let blanks = brainbend_doc::passage::blanks(text);
             if blanks.is_empty() || blanks.iter().any(|b| b.len() < 2) { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Every blank needs the right answer and at least one wrong one."); }
@@ -7080,22 +7071,22 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
         QuestionStyle::LabelPicture { asset, alt, zones, distractors } => {
             ui.horizontal(|ui| {
                 ui.label(if asset.is_some() { "Picture: chosen" } else { "Picture: none" });
-                if ui.button("Choose picture…").clicked() { *want = Some(AssetWant::Image); }
+                if ui.button("Choose Picture…").clicked() { *want = Some(AssetWant::Image); }
             });
-            ui.label("Description for screen readers");
+            ui.label("Description for Screen Readers");
             changed |= ui.add(egui::TextEdit::singleline(alt).desired_width(f32::INFINITY)).changed();
-            ui.label("Areas and their labels: drag on the picture in the slide preview to add an area.");
+            crate::panel::note(ui, "Areas and their labels: drag on the picture in the slide preview to add an area.");
             let mut remove = None;
             for (i, z) in zones.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(format!("{}.", i + 1));
                     changed |= ui.add(egui::TextEdit::singleline(&mut z.label).desired_width(120.0)).changed();
-                    changed |= ui.checkbox(&mut z.region.ellipse, "oval").changed();
+                    changed |= crate::panel::toggle(ui, &mut z.region.ellipse, "Oval", "");
                     if ui.small_button("x").clicked() { remove = Some(i); }
                 });
             }
             if let Some(i) = remove { zones.remove(i); changed = true; }
-            ui.label("Spare labels that belong nowhere");
+            ui.label("Spare Labels That Belong Nowhere");
             let mut remove = None;
             for (i, d) in distractors.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -7104,17 +7095,18 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { distractors.remove(i); changed = true; }
-            if ui.button("+ Add spare label").clicked() { distractors.push(String::new()); changed = true; }
+            if ui.button("+ Add Spare Label").clicked() { distractors.push(String::new()); changed = true; }
             if zones.is_empty() { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Draw at least one area."); }
         }
         QuestionStyle::Categorize { categories } => {
-            ui.label("Groups and the items that belong in each (learners see the items shuffled)");
+            ui.label("Groups and the Items That Belong in Each");
+            crate::panel::note(ui, "Learners see the items shuffled.");
             let mut remove = None;
             for (ci, (name, items)) in categories.iter_mut().enumerate() {
                 ui.group(|ui| {
                     ui.horizontal(|ui| {
                         changed |= ui.add(egui::TextEdit::singleline(name).desired_width(130.0).hint_text("group name")).changed();
-                        if ui.small_button("Delete group").clicked() { remove = Some(ci); }
+                        if ui.small_button("Delete Group").clicked() { remove = Some(ci); }
                     });
                     let mut drop_item = None;
                     for (ii, it) in items.iter_mut().enumerate() {
@@ -7124,17 +7116,17 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                         });
                     }
                     if let Some(ii) = drop_item { items.remove(ii); changed = true; }
-                    if ui.small_button("+ Add item").clicked() { items.push(String::new()); changed = true; }
+                    if ui.small_button("+ Add Item").clicked() { items.push(String::new()); changed = true; }
                 });
             }
             if let Some(ci) = remove { categories.remove(ci); changed = true; }
-            if ui.button("+ Add group").clicked() { categories.push((String::new(), vec![String::new()])); changed = true; }
+            if ui.button("+ Add Group").clicked() { categories.push((String::new(), vec![String::new()])); changed = true; }
             if categories.len() < 2 { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Needs at least two groups."); }
         }
     }
-    ui.label("Feedback when correct");
+    ui.label("Feedback When Correct");
     changed |= ui.text_edit_singleline(&mut q.feedback_correct).changed();
-    ui.label("Feedback when incorrect");
+    ui.label("Feedback When Incorrect");
     changed |= ui.text_edit_singleline(&mut q.feedback_incorrect).changed();
     changed
 }
@@ -7203,7 +7195,7 @@ fn pick_var(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, cur
             }
         }
         ui.separator();
-        if ui.button("+ New variable…").clicked() {
+        if ui.button("+ New Variable…").clicked() {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("open-variables"), true));
             ui.close();
         }
@@ -7227,7 +7219,7 @@ fn pick(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, current
 /// A color button for an optional color (with a "none" tick). Returns true when it changed.
 fn value_editor(ui: &mut egui::Ui, v: &mut Value) -> bool {
     match v {
-        Value::Bool(b) => ui.checkbox(b, if *b { "true" } else { "false" }).changed(),
+        Value::Bool(b) => crate::panel::toggle(ui, b, if *b { "True" } else { "False" }, ""),
         Value::Num(n) => ui.add(egui::DragValue::new(n).speed(0.1)).changed(),
         Value::Text(t) => ui.add(egui::TextEdit::singleline(t).desired_width(120.0)).changed(),
     }
@@ -7529,8 +7521,8 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
         }) });
         group.response.context_menu(|ui| {
             if ui.button("Duplicate").clicked() { op = Some((i, 0)); ui.close(); }
-            if ui.add_enabled(Some(i) != first_idx, egui::Button::new("Move up")).clicked() { op = Some((i, 1)); ui.close(); }
-            if ui.add_enabled(Some(i) != last_idx, egui::Button::new("Move down")).clicked() { op = Some((i, 2)); ui.close(); }
+            if ui.add_enabled(Some(i) != first_idx, egui::Button::new("Move Up")).clicked() { op = Some((i, 1)); ui.close(); }
+            if ui.add_enabled(Some(i) != last_idx, egui::Button::new("Move Down")).clicked() { op = Some((i, 2)); ui.close(); }
             ui.separator();
             if ui.button("Delete").clicked() { remove = Some(i); ui.close(); }
         });
@@ -8042,7 +8034,7 @@ impl App {
                 ui.label("This project has changes that have not been saved.");
                 ui.horizontal(|ui| {
                     if ui.button("Save").clicked() { chosen = Some((true, true)); }
-                    if ui.button("Don't save").clicked() { chosen = Some((false, true)); }
+                    if ui.button("Don't Save").clicked() { chosen = Some((false, true)); }
                     if ui.button("Cancel").clicked() { chosen = Some((false, false)); }
                 });
             });
@@ -8095,7 +8087,7 @@ impl App {
                     ui.heading("BrainBend Studio");
                     ui.label("Open a .brainbend, .story or .pptx file, or start from scratch.");
                     ui.add_space(12.0);
-                    if ui.button("New project").clicked() { self.new_project(); }
+                    if ui.button("New Project").clicked() { self.new_project(); }
                 });
             });
             return;
@@ -9125,7 +9117,7 @@ impl App {
                         if sugg.is_empty() { ui.weak("No suggestions"); }
                         ui.separator();
                         if ui.button("Ignore").clicked() { spell_action = Some((false, w.to_lowercase())); ui.close(); }
-                        if ui.button("Add to dictionary").clicked() { spell_action = Some((true, w.to_lowercase())); ui.close(); }
+                        if ui.button("Add to Dictionary").clicked() { spell_action = Some((true, w.to_lowercase())); ui.close(); }
                     });
                 });
                 if let Some((add, w)) = spell_action {
@@ -9699,7 +9691,7 @@ mod tests {
         // Without a key of its own, GPT is not set up, whatever other keys there are.
         h.state_mut().assistant.settings.keys[1].clear();
         h.run_steps(3);
-        assert!(h.query_by_label("Set up AI").is_some() && h.query_by_label("Send").is_none());
+        assert!(h.query_by_label("Set Up AI").is_some() && h.query_by_label("Send").is_none());
         assert_eq!(h.state().assistant.settings.keys[0], "sk-ant-test", "and the Claude key is kept for when it is chosen again");
     }
 
@@ -9716,14 +9708,14 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         h.run_steps(3);
-        h.get_by_label("Set up AI").click();
+        h.get_by_label("Set Up AI").click();
         h.run_steps(3);
         h.get_by_label("Use a subscription").click();
         h.run_steps(3);
         // The plain shell stands in for a tool, which would be found on the author's PATH.
         h.state_mut().assistant.term_tool = 3;
         h.run_steps(2);
-        h.get_by_label("Open in the AI tab").click();
+        h.get_by_label("Open in the AI Tab").click();
         h.run_steps(5);
         assert!(h.state().assistant.terminal.is_some(), "{:?}", h.state().assistant.terminal_error);
         assert!(h.state().mcp.running(), "the connection was turned on for it");
@@ -9737,7 +9729,7 @@ mod tests {
         h.get_by_label("Close").click();
         h.run_steps(3);
         assert!(h.state().assistant.terminal.is_none() && !h.state().assistant.shows_terminal(), "closing it stops it");
-        assert!(h.query_by_label("Set up AI").is_none(), "the connection is still on, so the tab is not the empty one");
+        assert!(h.query_by_label("Set Up AI").is_none(), "the connection is still on, so the tab is not the empty one");
     }
 
     #[test]
@@ -9814,21 +9806,21 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         h.run_steps(4);
-        assert!(h.query_by_label("Set up AI").is_some(), "one button to set it up");
-        assert!(h.query_by_label("Send").is_none() && h.query_by_label("Save key").is_none() && h.query_by_label("What AI may do").is_none(), "and nothing else");
-        h.get_by_label("Set up AI").click();
+        assert!(h.query_by_label("Set Up AI").is_some(), "one button to set it up");
+        assert!(h.query_by_label("Send").is_none() && h.query_by_label("Save Key").is_none() && h.query_by_label("What AI may do").is_none(), "and nothing else");
+        h.get_by_label("Set Up AI").click();
         h.run_steps(3);
         assert!(h.state().assistant.setup_open);
         assert!(h.query_by_label("Use an API key").is_some() && h.query_by_label("Use a subscription").is_some(), "two ways to set up");
-        assert!(h.query_by_label("Save key").is_some(), "the key comes first");
+        assert!(h.query_by_label("Save Key").is_some(), "the key comes first");
         assert!(h.query_by_label_contains("goes to Anthropic and is billed to your key").is_some(), "it says where the lesson's content goes");
         h.state_mut().assistant.settings.keys[0] = "sk-ant-test".into();
         h.run_steps(3);
-        assert!(h.query_by_label_contains("✓ Key saved").is_some() && h.query_by_label("Save key").is_none());
+        assert!(h.query_by_label_contains("✓ Key saved").is_some() && h.query_by_label("Save Key").is_none());
         h.get_by_label("Done").click();
         h.run_steps(3);
         assert!(!h.state().assistant.setup_open);
-        assert!(h.query_by_label("Set up AI").is_none(), "once it is set up the button is gone from the tab");
+        assert!(h.query_by_label("Set Up AI").is_none(), "once it is set up the button is gone from the tab");
         assert!(h.query_by_label("Send").is_some() && h.query_by_label("New chat").is_some());
         assert!(h.query_by_label_contains("Make a title slide").is_some(), "it offers a few ways to start");
         assert!(h.query_by_label("Settings").is_some(), "and the settings are one click away");
@@ -9841,22 +9833,22 @@ mod tests {
         a.new_project();
         let mut h = harness(a);
         h.run_steps(3);
-        assert!(h.query_by_label("Not now").is_none(), "nothing asks until a feature needs the program");
+        assert!(h.query_by_label("Not Now").is_none(), "nothing asks until a feature needs the program");
         h.state_mut().video_support.phase = video_support::Phase::Asking;
         h.state_mut().video_support.why = "make a picture of the video".into();
         h.run_steps(3);
         assert!(h.query_by_label_contains("Studio needs a video program to make a picture of the video").is_some(), "it says what for");
-        assert!(h.query_by_label("Download").is_some() && h.query_by_label("Not now").is_some());
-        h.get_by_label("Not now").click();
+        assert!(h.query_by_label("Download").is_some() && h.query_by_label("Not Now").is_some());
+        h.get_by_label("Not Now").click();
         h.run_steps(3);
-        assert!(h.query_by_label("Not now").is_none(), "Not now closes it");
+        assert!(h.query_by_label("Not Now").is_none(), "Not now closes it");
         assert!(h.state().video_support.declined, "and an import does not ask again this run");
         // A failed download offers another try.
         h.state_mut().video_support.phase = video_support::Phase::Failed("no connection".into());
         h.run_steps(3);
         assert!(h.query_by_label_contains("no connection").is_some());
         assert!(h.query_by_label("Try again").is_some());
-        h.get_by_label("Not now").click();
+        h.get_by_label("Not Now").click();
         h.run_steps(2);
     }
 
@@ -9878,7 +9870,7 @@ mod tests {
         h.state_mut().updater.dialog_open = true;
         h.run_steps(4);
         assert!(h.query_by_label("Update now").is_some(), "a signed release offers Update now");
-        assert!(h.query_by_label("Release page").is_some());
+        assert!(h.query_by_label("Release Page").is_some());
         shot(&mut h, "update-1-available.png");
 
         let progress = std::sync::Arc::new(update::Progress::default());
@@ -9892,7 +9884,7 @@ mod tests {
 
         h.state_mut().updater.state = update::State::Ready { release: release.clone(), staged: std::path::PathBuf::from("/nonexistent") };
         h.run_steps(3);
-        assert!(h.query_by_label("Restart now").is_some());
+        assert!(h.query_by_label("Restart Now").is_some());
         shot(&mut h, "update-3-ready.png");
 
         h.state_mut().updater.state = update::State::UpdateFailed { release, error: "no permission to replace the app".into() };
@@ -9913,7 +9905,7 @@ mod tests {
         h.state_mut().updater.dialog_open = true;
         h.run_steps(4);
         assert!(h.query_by_label("Update now").is_none());
-        assert!(h.query_by_label("Release page").is_some());
+        assert!(h.query_by_label("Release Page").is_some());
     }
 
     #[test]
@@ -10733,7 +10725,7 @@ mod tests {
         h.render().expect("renderer").save(std::path::Path::new(&dir).join("marker-card.png")).unwrap();
         h.state_mut().view.selected = None;
         h.run_steps(2);
-        { use egui_kittest::kittest::Queryable; h.get_by_label("Add marker").click(); }
+        { use egui_kittest::kittest::Queryable; h.get_by_label("Add Marker").click(); }
         h.run_steps(4);
         h.render().expect("renderer").save(std::path::Path::new(&dir).join("marker-gallery.png")).unwrap();
         h.key_press(egui::Key::Escape);
@@ -10941,11 +10933,11 @@ mod tests {
         h.state_mut().view.selected = Some((0, 2));
         h.run_steps(3);
         assert!(h.query_by_label_contains("Group of 3 objects").is_some(), "choosing a part chooses the group");
-        assert!(h.query_by_label_contains("Use the group's text").is_some(), "its words name it unless it has alt text of its own");
-        assert!(h.query_by_label("Alt text").is_none());
-        h.get_by_label_contains("Use the group's text").click();
+        assert!(h.query_by_label_contains("Use the Group's Text").is_some(), "its words name it unless it has alt text of its own");
+        assert!(h.query_by_label("Alt Text").is_none());
+        h.get_by_label_contains("Use the Group's Text").click();
         h.run_steps(3);
-        assert!(h.query_by_label("Alt text").is_some(), "unticking shows the alt text box");
+        assert!(h.query_by_label("Alt Text").is_some(), "unticking shows the alt text box");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("group-panel.png")).unwrap(); }
         // Its Triggers tab shows the group's trigger, kept on the card.
         h.state_mut().right_tab = 1;
@@ -11106,11 +11098,11 @@ mod tests {
         h.run_steps(3);
         assert!(h.state().pano.edit.is_some());
         // The mode replaces the slide editor: no slide list, a bar of its own.
-        assert!(h.query_by_label("Add marker").is_some() && h.query_by_label("Draw hotspot").is_some());
+        assert!(h.query_by_label("Add Marker").is_some() && h.query_by_label("Draw Hotspot").is_some());
         // Look around, then add a marker where the view points.
         h.state_mut().pano.edit.as_mut().unwrap().view = (90.0, 10.0, 70.0);
         h.run_steps(2);
-        h.get_by_label("Add marker").click();
+        h.get_by_label("Add Marker").click();
         h.run_steps(2);
         let pano = |h: &egui_kittest::Harness<'_, App>| match &h.state().project.as_ref().unwrap().slides[0].layers[0].objects[at.1].kind { Kind::Pano(p) => p.clone(), _ => panic!() };
         let p = pano(&h);
@@ -11141,7 +11133,7 @@ mod tests {
         h.state_mut().project.as_mut().unwrap().slides[0].layers[0].objects[at.1].kind = Kind::Pano({ let mut p = pano(&h); p.pins[0].title = "Fume hood".into(); p });
         h.get_by_label("View").click();
         h.run_steps(3);
-        h.get_by_label("Set initial view").click();
+        h.get_by_label("Set Initial View").click();
         h.run_steps(2);
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("pano-edit.png")).unwrap();
@@ -11154,7 +11146,7 @@ mod tests {
         h.get_by_label("360° image").click();
         h.run_steps(3);
         assert!(h.state().pano.edit.is_some(), "its tab opens it again");
-        assert!(h.query_by_label("Add marker").is_some(), "its own bar is there");
+        assert!(h.query_by_label("Add Marker").is_some(), "its own bar is there");
         h.get_by_label("OVERVIEW").click();
         h.run_steps(3);
         assert!(h.state().pano.edit.is_none());
@@ -11401,7 +11393,7 @@ mod tests {
         h.run_steps(1);
         h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
         h.run_steps(3);
-        { use egui_kittest::kittest::Queryable; h.get_by_label_contains("New scene").click(); }
+        { use egui_kittest::kittest::Queryable; h.get_by_label_contains("New Scene").click(); }
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().scenes.len(), 3, "the list's right-click menu added a scene");
         h.state_mut().scene_view = true;
@@ -11428,7 +11420,7 @@ mod tests {
         h.run_steps(1);
         h.event(egui::Event::PointerButton { pos: when, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
         h.run_steps(3);
-        assert!(h.query_by_label("Move up").is_some(), "the row menu opened");
+        assert!(h.query_by_label("Move Up").is_some(), "the row menu opened");
         // The menu entry is the one that opened last.
         h.get_all_by_label("Duplicate").last().unwrap().click();
         h.run_steps(3);
@@ -11868,7 +11860,7 @@ mod tests {
         h.run_steps(2);
         h.state_mut().find = Some(FindState { query: "hello".into(), with: "goodbye".into(), ..Default::default() });
         h.run_steps(3);
-        { use egui_kittest::kittest::Queryable; h.get_by_label("Replace all").click(); }
+        { use egui_kittest::kittest::Queryable; h.get_by_label("Replace All").click(); }
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].text, "goodbye world, goodbye again");
         assert_eq!(h.state().find.as_ref().unwrap().message, "Replaced 2.");
@@ -11891,7 +11883,7 @@ mod tests {
         h.get_by_label("Safety").click();
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].text, "Safety first at Brainbend");
-        h.get_by_label("Add to dictionary").click();
+        h.get_by_label("Add to Dictionary").click();
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().custom_words, vec!["brainbend".to_string()]);
         assert!(brainbend_spell::check_project(h.state().project.as_ref().unwrap(), &Default::default()).is_empty());
@@ -11996,7 +11988,7 @@ mod tests {
         h.state_mut().spell = None;
         h.state_mut().find = Some(FindState { query: "first".into(), with: "second".into(), opts: brainbend_doc::find::FindOpts { match_case: false, whole_word: true }, ..Default::default() });
         h.run_steps(3);
-        h.get_by_label("Replace all").click();
+        h.get_by_label("Replace All").click();
         h.run_steps(3);
         assert_eq!(text(&h), "Safety second. Safety always.");
     }
@@ -13407,7 +13399,7 @@ mod tests {
             h.run_steps(1);
             h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
             h.run_steps(3);
-            assert!(h.query_by_label("Show everything").is_some(), "right-click on Shapes");
+            assert!(h.query_by_label("Show Everything").is_some(), "right-click on Shapes");
         }
     }
 
@@ -13438,7 +13430,7 @@ mod tests {
         h.run_steps(1);
         h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
         h.run_steps(3);
-        assert!(h.query_by_label("Show everything").is_some(), "the menu has a way back");
+        assert!(h.query_by_label("Show Everything").is_some(), "the menu has a way back");
         assert!(h.query_by_label("Quote").is_some(), "and lists what is left off, to bring it back");
         assert!(h.query_by_label("Show on the insert bar").is_none() && h.query_by_label("Show on the bar").is_none(), "and has no title above them");
         // Studio Settings has the same choice, for each bar.
@@ -13481,7 +13473,7 @@ mod tests {
         assert_eq!(blocks(&h).len(), start.len() + 1, "Duplicate copies it");
         let at = h.query_all_by_value("A quotation worth remembering.").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
         right_click(&mut h, at);
-        h.get_by_label("Move up").click();
+        h.get_by_label("Move Up").click();
         h.run_steps(3);
         assert_eq!(h.state().blk, Some(start.len() - 3), "Move up moves the chosen block one place");
         let at = h.query_all_by_value("A quotation worth remembering.").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
@@ -13909,6 +13901,34 @@ mod tests {
         shot("dialogs-brand-colors.png", &|a| { a.theme_colors_open = true; });
     }
 
+    /// The panel style guide (docs/panel-style.md) in one test: an on or off choice is a switch, and a choice of one is buttons or a drop-down,
+    /// so the app's code has no check box (except the tick that marks a row, which has no words) and no radio button.
+    #[test]
+    fn the_app_uses_switches_and_not_check_boxes_or_radio_buttons() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).collect();
+        files.extend(std::fs::read_dir(dir.join("ribbon")).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")));
+        assert!(files.len() > 20, "the test reads the app's source files");
+        // The needles are built in pieces so that this test does not find itself.
+        let needles = [["ui.", "checkbox("].concat(), ["ui.", "radio_value("].concat(), ["ui.", "radio("].concat()];
+        let mut found: Vec<String> = vec![];
+        for f in files {
+            let src = std::fs::read_to_string(&f).unwrap();
+            // Only the app's own code, not its tests.
+            let code = src.split("#[cfg(test)]").next().unwrap_or("");
+            for (ln, line) in code.lines().enumerate() {
+                for n in &needles {
+                    if line.contains(n.as_str()) {
+                        // A tick that marks one row of a list has no label: `, "")`.
+                        if n.starts_with("ui.checkbox") && line.contains(", \"\")") { continue; }
+                        found.push(format!("{}:{}: {}", f.file_name().unwrap().to_string_lossy(), ln + 1, line.trim()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "use panel::toggle for on or off and panel::choice or a drop-down for one of several:\n{}", found.join("\n"));
+    }
+
     #[test]
     fn shot_web_toc_cards() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
@@ -14058,7 +14078,7 @@ mod tests {
         let count = |h: &egui_kittest::Harness<'_, App>| h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks.len();
         let start = count(&h);
         assert!(h.query_by_label("Quote").is_some() && h.query_by_label("Spacer").is_some(), "the bar has the kinds of block");
-        for gone in ["+ Section", "Find", "Spelling", "Check", "Lesson settings", "Move up", "Move down", "Duplicate", "Delete"] { assert!(h.query_by_label(gone).is_none(), "{gone} is not something to add, so it is not on the bar"); }
+        for gone in ["+ Section", "Find", "Spelling", "Check", "Lesson settings", "Move Up", "Move Down", "Duplicate", "Delete"] { assert!(h.query_by_label(gone).is_none(), "{gone} is not something to add, so it is not on the bar"); }
         h.get_by_label("Quote").click();
         h.run_steps(3);
         assert_eq!(count(&h), start + 1, "a block kind's button adds it");
@@ -14742,9 +14762,9 @@ mod tests {
         let mut h = harness(a);
         h.run_steps(5);
         // The window draws the editing mode, with a bar of its own.
-        assert!(h.query_by_label("Add marker").is_some() && h.query_by_label("Draw hotspot").is_some(), "the window has the bar for what goes on the picture");
+        assert!(h.query_by_label("Add Marker").is_some() && h.query_by_label("Draw Hotspot").is_some(), "the window has the bar for what goes on the picture");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("pano-window.png")).unwrap(); }
-        h.get_by_label("Add marker").click();
+        h.get_by_label("Add Marker").click();
         h.run_steps(3);
         let pins = |h: &egui_kittest::Harness<'_, App>| match &h.state().project.as_ref().unwrap().slides[0].layers[0].objects[at.1].kind { Kind::Pano(p) => p.pins.clone(), _ => panic!() };
         assert_eq!(pins(&h).len(), 1, "the window added a marker");
@@ -14919,9 +14939,9 @@ mod tests {
         h.run_steps(5);
         // The window has the list of layouts, with its own buttons.
         // The window lists the layouts; the main window's Slide List is still its slides.
-        assert_eq!(h.query_all_by_label("+ Add layout").count(), 1, "the layouts are listed in the window only");
+        assert_eq!(h.query_all_by_label("+ Add Layout").count(), 1, "the layouts are listed in the window only");
         assert!(h.query_all_by_label_contains("+ Add Slide").count() >= 1, "and the main window lists its slides");
-        h.get_by_label("+ Add layout").click();
+        h.get_by_label("+ Add Layout").click();
         h.run_steps(4);
         assert_eq!(h.state().project.as_ref().unwrap().layouts.len(), n_layouts + 1, "a layout added in the window is a layout of the project");
         // The main window is not in the builder and edits its slide.
@@ -15730,7 +15750,7 @@ mod tests {
         h.run_steps(3);
         h.get_by_label("Text Formatting").click();
         h.run_steps(5);
-        h.get_by_label("Remove link").click();
+        h.get_by_label("Remove Link").click();
         h.run_steps(4);
         let o = &h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0];
         assert!(o.char_fmts().iter().all(|(_, f)| f.link.is_none()), "the link is gone from the words");
@@ -15790,7 +15810,7 @@ mod tests {
         assert!(h.query_by_label("Transition").is_some(), "the slide has a Transition bar");
         h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 1u8)), vec!["transition".to_string()]));
         h.run_steps(8);
-        assert!(h.query_by_label("Duration").is_some() && h.query_by_label("Apply to all slides").is_some(), "its duration and Apply to all");
+        assert!(h.query_by_label("Duration").is_some() && h.query_by_label("Apply to All Slides").is_some(), "its duration and Apply to all");
     }
 
     #[test]
@@ -17129,7 +17149,7 @@ mod tests {
         let font = h.get_all_by_role(egui::accesskit::Role::ComboBox).find(|c| c.accesskit_node().value().as_deref() == Some("Open Sans")).expect("the font drop-down in Text Formatting");
         font.click();
         h.run_steps(4);
-        for expected in ["BrainBend fonts", "Inter", "Lora", "More fonts from Google Fonts…"] {
+        for expected in ["BrainBend fonts", "Inter", "Lora", "More Fonts From Google Fonts…"] {
             assert!(h.query_by_label(expected).is_some(), "{expected} is in the menu");
         }
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
@@ -17167,12 +17187,12 @@ mod tests {
         h.state_mut().file_view = true;
         h.state_mut().file_page = backstage::FilePage::Info;
         h.run_steps(3);
-        assert!(h.query_by_label("Check for updates").is_none(), "Project Info no longer carries the About section");
+        assert!(h.query_by_label("Check for Updates").is_none(), "Project Info no longer carries the About section");
         assert!(h.query_by_label("Project name").is_some());
         h.get_by_label("About").click();
         h.run_steps(3);
         assert!(h.state().file_page == backstage::FilePage::About);
-        assert!(h.query_by_label("Check for updates").is_some());
+        assert!(h.query_by_label("Check for Updates").is_some());
         assert!(h.query_by_label_contains("Version ").is_some());
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("file-about.png")).unwrap();
@@ -17287,7 +17307,7 @@ mod tests {
         page(&mut h, "Studio Settings", backstage::FilePage::Settings);
         assert!(h.query_all_by_label_contains("Show the Menu Bar").next().is_some());
         page(&mut h, "Help", backstage::FilePage::Help);
-        assert!(h.query_all_by_label_contains("Set up AI").next().is_some());
+        assert!(h.query_all_by_label_contains("Set Up AI").next().is_some());
         // Back to the project.
         h.get_by_label("Back to Project").click();
         h.run_steps(3);
@@ -18554,7 +18574,7 @@ mod tests {
         h.run_steps(3);
         let base = h.state().project.as_ref().unwrap().slides.len();
         let n0 = h.state().project.as_ref().unwrap().layout_slides.len();
-        h.get_by_label("+ Add layout").click();
+        h.get_by_label("+ Add Layout").click();
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().layout_slides.len(), n0 + 1);
         let i = h.state().view.slide - base;

@@ -874,7 +874,7 @@ fn gradient_editor(ui: &mut egui::Ui, angle: &mut f32, stops: &mut Vec<(f32, Rgb
         if matches!(*kind, brainbend_doc::GradientKind::Linear | brainbend_doc::GradientKind::Reflected) { g.line = Some(brainbend_doc::GradientGeom::fitted_line(*angle, slide_size.0, slide_size.1)); }
         g
     };
-    if *geom != home && ui.small_button("Reset position").on_hover_text("Back to filling the slide from its middle").clicked() { *geom = home; changed = true; }
+    if *geom != home && ui.small_button("Reset Position").on_hover_text("Back to filling the slide from its middle").clicked() { *geom = home; changed = true; }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label(format!("Color {} of {}", sel + 1, stops.len()));
@@ -1147,8 +1147,8 @@ fn insert_sections(layouts: bool) -> [(&'static str, Vec<InsertEntry>); 3] {
             L((TEXTBOX, "Text Box", "A box to type in", |a| a.insert_text())),
             S((TABLE, "Table", "Rows and columns", |a, ui| { ui.set_min_width(0.0); if let Some((r, c)) = table_picker(ui) { a.insert_table(r, c); ui.close(); } })),
             S((HASH, "Slide Number", "A number that follows the slide", |a, ui| {
-                if menu_item(ui, HASH, "Slide number").clicked() { a.insert_slide_number(false); ui.close(); }
-                if menu_item(ui, HASH, "Slide number of total").clicked() { a.insert_slide_number(true); ui.close(); }
+                if menu_item(ui, HASH, "Slide Number").clicked() { a.insert_slide_number(false); ui.close(); }
+                if menu_item(ui, HASH, "Slide Number of Total").clicked() { a.insert_slide_number(true); ui.close(); }
             })),
             S((SIGMA, "Symbol", "Greek letters, math, arrows and more", |a, ui| { if a.can_take_text() { if let Some(s) = App::symbol_grid(ui) { a.insert_symbol(&s); ui.close(); } } else { ui.weak("This object has no text"); } })),
             S((LINK, "Hyperlink", "Link text to a web address", |a, ui| { if a.can_take_text() { a.link_form_menu(ui); } else { ui.weak("This object has no text"); } })),
@@ -1221,7 +1221,7 @@ pub(crate) fn insert_choices(ui: &mut egui::Ui, hidden: &mut Vec<String>) { bar_
 pub(crate) fn bar_menu(ui: &mut egui::Ui, groups: &dyn Fn() -> BarGroups, hidden: &mut Vec<String>) {
     bar_choices(ui, &groups(), hidden);
     ui.separator();
-    if ui.add_enabled(!hidden.is_empty(), egui::Button::new("Show everything")).clicked() { hidden.clear(); }
+    if ui.add_enabled(!hidden.is_empty(), egui::Button::new("Show Everything")).clicked() { hidden.clear(); }
 }
 
 /// A right-click on a button of a bar opens the menu of what the bar shows. (A popup of its own, so a button that opens a menu on a click keeps it.)
@@ -1538,9 +1538,9 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if n == 0 {
-                    if ui.button("Add to palette").clicked() { add = true; }
+                    if ui.button("Add to Palette").clicked() { add = true; }
                 } else {
-                    if ui.add_enabled(n < Project::PALETTE_MAX, egui::Button::new("+ Add color")).on_hover_text("Add a copy of this color, then change it").clicked() { add = true; }
+                    if ui.add_enabled(n < Project::PALETTE_MAX, egui::Button::new("+ Add Color")).on_hover_text("Add a copy of this color, then change it").clicked() { add = true; }
                     if ui.button("Remove").on_hover_text("Remove this color from the palette").clicked() { remove = true; }
                 }
             });
@@ -1749,14 +1749,14 @@ impl App {
                     }
                 }); });
                 pr(ui, "Cells", |ui, _| { big_menu(ui, SQUARE_BORDER, "Cells", "Merge, split or choose cells. Click a cell, then shift-click another to choose a block", |ui| {
-                    ui.add_enabled_ui(can_merge, |ui| { if menu_item(ui, SQUARE_BORDER, "Merge cells").clicked() { merge = true; } });
-                    ui.add_enabled_ui(can_split, |ui| { if menu_item(ui, SQUARE_BORDER, "Split cell").clicked() { split = true; } });
+                    ui.add_enabled_ui(can_merge, |ui| { if menu_item(ui, SQUARE_BORDER, "Merge Cells").clicked() { merge = true; } });
+                    ui.add_enabled_ui(can_split, |ui| { if menu_item(ui, SQUARE_BORDER, "Split Cell").clicked() { split = true; } });
                     ui.separator();
                     ui.add_enabled_ui(block.is_some(), |ui| {
                         let (r0, c0, r1, c1) = block.as_ref().map(|b| b.1).unwrap_or((0, 0, 0, 0));
-                        if menu_item(ui, AL_CENTER_H, "Choose row").clicked() { choose = Some(((r0, 0), (r1, dims.1.saturating_sub(1)))); }
-                        if menu_item(ui, AL_CENTER_V, "Choose column").clicked() { choose = Some(((0, c0), (dims.0.saturating_sub(1), c1))); }
-                        if menu_item(ui, TABLE, "Choose all cells").clicked() { choose = Some(((0, 0), (dims.0.saturating_sub(1), dims.1.saturating_sub(1)))); }
+                        if menu_item(ui, AL_CENTER_H, "Choose Row").clicked() { choose = Some(((r0, 0), (r1, dims.1.saturating_sub(1)))); }
+                        if menu_item(ui, AL_CENTER_V, "Choose Column").clicked() { choose = Some(((0, c0), (dims.0.saturating_sub(1), c1))); }
+                        if menu_item(ui, TABLE, "Choose All Cells").clicked() { choose = Some(((0, 0), (dims.0.saturating_sub(1), dims.1.saturating_sub(1)))); }
                     });
                 }); });
             });
@@ -1965,8 +1965,8 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(has_sel, |ui| {
                     big_menu(ui, STACK, "Arrange", "Order and align", |ui| {
-                        if menu_item(ui, FRONT, "Bring to front").clicked() { self.reorder_selected(true); }
-                        if menu_item(ui, BACK, "Send to back").clicked() { self.reorder_selected(false); }
+                        if menu_item(ui, FRONT, "Bring to Front").clicked() { self.reorder_selected(true); }
+                        if menu_item(ui, BACK, "Send to Back").clicked() { self.reorder_selected(false); }
                         ui.separator();
                         ui.add_enabled_ui(n_sel > 1, |ui| { if menu_item(ui, STACK, "Group").clicked() { self.group_selected(); } });
                         if menu_item(ui, STACK, "Ungroup").clicked() { self.ungroup_selected(); }
@@ -1978,8 +1978,8 @@ impl App {
                         }
                         ui.separator();
                         ui.add_enabled_ui(n_sel > 2, |ui| {
-                            if menu_item(ui, DIST_H, "Distribute horizontally").clicked() { self.align_selected(0, 3); }
-                            if menu_item(ui, DIST_V, "Distribute vertically").clicked() { self.align_selected(1, 3); }
+                            if menu_item(ui, DIST_H, "Distribute Horizontally").clicked() { self.align_selected(0, 3); }
+                            if menu_item(ui, DIST_V, "Distribute Vertically").clicked() { self.align_selected(1, 3); }
                         });
                     });
                 });
@@ -2080,7 +2080,7 @@ impl App {
         let (mut apply, mut remove) = (false, false);
         ui.horizontal(|ui| {
             apply = ui.add_enabled(ok, egui::Button::new(if has_text { "Apply" } else { "Insert" })).clicked();
-            remove = has_text && ui.button("Remove link").clicked();
+            remove = has_text && ui.button("Remove Link").clicked();
         });
         ui.data_mut(|d| d.insert_temp(key, (cur, url.clone(), shown.clone())));
         if apply || remove {
@@ -2390,11 +2390,11 @@ impl App {
     /// The Preview choices, shared by the title bar.
     pub(super) fn preview_items(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(200.0);
-        if menu_item(ui, PLAY, "Entire lesson").clicked() { self.preview(PreviewScope::All); }
+        if menu_item(ui, PLAY, "Entire Lesson").clicked() { self.preview(PreviewScope::All); }
         if self.project.as_ref().is_some_and(|p| p.is_web()) { return; }
-        if menu_item(ui, PLAY, "This scene").clicked() { self.preview(PreviewScope::Scene); }
-        if menu_item(ui, PLAY, "This slide").clicked() { self.preview(PreviewScope::Slide); }
-        if menu_item(ui, PLAY, "From this slide").clicked() { self.preview(PreviewScope::FromHere); }
+        if menu_item(ui, PLAY, "This Scene").clicked() { self.preview(PreviewScope::Scene); }
+        if menu_item(ui, PLAY, "This Slide").clicked() { self.preview(PreviewScope::Slide); }
+        if menu_item(ui, PLAY, "From This Slide").clicked() { self.preview(PreviewScope::FromHere); }
         let n = self.slide_selection().len();
         ui.add_enabled_ui(n > 1, |ui| {
             if menu_item(ui, PLAY, &if n > 1 { format!("Selected slides ({n})") } else { "Selected slides".to_string() }).on_disabled_hover_text("Select several slides with ⌘-click or ⇧-click in the slide list").clicked() { self.preview(PreviewScope::Selected); }
@@ -2442,7 +2442,7 @@ impl App {
         });
         if menu_item(ui, CHECK, "Results").on_hover_text("A quiz results slide").clicked() { pick = Some(Pick::Kind(SlideKind::Results)); ui.close(); }
         ui.separator();
-        if menu_item(ui, STACK, "New scene").on_hover_text("A new scene, with a slide in it").clicked() { pick = Some(Pick::Scene); ui.close(); }
+        if menu_item(ui, STACK, "New Scene").on_hover_text("A new scene, with a slide in it").clicked() { pick = Some(Pick::Scene); ui.close(); }
         if let Some(p) = pick {
             if let Some(&last) = scene.and_then(|si| self.project.as_ref().map(|pr| pr.scene_slides(si))).as_ref().and_then(|v| v.last()) { self.view.slide = last; }
             match p {
@@ -2823,10 +2823,10 @@ pub(crate) fn background_controls(ui: &mut egui::Ui, bg: &mut Option<Background>
         Some(Background::Image { .. }) => {
             ui.label(picture_name.as_deref().unwrap_or("Picture"));
             ui.weak("The picture fills the slide.");
-            if ui.button("Choose another picture…").clicked() { *want_picture = true; }
+            if ui.button("Choose Another Picture…").clicked() { *want_picture = true; }
         }
     }
-    if inherits && bg.is_some() && ui.button("Use the layout's background").clicked() { *bg = None; changed = true; }
+    if inherits && bg.is_some() && ui.button("Use the Layout's Background").clicked() { *bg = None; changed = true; }
     ui.ctx().data_mut(|d| d.remove_temp::<f32>(egui::Id::new("color-entry-width")));
     let pass = ui.ctx().cumulative_pass_nr().max(1);
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("background-bar-seen"), pass));

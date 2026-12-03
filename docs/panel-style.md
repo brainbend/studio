@@ -77,3 +77,10 @@ Panels are resizable and can be docked at the sides, top or bottom.
 - A gallery test draws every row helper and picker in light and dark mode, narrow and wide.
 - A real panel from each lesson type is drawn at the same widths.
 - Looking at the screenshots is part of finishing a panel.
+
+## 9. Exceptions
+
+- **A tick that marks a row** of a list (which answers are correct, which items count) stays a small check box with no words. Every other on or off choice is a switch.
+- **List editors** (the choices of a question, the items of a list, the pairs of a matching question) keep a compact row: a field and a small remove button. The group or button above and below them follows the guide.
+- **A choice of one among a few short names** is a row of equal buttons (`panel::choice`); among more, or with long names, a drop-down. There are no radio buttons.
+- A test (`the_app_uses_switches_and_not_check_boxes_or_radio_buttons`) fails if a check box or radio button is added.

@@ -402,13 +402,13 @@ impl App {
         ui.add_space(10.0);
         ui.add_enabled(false, egui::Button::new("Documentation")).on_disabled_hover_text("Documentation is coming soon");
         ui.add_space(4.0);
-        if ui.button("Submit an issue or an idea").on_hover_text("Report a problem or suggest a feature on GitHub").clicked() { update::open_in_browser(ribbon::ISSUES_URL); }
+        if ui.button("Submit an Issue or an Idea").on_hover_text("Report a problem or suggest a feature on GitHub").clicked() { update::open_in_browser(ribbon::ISSUES_URL); }
         ui.add_space(4.0);
         if ui.button("BrainBend Community").on_hover_text("Join the BrainBend community on Discord").clicked() { update::open_in_browser(ribbon::COMMUNITY_URL); }
         ui.add_space(14.0);
         ui.label(egui::RichText::new("AI").strong());
         ui.weak("Choose how to use AI to build your lesson: your own API key, or a tool that uses your subscription.");
-        if ui.button("Set up AI").clicked() { self.set_panel_shown(2, true); self.show_panel_tab(2); if self.project.is_some() { self.file_view = false; } }
+        if ui.button("Set Up AI").clicked() { self.set_panel_shown(2, true); self.show_panel_tab(2); if self.project.is_some() { self.file_view = false; } }
         ui.add_space(14.0);
         ui.label(egui::RichText::new("Updates").strong());
         self.update_controls(ui);
@@ -446,7 +446,7 @@ impl App {
         });
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(!checking, egui::Button::new("Check for updates")).clicked() { self.updater.start(ui.ctx()); }
+            if ui.add_enabled(!checking, egui::Button::new("Check for Updates")).clicked() { self.updater.start(ui.ctx()); }
             if crate::panel::toggle(ui, &mut self.updater.on_launch, "Check When BrainBend Studio Starts", "") { self.updater.save(); }
         });
         ui.add_space(6.0);

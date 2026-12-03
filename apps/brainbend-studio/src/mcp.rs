@@ -220,7 +220,7 @@ impl App {
             ui.add_space(14.0);
             ui.label("Ask an AI to build and change your lesson while you watch.");
             ui.add_space(8.0);
-            if ui.add(egui::Button::new(egui::RichText::new("Set up AI").strong()).min_size(egui::vec2(120.0, 30.0))).clicked() { self.assistant.setup_open = true; }
+            if ui.add(egui::Button::new(egui::RichText::new("Set Up AI").strong()).min_size(egui::vec2(120.0, 30.0))).clicked() { self.assistant.setup_open = true; }
             return;
         }
         if has_key && has_terminal {
@@ -257,7 +257,7 @@ impl App {
     pub(super) fn ai_setup_window(&mut self, ctx: &egui::Context) {
         if !self.assistant.setup_open { return; }
         let mut open = true;
-        egui::Window::new("Set up AI").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).default_width(400.0).show(ctx, |ui| {
+        egui::Window::new("Set Up AI").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).default_width(400.0).show(ctx, |ui| {
             ui.set_max_width(400.0);
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.assistant.setup_mode, 0, "Use an API key");
@@ -297,7 +297,7 @@ impl App {
         if self.assistant.settings.key().is_some() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(if saved { "✓ Key saved on this computer" } else { "✓ Using the key in your environment" });
-                if saved && ui.small_button("Remove key").clicked() && !self.assistant.busy() { self.assistant.settings.keys[idx].clear(); self.assistant.settings.save(); }
+                if saved && ui.small_button("Remove Key").clicked() && !self.assistant.busy() { self.assistant.settings.keys[idx].clear(); self.assistant.settings.save(); }
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Model");
@@ -310,7 +310,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.assistant.key_input).password(true).hint_text(provider.key_hint()).desired_width(200.0));
                 let ready = !self.assistant.key_input.trim().is_empty();
-                if ui.add_enabled(ready, egui::Button::new("Save key")).clicked() {
+                if ui.add_enabled(ready, egui::Button::new("Save Key")).clicked() {
                     self.assistant.settings.keys[idx] = self.assistant.key_input.trim().to_string();
                     self.assistant.key_input.clear();
                     self.assistant.settings.save();
@@ -329,7 +329,7 @@ impl App {
             egui::ComboBox::from_id_salt("terminal-tool").selected_text(crate::terminal::TOOLS[self.assistant.term_tool.min(3)].name).show_ui(ui, |ui| {
                 for (i, t) in crate::terminal::TOOLS.iter().enumerate() { ui.selectable_value(&mut self.assistant.term_tool, i, t.name); }
             });
-            if ui.button("Open in the AI tab").clicked() {
+            if ui.button("Open in the AI Tab").clicked() {
                 let tool = self.assistant.term_tool;
                 self.start_terminal(tool, ctx);
                 if self.assistant.terminal.is_some() { self.assistant.setup_open = false; self.right_tab = crate::AI_TAB; }
@@ -362,7 +362,7 @@ impl App {
             // Shown wrapped, so all of it can be read; the token stays hidden here until Show is pressed, but Copy takes the real one.
             let shown = connect_command(tool, &url, if self.mcp.show_token { token.as_str() } else { "<token>" });
             ui.add(egui::Label::new(egui::RichText::new(shown).monospace()).wrap().selectable(true));
-            if ui.button("Copy command").on_hover_text("Copies the whole command, with the token").clicked() { copy = Some(connect_command(tool, &url, &token)); }
+            if ui.button("Copy Command").on_hover_text("Copies the whole command, with the token").clicked() { copy = Some(connect_command(tool, &url, &token)); }
             egui::CollapsingHeader::new("Address and token").show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.add(egui::Label::new(egui::RichText::new(&url).monospace()).selectable(true));
@@ -371,8 +371,8 @@ impl App {
                 ui.add(egui::Label::new(egui::RichText::new(if self.mcp.show_token { token.clone() } else { "•".repeat(24) }).monospace()).selectable(self.mcp.show_token));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(if self.mcp.show_token { "Hide" } else { "Show" }).clicked() { self.mcp.show_token = !self.mcp.show_token; }
-                    if ui.button("Copy token").clicked() { copy = Some(token.clone()); }
-                    if ui.button("New token").on_hover_text("A tool that has the old token stops working until it is given the new one").clicked() { new_token = true; }
+                    if ui.button("Copy Token").clicked() { copy = Some(token.clone()); }
+                    if ui.button("New Token").on_hover_text("A tool that has the old token stops working until it is given the new one").clicked() { new_token = true; }
                 });
                 ui.weak("Another tool: give it the address, and have it send the token as the header  Authorization: Bearer <token>.");
             });

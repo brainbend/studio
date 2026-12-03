@@ -183,8 +183,8 @@ impl App {
                     if closed || r.middle_clicked() { close = Some(k); } else if r.clicked() { go = Some(k); }
                     r.context_menu(|ui| {
                         if ui.add_enabled(n > 1 || matches!(t, WebTab::Section(_) | WebTab::Cover), egui::Button::new("Close")).clicked() { close = Some(k); ui.close(); }
-                        if ui.add_enabled(n > 1, egui::Button::new("Close other tabs")).clicked() { close_others = Some(k); ui.close(); }
-                        if ui.add_enabled(n > 1, egui::Button::new("Close all tabs")).clicked() { close_all = true; ui.close(); }
+                        if ui.add_enabled(n > 1, egui::Button::new("Close Other Tabs")).clicked() { close_others = Some(k); ui.close(); }
+                        if ui.add_enabled(n > 1, egui::Button::new("Close All Tabs")).clicked() { close_all = true; ui.close(); }
                     });
                     chips.push(r);
                 }

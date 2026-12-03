@@ -254,7 +254,7 @@ impl App {
                     let clear_w = if cur.is_empty() { 0.0 } else { 26.0 };
                     let r = ui.add_sized([(w - clear_w - if cur.is_empty() { 0.0 } else { 4.0 }).max(40.0), ROW_H], egui::TextEdit::singleline(&mut text).hint_text("https://example.com")).on_hover_text("Where the chosen words (or all the text) link to. Press Enter to apply.");
                     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { apply = true; }
-                    if !cur.is_empty() && icon_button(ui, '\u{e4f6}', false, "Remove link").clicked() { text.clear(); apply = true; }
+                    if !cur.is_empty() && icon_button(ui, '\u{e4f6}', false, "Remove Link").clicked() { text.clear(); apply = true; }
                 }).response.on_disabled_hover_text("This object has no text to link");
                 if apply {
                     let t = text.trim().to_string();

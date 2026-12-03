@@ -817,7 +817,7 @@ impl App {
                             egui::Frame::new().stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)).corner_radius(4).inner_margin(10).show(ui, |ui| {
                                 ui.set_width(w - 22.0);
                                 ui.label("The title banner is off, so the lesson opens on its sections with no cover. It stays here so you can turn it back on.");
-                                if ui.button("Turn it on").clicked() { turn_on = true; }
+                                if ui.button("Turn It On").clicked() { turn_on = true; }
                             });
                         }
                     }
@@ -1041,8 +1041,8 @@ impl App {
             let area = egui::Area::new(menu_id.with("area")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(130.0);
-                    if ui.add_enabled(bi > 0, egui::Button::new("Move up")).clicked() { act = Some((shown, bi, 0)); }
-                    if ui.add_enabled(bi + 1 < count, egui::Button::new("Move down")).clicked() { act = Some((shown, bi, 1)); }
+                    if ui.add_enabled(bi > 0, egui::Button::new("Move Up")).clicked() { act = Some((shown, bi, 0)); }
+                    if ui.add_enabled(bi + 1 < count, egui::Button::new("Move Down")).clicked() { act = Some((shown, bi, 1)); }
                     if ui.button("Duplicate").clicked() { act = Some((shown, bi, 2)); }
                     if sections.len() > 1 {
                         ui.separator();
@@ -1838,9 +1838,10 @@ impl App {
             });
             crate::ribbon::format_panel::section(ui, "completion", "Completion", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {
-                    ui.label("The lesson is complete when");
-                    ui.add_space(2.0);
-                    for c in Completion::ALL { if ui.radio_value(&mut l.completion, c, c.label()).changed() { changed = true; } }
+                    let opts: Vec<(Completion, &str)> = Completion::ALL.iter().map(|c| (*c, c.label())).collect();
+                    panel::row(ui, "Complete When", "", |ui, w| {
+                        if let Some(c) = crate::ribbon::format_panel::pick(ui, "completion-rule", w, l.completion.label(), &opts, Some(l.completion)) { l.completion = c; changed = true; }
+                    });
                 }
             });
             crate::ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
