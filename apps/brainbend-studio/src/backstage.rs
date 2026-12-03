@@ -540,7 +540,7 @@ pub(crate) fn completion_summary(p: &Project) -> String {
     let rules = p.completion.clone().unwrap_or_else(|| {
         if web { p.lesson.as_ref().map(|l| CompletionRules::from_web(l.completion)).unwrap_or_default() } else { CompletionRules::default_for(has_questions) }
     });
-    rules.summary(if web { "Sections" } else { "Slides" })
+    rules.summary_with_trigger(if web { "Sections" } else { "Slides" }, !web && p.slides.iter().any(|s| s.triggers.iter().any(|t| matches!(t.action, brainbend_doc::Action::CompleteCourse))))
 }
 
 /// The Completion group of Project Settings, the same in a media lesson and a web lesson: what has to happen for the lesson to count as complete.
@@ -574,7 +574,12 @@ pub(crate) fn completion_group(ui: &mut egui::Ui, p: &mut Project, changed: &mut
         });
     }
     panel::note(ui, if web { "Viewed means it has appeared on the learner's screen: a section is viewed when all of its blocks have." } else { "Viewed means the slide has appeared on the learner's screen." });
-    if !web { panel::note(ui, "A Complete Course trigger always completes the lesson."); }
+    if !web {
+        let mut on = !rules.ignore_trigger;
+        let used = p.slides.iter().any(|s| s.triggers.iter().any(|t| matches!(t.action, brainbend_doc::Action::CompleteCourse)));
+        if panel::toggle(ui, &mut on, "A Trigger Completes It", "A Complete Course trigger completes the lesson at once, whatever the other conditions say. Turn it off to leave triggers out.") { rules.ignore_trigger = !on; }
+        if !used { panel::note(ui, "No trigger uses the Complete Course action yet."); }
+    }
     if (rules.quiz_completed || rules.quiz_passed) && !has_questions { panel::note(ui, "There are no questions yet, so the quiz conditions are left out."); }
     if rules.count() == 0 { panel::note(ui, "Nothing is ticked, so the lesson completes as it did before."); }
     if rules != before { p.completion = Some(rules); *changed = true; }

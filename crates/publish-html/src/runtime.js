@@ -1776,7 +1776,7 @@
     } else if (key === 'SeekTimeline') {
       seekTimeline(arg.target, arg.ms, t);
     } else if (key === 'CompleteCourse') {
-      if (lms) { lms.complete(); lms.commit(); }
+      if (lms && !(P.completion && P.completion.ignore_trigger)) { lms.complete(); lms.commit(); }
     } else if (key === 'ExitCourse') {
       exitCourse();
     } else if (key === 'RestartCourse') {

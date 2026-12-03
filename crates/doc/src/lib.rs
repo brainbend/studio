@@ -2042,6 +2042,9 @@ pub struct CompletionRules {
     /// One of the ticked boxes is enough (the default is all of them).
     #[serde(default)]
     pub any: bool,
+    /// A Complete Course trigger is left out of what completes the lesson (by default it completes it at once).
+    #[serde(default)]
+    pub ignore_trigger: bool,
 }
 
 impl CompletionRules {
@@ -2061,6 +2064,11 @@ impl CompletionRules {
             1 => parts.remove(0),
             _ => parts.join(if self.any { " or " } else { " and " }),
         }
+    }
+    /// `summary`, with the trigger added when a Complete Course trigger can complete the lesson.
+    pub fn summary_with_trigger(&self, units: &str, has_trigger: bool) -> String {
+        let s = self.summary(units);
+        if has_trigger && !self.ignore_trigger { format!("{s}, or at once when a trigger completes it") } else { s }
     }
     /// The rules a web lesson's older three-way choice stands for.
     pub fn from_web(c: lesson::Completion) -> Self {

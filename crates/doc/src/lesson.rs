@@ -760,5 +760,8 @@ mod tests {
         assert_eq!(CompletionRules { all_viewed: true, quiz_passed: true, ..Default::default() }.summary("Sections"), "All Sections Viewed and Quiz Passed");
         assert_eq!(CompletionRules { viewed_count: Some(3), quiz_completed: true, any: true, ..Default::default() }.summary("Slides"), "At Least 3 Slides Viewed or Quiz Completed");
         assert!(CompletionRules::default().summary("Slides").starts_with("No conditions"));
+        let q = CompletionRules { quiz_passed: true, ..Default::default() };
+        assert_eq!(q.summary_with_trigger("Slides", true), "Quiz Passed, or at once when a trigger completes it");
+        assert_eq!(CompletionRules { ignore_trigger: true, ..q }.summary_with_trigger("Slides", true), "Quiz Passed");
     }
 }

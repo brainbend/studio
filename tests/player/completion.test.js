@@ -68,3 +68,13 @@ test('completion rules, web lesson, SCORM 2004: a quiz that is completed but fai
   assert.equal(store['cmi.completion_status'], 'completed');
   assert.equal(store['cmi.success_status'], 'failed');
 });
+
+test('completion rules, media lesson: "A Trigger Completes It" off leaves a Complete Course trigger out', () => {
+  const run = (rules) => {
+    const { w, store } = boot(fixture('course12'), '1.2', {}, null, rules ? withRules(rules) : null);
+    click(w, $$(w, '.obj').find((o) => o.textContent === 'Done'));
+    return store['cmi.core.lesson_status'];
+  };
+  assert.equal(run(null), 'completed', 'by default a trigger completes it');
+  assert.equal(run({ ignore_trigger: true, all_viewed: true }), 'incomplete', 'with it off, the trigger does nothing');
+});
