@@ -40,6 +40,63 @@ pub(crate) fn bulletize(text: &str, sel: Option<(usize, usize)>) -> String {
     out
 }
 
+/// Words the lesson's spelling marks accept without comment: the project's own and the ignored ones, set by the app each frame.
+fn spell_known(ctx: &egui::Context) -> std::sync::Arc<std::collections::HashSet<String>> {
+    ctx.data(|d| d.get_temp::<std::sync::Arc<std::collections::HashSet<String>>>(egui::Id::new("lesson-spell-known"))).unwrap_or_default()
+}
+
+/// Red wavy underlines under the misspelled words of a laid-out text, whose top-left is at `pos`. The words' boxes are
+/// remembered for the frame so a right-click on one can offer its suggestions.
+fn spell_marks(ui: &egui::Ui, galley: &egui::Galley, pos: egui::Pos2) {
+    let ctx = ui.ctx();
+    let known = spell_known(ctx);
+    let text = &galley.job.text;
+    let rects = egui::Id::new("lesson-spell-rects");
+    for (a, b) in brainbend_spell::words(text) {
+        let w = &text[a..b];
+        if brainbend_spell::is_correct(w, &known) { continue; }
+        let (ca, cb) = (text[..a].chars().count(), text[..b].chars().count());
+        let (ra, rb) = (galley.pos_from_cursor(egui::text::CCursor::new(ca)), galley.pos_from_cursor(egui::text::CCursor::new(cb)));
+        if (ra.min.y - rb.min.y).abs() > 1.0 { continue; }
+        let (x0, x1, y) = (pos.x + ra.min.x, pos.x + rb.min.x, pos.y + ra.max.y - 1.0);
+        let mut pts = vec![];
+        let mut x = x0;
+        let mut up = false;
+        while x < x1 { pts.push(egui::pos2(x, if up { y - 2.0 } else { y })); x += 2.5; up = !up; }
+        pts.push(egui::pos2(x1, y));
+        if pts.len() > 1 { ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.2, egui::Color32::from_rgb(230, 60, 50)))); }
+        let hit = egui::Rect::from_min_max(egui::pos2(x0, pos.y + ra.min.y), egui::pos2(x1, pos.y + ra.max.y));
+        ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<(egui::Rect, String)>>(rects).push((hit, w.to_string())));
+    }
+}
+
+/// The right-click menu of a piece of text: the suggestions for the misspelled word under the pointer (changing it in
+/// `text`), Ignore and Add to Dictionary (done by the app after the frame). Returns whether `text` changed.
+fn spell_menu(resp: &egui::Response, text: &mut String) -> bool {
+    let ctx = resp.ctx.clone();
+    let pick = resp.id.with("spell-pick");
+    if resp.secondary_clicked() {
+        let word = resp.interact_pointer_pos().and_then(|pos| ctx.data(|d| d.get_temp::<Vec<(egui::Rect, String)>>(egui::Id::new("lesson-spell-rects"))).unwrap_or_default().into_iter().find(|(r, _)| r.contains(pos)).map(|(_, w)| w));
+        ctx.data_mut(|d| d.insert_temp(pick, word));
+    }
+    let mut changed = false;
+    resp.context_menu(|ui| {
+        let Some(w) = ui.data(|d| d.get_temp::<Option<String>>(pick)).flatten() else { ui.close(); return };
+        let sugg = brainbend_spell::suggest(&w);
+        for s in &sugg {
+            if ui.button(s).clicked() {
+                if let Some((a, b)) = brainbend_spell::words(text).into_iter().find(|&(a, b)| text[a..b] == w) { text.replace_range(a..b, s); changed = true; }
+                ui.close();
+            }
+        }
+        if sugg.is_empty() { ui.weak("No suggestions"); }
+        ui.separator();
+        if ui.button("Ignore").clicked() { ui.data_mut(|d| d.insert_temp(egui::Id::new("lesson-spell-action"), (false, w.to_lowercase()))); ui.close(); }
+        if ui.button("Add to Dictionary").clicked() { ui.data_mut(|d| d.insert_temp(egui::Id::new("lesson-spell-action"), (true, w.to_lowercase()))); ui.close(); }
+    });
+    changed
+}
+
 /// Draw one line of spans as wrapped text.
 fn spans_label(ui: &mut egui::Ui, spans: &[Span], size: f32, prefix: &str) {
     let color = ui.visuals().text_color();
@@ -63,7 +120,9 @@ fn spans_label(ui: &mut egui::Ui, spans: &[Span], size: f32, prefix: &str) {
         }
     }
     job.wrap.max_width = ui.available_width();
-    ui.label(job);
+    let galley = ui.fonts_mut(|f| f.layout_job(job.clone()));
+    let r = ui.label(job);
+    spell_marks(ui, &galley, r.rect.min);
 }
 
 fn show_markdown(ui: &mut egui::Ui, text: &str, size: f32) {
@@ -537,6 +596,21 @@ impl App {
     pub(super) fn lesson_ui(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
         self.clamp_lesson_selection();
         self.web_sync_tabs();
+        // What the spelling marks on the page accept, and the Ignore / Add to Dictionary chosen on a menu last frame.
+        let mut known: std::collections::HashSet<String> = self.project.as_ref().map(|p| p.custom_words.iter().map(|w| w.to_lowercase()).collect()).unwrap_or_default();
+        if let Some(sp) = &self.spell { known.extend(sp.ignore.iter().cloned()); }
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new("lesson-spell-known"), std::sync::Arc::new(known));
+            d.insert_temp(egui::Id::new("lesson-spell-rects"), Vec::<(egui::Rect, String)>::new());
+        });
+        if let Some((add, w)) = ctx.data_mut(|d| d.remove_temp::<(bool, String)>(egui::Id::new("lesson-spell-action"))) {
+            if add {
+                self.snapshot();
+                if let Some(p) = self.project.as_mut() { if !p.custom_words.contains(&w) { p.custom_words.push(w); } }
+            } else {
+                self.spell.get_or_insert_with(Default::default).ignore.insert(w);
+            }
+        }
 
         // The Outline and Properties are tabs of the same dock as in a media lesson: pinned to any side, or windows of their own.
         self.dock_panels(root, ctx, 0);
@@ -1349,7 +1423,11 @@ fn styled_edit(ui: &mut egui::Ui, id: egui::Id, text: &mut String, size: f32, co
     let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(1) } else { egui::TextEdit::singleline(text) };
     let mut edit = edit.id(id).frame(egui::Frame::NONE).layouter(&mut layouter).hint_text(hint).desired_width(f32::INFINITY).text_color(color);
     if center { edit = edit.horizontal_align(egui::Align::Center); }
-    ui.add(edit)
+    let out = edit.show(ui);
+    spell_marks(ui, &out.galley, out.galley_pos);
+    let mut r = out.response.response;
+    if spell_menu(&r, text) { r.mark_changed(); }
+    r
 }
 
 /// Text in the Markdown subset: shown as the page shows it, and a click turns it into the box where the marks are typed (with the Bold, Italic,
@@ -1370,6 +1448,7 @@ fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, text: &mut St
     if text.trim().is_empty() { ui.label(egui::RichText::new(hint).size(size).color(lk.muted)); } else { show_markdown(ui, text, size); }
     let rect = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().left() + ui.available_width().max(1.0), ui.cursor().top().max(top + 8.0)));
     let r = ui.interact(rect, id.with("click"), egui::Sense::click());
+    spell_menu(&r, text);
     if r.hovered() { ctx.set_cursor_icon(egui::CursorIcon::Text); }
     if r.clicked() { ctx.data_mut(|d| { d.insert_temp(state, true); d.insert_temp(state.with("fresh"), true); }); }
 }
@@ -1402,7 +1481,10 @@ fn md_edit(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, t
         if ui.small_button("Link").on_hover_text("Turn the selected words into a link, then replace the address").clicked() { *text = wrap_selection(text, sel, "[", "](https://)"); changed = true; }
         if ui.small_button("• List").on_hover_text("Make bullet points").clicked() { *text = bulletize(text, sel); changed = true; }
     });
-    changed |= ui.add(egui::TextEdit::multiline(text).id(id).desired_rows(rows).desired_width(f32::INFINITY)).changed();
+    let out = egui::TextEdit::multiline(text).id(id).desired_rows(rows).desired_width(f32::INFINITY).show(ui);
+    spell_marks(ui, &out.galley, out.galley_pos);
+    changed |= out.response.changed();
+    changed |= spell_menu(&out.response, text);
     changed
 }
 

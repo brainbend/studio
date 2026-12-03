@@ -12229,6 +12229,19 @@ mod tests {
     }
 
     #[test]
+    fn gui_web_lesson_text_underlines_misspelled_words() {
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = brainbend_doc::lesson::BlockKind::Text { text: "Safty first.".into() };
+        h.run_steps(4);
+        let rects = |h: &egui_kittest::Harness<'static, App>| h.ctx.data(|d| d.get_temp::<Vec<(egui::Rect, String)>>(egui::Id::new("lesson-spell-rects"))).unwrap_or_default();
+        assert!(rects(&h).iter().any(|(_, w)| w == "Safty"), "the misspelled word in a text block is underlined");
+        // Ignoring it (from the menu) clears the mark.
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-spell-action"), (false, "safty".to_string())));
+        h.run_steps(3);
+        assert!(!rects(&h).iter().any(|(_, w)| w == "Safty"));
+    }
+
+    #[test]
     fn gui_web_lesson_screenshots() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
