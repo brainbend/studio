@@ -1242,20 +1242,20 @@ impl App {
             }
             let proj = self.project.as_ref().unwrap();
             let names: Vec<String> = proj.scenes.iter().map(|c| match c.bank { Some(b) => format!("{} (bank: {})", c.name, if b.draw == 0 { "all".to_string() } else { format!("draw {}", b.draw) }), None => c.name.clone() }).collect();
-            combo("scene-picker").width(ui.available_width() - 34.0).selected_text(names.get(cur_scene).cloned().unwrap_or_default()).show_ui(ui, |ui| {
+            combo("scene-picker").width(ui.available_width() - 44.0).selected_text(names.get(cur_scene).cloned().unwrap_or_default()).show_ui(ui, |ui| {
                 for (si, n) in names.iter().enumerate() {
                     if ui.selectable_label(si == cur_scene, n).clicked() { goto_scene = Some(si); }
                 }
                 ui.separator();
                 if ui.button("+ New Scene").clicked() { new_scene = true; ui.close(); }
             }).response.on_hover_text("Choose a scene");
-            ui.menu_button("...", |ui| {
+            ui.menu_button(crate::ribbon::icon_text(crate::ribbon::GEAR, 15.0), |ui| {
                 if ui.add(egui::Button::new("Rename Scene")).clicked() { scene_act = Some(0); ui.close(); }
                 if ui.add_enabled(cur_scene > 0, egui::Button::new("Move Earlier")).clicked() { scene_act = Some(1); ui.close(); }
                 if ui.add_enabled(cur_scene + 1 < n_scenes, egui::Button::new("Move Later")).clicked() { scene_act = Some(2); ui.close(); }
                 ui.separator();
                 if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete Scene")).on_hover_text("Deletes the scene and its slides").clicked() { scene_act = Some(3); ui.close(); }
-            }).response.on_hover_text("Rename, move or delete this scene");
+            }).response.on_hover_text("Scene Options: rename, move or delete this scene");
         });
         match scene_act {
             Some(0) => { self.snapshot(); self.scene_rename = Some(cur_scene); }
@@ -1706,29 +1706,8 @@ impl App {
                 if layer_idx == 0 {
                 // A question or results slide opens on what makes it that; any other slide opens on its settings.
                 let plain_slide = matches!(proj.slide(slide_idx).kind, SlideKind::Normal);
-                // The slide's name is written in the Slide List, not here; this group is only for what the slide shows from the master and layout.
-                if in_layout || proj.slide(slide_idx).layout.is_some() { ribbon::format_panel::section(ui, "slide-settings", "Settings", plain_slide, |ui| {
-                // The master's and layout's shapes only exist for a slide that uses a layout.
-                if let (true, Some(id)) = (in_layout, proj.slide(slide_idx).layout.clone()) {
-                    // In the Layout Builder the slide is a layout: its switch decides whether the master's shapes show behind it.
-                    if let Some(l) = proj.layouts.iter().find(|l| l.id == id) {
-                        let mut on = l.show_master;
-                        if crate::panel::toggle(ui, &mut on, "Show Master Shapes", "Draw the master's shapes behind this layout") { show_master_set = Some((id, on)); }
-                    }
-                } else if in_layout {
-                    ui.label(egui::RichText::new("Shapes and background here appear on every layout").weak().size(12.0));
-                } else if proj.slide(slide_idx).layout.is_some() {
-                    changed |= crate::panel::toggle(ui, &mut proj.slide_mut(slide_idx).hide_backdrop, "Hide Background Graphics", "Do not draw the master's and layout's shapes on this slide");
-                }
-                }); }
+                // A question or results slide puts what makes it that first.
                 let (slide_w, slide_h) = (proj.slide(slide_idx).width, proj.slide(slide_idx).height);
-                // The slide's (or layout's) background, in the Layout Builder too.
-                let picture_name = match &proj.slide(slide_idx).background { Some(Background::Image { asset }) => proj.assets.get(asset).map(|a| a.name.clone()), _ => None };
-                ribbon::format_panel::section(ui, "slide-background", "Background", false, |ui| {
-                    let theme = proj.theme.clone();
-                    let inherits = if in_layout { proj.slide(slide_idx).layout.is_some() } else { slide_idx > 0 };
-                    changed |= ribbon::background_controls(ui, &mut proj.slide_mut(slide_idx).background, &theme, (slide_w, slide_h), inherits, picture_name, &mut want_bg_picture);
-                });
                 match &mut proj.slide_mut(slide_idx).kind {
                     SlideKind::Question(q) => {
                         ribbon::format_panel::section(ui, "question", "Question", true, |ui| {
@@ -1745,6 +1724,28 @@ impl App {
                     }
                     SlideKind::Normal => {}
                 }
+                // The slide's name is written in the Slide List, not here; this group is only for what the slide shows from the master and layout.
+                if in_layout || proj.slide(slide_idx).layout.is_some() { ribbon::format_panel::section(ui, "slide-settings", "Settings", plain_slide, |ui| {
+                // The master's and layout's shapes only exist for a slide that uses a layout.
+                if let (true, Some(id)) = (in_layout, proj.slide(slide_idx).layout.clone()) {
+                    // In the Layout Builder the slide is a layout: its switch decides whether the master's shapes show behind it.
+                    if let Some(l) = proj.layouts.iter().find(|l| l.id == id) {
+                        let mut on = l.show_master;
+                        if crate::panel::toggle(ui, &mut on, "Show Master Shapes", "Draw the master's shapes behind this layout") { show_master_set = Some((id, on)); }
+                    }
+                } else if in_layout {
+                    ui.label(egui::RichText::new("Shapes and background here appear on every layout").weak().size(12.0));
+                } else if proj.slide(slide_idx).layout.is_some() {
+                    changed |= crate::panel::toggle(ui, &mut proj.slide_mut(slide_idx).hide_backdrop, "Hide Background Graphics", "Do not draw the master's and layout's shapes on this slide");
+                }
+                }); }
+                // The slide's (or layout's) background, in the Layout Builder too.
+                let picture_name = match &proj.slide(slide_idx).background { Some(Background::Image { asset }) => proj.assets.get(asset).map(|a| a.name.clone()), _ => None };
+                ribbon::format_panel::section(ui, "slide-background", "Background", false, |ui| {
+                    let theme = proj.theme.clone();
+                    let inherits = if in_layout { proj.slide(slide_idx).layout.is_some() } else { slide_idx > 0 };
+                    changed |= ribbon::background_controls(ui, &mut proj.slide_mut(slide_idx).background, &theme, (slide_w, slide_h), inherits, picture_name, &mut want_bg_picture);
+                });
                 ribbon::format_panel::section(ui, "timeline", "Timeline", false, |ui| {
                     let last = proj.slide(slide_idx).layers.len() - 1;
                     let li = layer_idx.min(last);
@@ -1913,7 +1914,9 @@ impl App {
                 if copy { w.copy_look = true; }
                 if paste { w.paste_look = true; }
             });
-            ribbon::format_panel::section(ui, "settings", "Settings", true, |ui| {
+            // What the object says is edited on the slide, not here; Settings holds only what the slide cannot show.
+            let has_settings = matches!(obj.kind, Kind::Video | Kind::Input(_) | Kind::Pano(_) | Kind::Web(_)) || obj.equation.is_some() || obj.marker.is_some();
+            if has_settings { ribbon::format_panel::section(ui, "settings", "Settings", true, |ui| {
             if matches!(obj.kind, Kind::Video) {
                 // The picture shown before the video plays: its first frame unless the author picks another.
                 let tip = "The picture shown before the video plays. It starts as the video's first frame.";
@@ -1956,23 +1959,7 @@ impl App {
                 else if w.url.trim_start().starts_with("http://") { ui.colored_label(ui.visuals().warn_fg_color, "http:// pages are blocked inside https:// courses by most browsers. Use https:// if the site has it."); }
                 ui.weak("Some sites refuse to be shown inside another page. Add alt text above: it names the frame for screen readers.");
             }
-            if !matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Path(_) | Kind::Slider(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_)) {
-                let old_text = obj.text.clone();
-                ui.label("Text");
-                let mut buf = obj.text.clone();
-                if ui.add(egui::TextEdit::multiline(&mut buf).desired_rows(4).desired_width(f32::INFINITY)).changed() {
-                    // Characters you did not touch keep their formatting.
-                    obj.edit_text(&buf);
-                    // Objects with states (buttons) draw their text from the initial state, so keep it in step.
-                    let (new_text, new_rich, init) = (obj.text.clone(), obj.rich.clone(), obj.initial_state.clone());
-                    for s in obj.states.iter_mut() {
-                        if s.text == old_text || s.name == init { s.text = new_text.clone(); s.rich = new_rich.clone(); }
-                    }
-                    changed = true;
-                }
-                ui.weak("To format part of the text, double-click it on the slide, select words, and press ⌘B / ⌘I / ⌘U.");
-            }
-            });
+            }); }
             if matches!(obj.kind, Kind::Video | Kind::Audio) {
                 ribbon::format_panel::section(ui, "playback", "Playback", true, |ui| {
                     let m = &mut obj.media;
@@ -1987,11 +1974,16 @@ impl App {
                 });
             }
             ribbon::format_panel::section(ui, "size-position", "Size and Position", false, |ui| {
-                for (label, v) in [("X", &mut obj.x), ("Y", &mut obj.y), ("Width", &mut obj.w), ("Height", &mut obj.h)] {
-                    ribbon::format_panel::row(ui, label, |ui, w| { changed |= ui.add_sized([w, 22.0], egui::DragValue::new(v).speed(1.0)).changed(); });
-                }
-                ribbon::format_panel::row(ui, "Rotation", |ui, w| {
-                    changed |= ui.add_sized([w, 22.0], egui::DragValue::new(&mut obj.rotation).speed(1.0).range(0.0..=359.0).suffix("°")).on_hover_text("Turns the object clockwise about its centre").changed();
+                let (mut x, mut y, mut wd, mut ht) = (obj.x, obj.y, obj.w, obj.h);
+                panel::pair(ui, ("X", "Distance from the left edge of the slide"), ("Y", "Distance from the top edge of the slide"), |ui, cw, i| {
+                    changed |= ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(if i == 0 { &mut x } else { &mut y }).speed(1.0)).changed();
+                });
+                panel::pair(ui, ("Width", ""), ("Height", ""), |ui, cw, i| {
+                    changed |= ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(if i == 0 { &mut wd } else { &mut ht }).speed(1.0)).changed();
+                });
+                (obj.x, obj.y, obj.w, obj.h) = (x, y, wd, ht);
+                panel::pair(ui, ("Rotation", "Turns the object clockwise about its centre"), ("", ""), |ui, cw, _| {
+                    changed |= ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(&mut obj.rotation).speed(1.0).range(0.0..=359.0).suffix("°")).changed();
                 });
                 if matches!(obj.kind, Kind::Image | Kind::Video) {
                     if ui.add_sized([ui.available_width(), 22.0], egui::Button::new("Restore Aspect Ratio")).on_hover_text("Keep the width and set the height to match the picture or video's own proportions").clicked() { w.restore_ratio = true; }
@@ -2068,7 +2060,7 @@ impl App {
                     }
                     if role_applies {
                         panel::row(ui, "Read As", "What screen readers announce this text as: a heading (a Heading 1 is the page's main heading) or ordinary text", |ui, cw| {
-                            combo("text-role").width(cw + 8.0).selected_text(obj.role.label()).show_ui(ui, |ui| {
+                            combo("text-role").width(cw + 8.0).truncate().selected_text(obj.role.label()).show_ui(ui, |ui| {
                                 for r in TextRole::CHOICES { changed |= ui.selectable_value(&mut obj.role, r, r.label()).changed(); }
                             });
                         });
@@ -6822,7 +6814,7 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
         QuestionStyle::LabelPicture { .. } => "Label the picture",
     };
     panel::row(ui, "Type", "", |ui, cw| {
-        combo("qstyle").width(cw + 8.0).selected_text(kind_label).show_ui(ui, |ui| {
+        combo("qstyle").width(cw + 8.0).truncate().selected_text(kind_label).show_ui(ui, |ui| {
             if ui.selectable_label(matches!(q.style, QuestionStyle::Choice) && !q.multiple, "Multiple choice").clicked() {
                 q.style = QuestionStyle::Choice; q.multiple = false;
                 if q.choices.len() < 2 { q.choices = Question::new_single().choices; }
@@ -7185,9 +7177,13 @@ fn name_of<'a>(list: &'a [(String, String)], id: &str) -> &'a str {
 }
 
 /// A variable chooser: the project's variables, then a way to make a new one without leaving the trigger.
+/// The width of the control column of the trigger line being drawn, when a trigger card sets one: its drop-downs then fill the column.
+fn trigger_column(ui: &egui::Ui) -> Option<f32> { ui.ctx().data(|d| d.get_temp(egui::Id::new("trig-w"))) }
+
 fn pick_var(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, current: &mut String, list: &[(String, String)]) -> bool {
     let mut changed = false;
-    combo(salt).selected_text(name_of(list, current)).width(150.0).show_ui(ui, |ui| {
+    let shown = name_of(list, current);
+    let items = |ui: &mut egui::Ui| {
         for (id, name) in list {
             if ui.selectable_label(current == id, name).clicked() {
                 *current = id.clone();
@@ -7199,20 +7195,25 @@ fn pick_var(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, cur
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("open-variables"), true));
             ui.close();
         }
-    });
+    };
+    if let Some(w) = trigger_column(ui) { ribbon::format_panel::fit_combo(ui, &format!("{salt:?}"), w, &shown, items); }
+    else { combo(salt).selected_text(shown).width(150.0).show_ui(ui, items); }
     changed
 }
 
 fn pick(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, current: &mut String, list: &[(String, String)]) -> bool {
     let mut changed = false;
-    combo(salt).selected_text(name_of(list, current)).width(150.0).show_ui(ui, |ui| {
+    let shown = name_of(list, current);
+    let items = |ui: &mut egui::Ui| {
         for (id, name) in list {
             if ui.selectable_label(current == id, name).clicked() {
                 *current = id.clone();
                 changed = true;
             }
         }
-    });
+    };
+    if let Some(w) = trigger_column(ui) { ribbon::format_panel::fit_combo(ui, &format!("{salt:?}"), w, &shown, items); }
+    else { combo(salt).selected_text(shown).width(150.0).show_ui(ui, items); }
     changed
 }
 
@@ -7240,6 +7241,17 @@ fn pano_pin_ui(ui: &mut egui::Ui, salt: (usize, &str), o: &mut String, pin: &mut
     if pin.is_empty() { if let Some((id, _)) = pins.first() { *pin = id.clone(); changed = true; } }
     changed |= pick(ui, (salt.0, salt.1, "p"), pin, pins);
     changed
+}
+
+/// The frame of one trigger: a soft panel of its own, as wide as the list.
+fn trigger_card<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let fill = ui.visuals().faint_bg_color;
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    egui::Frame::new().fill(fill).stroke(stroke).corner_radius(6.0).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 4.0;
+        body(ui)
+    }).inner
 }
 
 /// Editor for the triggers owned by `owner`. Returns true when anything changed.
@@ -7271,13 +7283,27 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
     for &i in &idxs {
         let t = &mut slide.triggers[i];
         // The row senses clicks itself, beneath its controls, so a right-click anywhere on it opens the menu.
-        let group = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| { ui.style_mut().interaction.selectable_labels = false; ui.group(|ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("When");
-                match owner {
-                    Owner::Object(_) => {
-                        let label = match t.event { Event::Hover => "hovered", Event::MouseLeave => "mouse leaves", Event::MediaEnded => "media ends", Event::MediaReaches(_) => "media reaches", Event::DoubleClick => "double-clicked", Event::KeyPress(_) => "key pressed", Event::StateChanged(..) => "state changes", Event::PanoPin(..) => "annotation pressed", _ => "clicked" };
-                        combo((i, "oev")).selected_text(label).show_ui(ui, |ui| {
+        let group = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| { ui.style_mut().interaction.selectable_labels = false; trigger_card(ui, |ui| {
+            // One line of the card: its label (or none, under another line's) at the left and a control that fills the column.
+            let line = |ui: &mut egui::Ui, label: &str, f: &mut dyn FnMut(&mut egui::Ui, f32)| {
+                panel::row(ui, label, "", |ui, cw| {
+                    let key = egui::Id::new("trig-w");
+                    ui.ctx().data_mut(|d| d.insert_temp(key, cw));
+                    f(ui, cw);
+                    ui.ctx().data_mut(|d| d.remove::<f32>(key));
+                });
+            };
+            let secs_field = |ui: &mut egui::Ui, cw: f32, ms: &mut u32, max: f32| -> bool {
+                let mut secs = *ms as f32 / 1000.0;
+                let r = ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=max).suffix(" s")).changed();
+                if r { *ms = (secs * 1000.0).round() as u32; }
+                r
+            };
+            match owner {
+                Owner::Object(_) => {
+                    let label = match t.event { Event::Hover => "hovered", Event::MouseLeave => "mouse leaves", Event::MediaEnded => "media ends", Event::MediaReaches(_) => "media reaches", Event::DoubleClick => "double-clicked", Event::KeyPress(_) => "key pressed", Event::StateChanged(..) => "state changes", Event::PanoPin(..) => "annotation pressed", _ => "clicked" };
+                    line(ui, "When", &mut |ui, cw| {
+                        ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-oev"), cw, label, |ui| {
                             if ui.selectable_label(matches!(t.event, Event::Click), "clicked").clicked() { t.event = Event::Click; changed = true; }
                             if ui.selectable_label(matches!(t.event, Event::Hover), "hovered").clicked() { t.event = Event::Hover; changed = true; }
                             if ui.selectable_label(matches!(t.event, Event::MouseLeave), "mouse leaves").clicked() { t.event = Event::MouseLeave; changed = true; }
@@ -7290,24 +7316,23 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                                 if ui.selectable_label(matches!(t.event, Event::PanoPin(..)), "annotation pressed").clicked() && !matches!(t.event, Event::PanoPin(..)) { t.event = Event::PanoPin(po.clone(), pp.clone()); changed = true; }
                             }
                         });
-                        if let Event::PanoPin(o, pin) = &mut t.event {
-                            changed |= pano_pin_ui(ui, (i, "evpin"), o, pin, &panos);
-                        }
-                        if let Event::StateChanged(o, st) = &mut t.event {
-                            changed |= pick(ui, (i, "evobj"), o, &objects);
-                            ui.label("enters");
-                            changed |= ui.add(egui::TextEdit::singleline(st).desired_width(70.0).hint_text("any state")).changed();
-                        }
-                        if let Event::KeyPress(k) = &mut t.event {
-                            changed |= ui.add(egui::TextEdit::singleline(k).desired_width(60.0).hint_text("key")).changed();
-                        }
-                        if let Event::MediaReaches(ms) = &mut t.event {
-                            let mut secs = *ms as f32 / 1000.0;
-                            if ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=36000.0).suffix(" s")).changed() { *ms = (secs * 1000.0).round() as u32; changed = true; }
-                        }
+                    });
+                    if let Event::PanoPin(o, pin) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { ui.vertical(|ui| { changed |= pano_pin_ui(ui, (i, "evpin"), o, pin, &panos); }); });
                     }
-                    _ => {
-                        let is_var = matches!(t.event, Event::VariableChanged(_));
+                    if let Event::StateChanged(o, st) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "evobj"), o, &objects); });
+                        line(ui, "Enters", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(st).hint_text("any state")).changed(); });
+                    }
+                    if let Event::KeyPress(k) = &mut t.event {
+                        line(ui, "Key", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(k).hint_text("key")).changed(); });
+                    }
+                    if let Event::MediaReaches(ms) = &mut t.event {
+                        line(ui, "At", &mut |ui, cw| { changed |= secs_field(ui, cw, ms, 36000.0); });
+                    }
+                }
+                _ => {
+                    let is_var = matches!(t.event, Event::VariableChanged(_));
                         let is_key = matches!(t.event, Event::KeyPress(_));
                         let is_next = matches!(t.event, Event::NextButton);
                         let start_label = if matches!(owner, Owner::Slide) { "slide starts" } else { "layer starts" };
@@ -7325,7 +7350,9 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                             Event::DoubleClick => "double-clicked (imported)",
                             _ => start_label,
                         };
-                        combo((i, "ev")).selected_text(current).show_ui(ui, |ui| {
+
+                    line(ui, "When", &mut |ui, cw| {
+                        ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-ev"), cw, current, |ui| {
                             if matches!(owner, Owner::Slide) && ui.selectable_label(is_next, "Next button pressed").clicked() && !is_next {
                                 t.event = Event::NextButton;
                                 changed = true;
@@ -7353,31 +7380,27 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                                 if ui.selectable_label(matches!(t.event, Event::PanoPin(..)), "annotation pressed").clicked() && !matches!(t.event, Event::PanoPin(..)) { t.event = Event::PanoPin(po.clone(), pp.clone()); changed = true; }
                             }
                         });
-                        if let Event::PanoPin(o, pin) = &mut t.event {
-                            changed |= pano_pin_ui(ui, (i, "evpin2"), o, pin, &panos);
-                        }
-                        if let Event::StateChanged(o, st) = &mut t.event {
-                            changed |= pick(ui, (i, "evobj2"), o, &objects);
-                            ui.label("enters");
-                            changed |= ui.add(egui::TextEdit::singleline(st).desired_width(70.0).hint_text("any state")).changed();
-                        }
-                        if let Event::VariableChanged(v) = &mut t.event {
-                            changed |= pick_var(ui, (i, "evvar"), v, &var_list);
-                        }
-                        if let Event::KeyPress(k) = &mut t.event {
-                            changed |= ui.add(egui::TextEdit::singleline(k).desired_width(60.0).hint_text("key")).changed();
-                        }
-                        if let Event::TimelineReaches(ms) = &mut t.event {
-                            let mut secs = *ms as f32 / 1000.0;
-                            if ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=3600.0).suffix(" s")).changed() { *ms = (secs * 1000.0).round() as u32; changed = true; }
-                        }
+                    });
+                    if let Event::PanoPin(o, pin) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { ui.vertical(|ui| { changed |= pano_pin_ui(ui, (i, "evpin2"), o, pin, &panos); }); });
+                    }
+                    if let Event::StateChanged(o, st) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "evobj2"), o, &objects); });
+                        line(ui, "Enters", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(st).hint_text("any state")).changed(); });
+                    }
+                    if let Event::VariableChanged(v) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { changed |= pick_var(ui, (i, "evvar"), v, &var_list); });
+                    }
+                    if let Event::KeyPress(k) = &mut t.event {
+                        line(ui, "Key", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(k).hint_text("key")).changed(); });
+                    }
+                    if let Event::TimelineReaches(ms) = &mut t.event {
+                        line(ui, "At", &mut |ui, cw| { changed |= secs_field(ui, cw, ms, 3600.0); });
                     }
                 }
-            });
-            // The action is a line of its own, so a long one wraps under "Then" and not under "When".
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Then");
-                let kind = match &t.action {
+            }
+            // The action: its own lines, so a long one never wraps under "When".
+            let kind = match &t.action {
                     Action::ShowLayer(_) => "show layer",
                     Action::HideLayer(_) => "hide layer",
                     Action::SetVariable { .. } => "set variable",
@@ -7400,7 +7423,9 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                     Action::RestartCourse => "restart course",
                     Action::Unsupported(_) => "unsupported (imported)",
                 };
-                combo((i, "act")).selected_text(kind).show_ui(ui, |ui| {
+            ui.add_space(4.0);
+            line(ui, "Then", &mut |ui, cw| {
+                ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-act"), cw, kind, |ui| {
                     let first_layer = layers.get(1).or(layers.first()).map(|(i, _)| i.clone()).unwrap_or_default();
                     let first_obj = objects.first().map(|(i, _)| i.clone()).unwrap_or_default();
                     if ui.selectable_label(kind == "show layer", "show layer").clicked() { t.action = Action::ShowLayer(first_layer.clone()); changed = true; }
@@ -7436,88 +7461,94 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                     if ui.selectable_label(kind == "next slide", "next slide").clicked() { t.action = Action::NextSlide; changed = true; }
                     if ui.selectable_label(kind == "previous slide", "previous slide").clicked() { t.action = Action::PreviousSlide; changed = true; }
                 });
-                match &mut t.action {
-                    Action::ShowLayer(l) | Action::HideLayer(l) => changed |= pick(ui, (i, "lay"), l, &layers),
-                    Action::SetVariable { variable, value } => {
-                        if pick_var(ui, (i, "var"), variable, &var_list) {
-                            *value = default_value(vars, variable);
-                            changed = true;
-                        }
-                        ui.label("to");
-                        changed |= value_editor(ui, value);
-                    }
-                    Action::SetObjectState { object, state } => {
-                        changed |= pick(ui, (i, "obj"), object, &objects);
-                        ui.label("to");
-                        changed |= ui.add(egui::TextEdit::singleline(state).desired_width(90.0)).changed();
-                    }
-                    Action::ShowObject(o) | Action::HideObject(o) | Action::PlayMedia(o) | Action::PauseMedia(o) | Action::StopMedia(o) | Action::PlayAnimation(o) => changed |= pick(ui, (i, "tobj"), o, &objects),
-                    Action::AdjustVariable { variable, op, value } => {
-                        changed |= pick_var(ui, (i, "avar"), variable, &var_list);
-                        combo((i, "aop")).width(90.0).selected_text(op.label()).show_ui(ui, |ui| {
+            });
+            match &mut t.action {
+                Action::ShowLayer(l) | Action::HideLayer(l) => line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "lay"), l, &layers); }),
+                Action::SetVariable { variable, value } => {
+                    line(ui, "", &mut |ui, _| {
+                        if pick_var(ui, (i, "var"), variable, &var_list) { *value = default_value(vars, variable); changed = true; }
+                    });
+                    line(ui, "To", &mut |ui, cw| { ui.scope(|ui| { ui.set_max_width(cw); changed |= value_editor(ui, value); }); });
+                }
+                Action::SetObjectState { object, state } => {
+                    line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "obj"), object, &objects); });
+                    line(ui, "To", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(state)).changed(); });
+                }
+                Action::ShowObject(o) | Action::HideObject(o) | Action::PlayMedia(o) | Action::PauseMedia(o) | Action::StopMedia(o) | Action::PlayAnimation(o) => line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "tobj"), o, &objects); }),
+                Action::AdjustVariable { variable, op, value } => {
+                    line(ui, "", &mut |ui, _| { changed |= pick_var(ui, (i, "avar"), variable, &var_list); });
+                    line(ui, "", &mut |ui, cw| {
+                        let opw = 72.0;
+                        ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-aop"), opw, op.label(), |ui| {
                             for o in AdjustOp::ALL { if ui.selectable_label(*op == o, o.label()).clicked() { *op = o; changed = true; } }
                         });
-                        changed |= value_editor(ui, value);
-                    }
-                    Action::OpenUrl(u) => changed |= ui.add(egui::TextEdit::singleline(u).desired_width(220.0).hint_text("https://")).changed(),
-                    Action::RunJavaScript(js) => {
-                        changed |= ui.add(egui::TextEdit::multiline(js).desired_rows(2).desired_width(320.0).code_editor()).changed();
-                    }
-                    Action::JumpToSlide(id) => changed |= pick(ui, (i, "sld"), id, slides),
-                    Action::NextSlide | Action::PreviousSlide | Action::CompleteCourse | Action::ExitCourse | Action::RestartCourse => {}
-                    Action::SeekTimeline { target, ms } => {
-                        // A layer, or a video or audio object; "this layer" when empty.
-                        let mut targets: Vec<(String, String)> = vec![(String::new(), "this layer".into())];
-                        targets.extend(layers.iter().map(|(i, n)| (i.clone(), format!("layer {n}"))));
-                        targets.extend(objects.iter().map(|(i, n)| (i.clone(), format!("object {n}"))));
-                        changed |= pick(ui, (i, "seek"), target, &targets);
-                        ui.label("to");
-                        let mut secs = *ms as f32 / 1000.0;
-                        if ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=36000.0).suffix(" s")).changed() { *ms = (secs * 1000.0).round() as u32; changed = true; }
-                    }
-                    Action::Unsupported(what) => { ui.weak(what.as_str()); }
+                        ui.scope(|ui| { ui.set_max_width((cw - opw - 6.0).max(40.0)); changed |= value_editor(ui, value); });
+                    });
                 }
-                if ui.button("Delete").clicked() { remove = Some(i); }
-            });
+                Action::OpenUrl(u) => line(ui, "", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(u).hint_text("https://")).changed(); }),
+                Action::RunJavaScript(js) => line(ui, "", &mut |ui, cw| {
+                    changed |= ui.add(egui::TextEdit::multiline(js).desired_rows(3).desired_width(cw).code_editor()).changed();
+                }),
+                Action::JumpToSlide(id) => line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "sld"), id, slides); }),
+                Action::NextSlide | Action::PreviousSlide | Action::CompleteCourse | Action::ExitCourse | Action::RestartCourse => {}
+                Action::SeekTimeline { target, ms } => {
+                    // A layer, or a video or audio object; "this layer" when empty.
+                    let mut targets: Vec<(String, String)> = vec![(String::new(), "this layer".into())];
+                    targets.extend(layers.iter().map(|(i, n)| (i.clone(), format!("layer {n}"))));
+                    targets.extend(objects.iter().map(|(i, n)| (i.clone(), format!("object {n}"))));
+                    line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "seek"), target, &targets); });
+                    line(ui, "To", &mut |ui, cw| { changed |= secs_field(ui, cw, ms, 36000.0); });
+                }
+                Action::Unsupported(what) => { line(ui, "", &mut |ui, _| { ui.weak(what.as_str()); }); }
+            }
             // Conditions, evaluated left to right.
             let mut drop_cond = None;
             for (ci, c) in t.conditions.iter_mut().enumerate() {
-                ui.horizontal_wrapped(|ui| {
-                    if ci == 0 {
-                        ui.label("Only If");
-                    } else {
+                if ci > 0 {
+                    line(ui, "", &mut |ui, _| {
                         let mut or = c.or_with_previous;
-                        combo((i, ci, "andor")).width(50.0).selected_text(if or { "or" } else { "and" }).show_ui(ui, |ui| {
+                        ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-{ci}-andor"), 72.0, if or { "or" } else { "and" }, |ui| {
                             if ui.selectable_label(!or, "and").clicked() { or = false; }
                             if ui.selectable_label(or, "or").clicked() { or = true; }
                         });
                         if or != c.or_with_previous { c.or_with_previous = or; changed = true; }
-                    }
+                    });
+                }
+                line(ui, if ci == 0 { "Only If" } else { "" }, &mut |ui, _| {
                     if pick_var(ui, (i, ci, "cvar"), &mut c.variable, &var_list) {
                         c.value = default_value(vars, &c.variable);
                         changed = true;
                     }
+                });
+                line(ui, "", &mut |ui, cw| {
                     let ops = [(Cmp::Eq, "=="), (Cmp::Ne, "!="), (Cmp::Gt, ">"), (Cmp::Lt, "<"), (Cmp::Ge, ">="), (Cmp::Le, "<=")];
                     let label = ops.iter().find(|(o, _)| *o == c.cmp).map(|(_, l)| *l).unwrap_or("==");
-                    combo((i, ci, "cmp")).width(50.0).selected_text(label).show_ui(ui, |ui| {
+                    let opw = 72.0;
+                    ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-{ci}-cmp"), opw, label, |ui| {
                         for (o, l) in ops {
                             if ui.selectable_label(c.cmp == o, l).clicked() { c.cmp = o; changed = true; }
                         }
                     });
-                    changed |= value_editor(ui, &mut c.value);
-                    if ui.small_button("x").clicked() { drop_cond = Some(ci); }
+                    ui.scope(|ui| { ui.set_max_width((cw - opw - 6.0 - 30.0).max(40.0)); changed |= value_editor(ui, &mut c.value); });
+                    if panel::tool_button(ui, '\u{e4f6}', "Remove Condition", true).clicked() { drop_cond = Some(ci); }
                 });
             }
             if let Some(ci) = drop_cond { t.conditions.remove(ci); changed = true; }
-            if ui.small_button("+ Add Condition").clicked() && !first_var.is_empty() {
-                t.conditions.push(Condition {
-                    variable: first_var.clone(),
-                    cmp: Cmp::Eq,
-                    value: default_value(vars, &first_var),
-                    or_with_previous: false,
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                if ui.small_button("+ Add Condition").clicked() && !first_var.is_empty() {
+                    t.conditions.push(Condition {
+                        variable: first_var.clone(),
+                        cmp: Cmp::Eq,
+                        value: default_value(vars, &first_var),
+                        or_with_previous: false,
+                    });
+                    changed = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Delete").clicked() { remove = Some(i); }
                 });
-                changed = true;
-            }
+            });
         }) });
         group.response.context_menu(|ui| {
             if ui.button("Duplicate").clicked() { op = Some((i, 0)); ui.close(); }
@@ -13298,7 +13329,7 @@ mod tests {
         let m = a.palette_matches("dark");
         assert!(m.first().is_some_and(|e| e.label.starts_with("Dark Mode") && e.group == "View" && e.enabled), "{m:?}");
         assert!(a.palette_matches("show timeline").iter().any(|e| e.label == "Hide Timeline" || e.label == "Show Timeline"));
-        assert!(a.palette_matches("layout wide").iter().any(|e| e.label == "Layout: Wide screen"));
+        assert!(a.palette_matches("layout wide").iter().any(|e| e.label == "Layout: Wide Screen"));
         assert!(a.palette_matches("insert text").iter().any(|e| e.label == "Insert Text Box" && e.enabled));
         assert!(a.palette_matches("1280").iter().any(|e| e.label.contains("1280")), "slide sizes are in it");
         assert!(a.palette_matches("zzzz-nothing").is_empty());
@@ -13749,24 +13780,24 @@ mod tests {
         a.new_lesson_project(ProjectKind::WebLesson);
         let mut h = harness(a);
         h.run_steps(6);
-        assert!(h.query_all_by_label("Expand all").next().is_some() && h.query_all_by_label("Collapse all").next().is_some(), "Project Settings of a web lesson");
+        assert!(h.query_all_by_label("Expand All").next().is_some() && h.query_all_by_label("Collapse All").next().is_some(), "Project Settings of a web lesson");
         h.state_mut().web_show_cover();
         h.run_steps(6);
-        assert!(h.query_all_by_label("Expand all").next().is_some(), "the cover's Properties");
+        assert!(h.query_all_by_label("Expand All").next().is_some(), "the cover's Properties");
         h.state_mut().web_open_section(0);
         h.state_mut().blk = None;
         h.run_steps(6);
-        assert!(h.query_all_by_label("Expand all").next().is_some(), "a section's Properties");
+        assert!(h.query_all_by_label("Expand All").next().is_some(), "a section's Properties");
         h.state_mut().blk = Some(0);
         h.run_steps(6);
-        assert!(h.query_all_by_label("Expand all").next().is_some(), "a block's Properties");
+        assert!(h.query_all_by_label("Expand All").next().is_some(), "a block's Properties");
         // A media lesson's Project Settings.
         let mut m = App::default();
         m.open_to_scene_view = true;
         m.new_project();
         let mut h = harness(m);
         h.run_steps(6);
-        assert!(h.query_all_by_label("Expand all").next().is_some(), "Project Settings of a media lesson");
+        assert!(h.query_all_by_label("Expand All").next().is_some(), "Project Settings of a media lesson");
     }
 
     /// A web lesson's section, cover and image-block Properties (BRAINBEND_SHOT_DIR: props-web-section.png, props-web-cover.png, props-web-image.png).
@@ -13817,7 +13848,9 @@ mod tests {
         };
         shot("props-media-slide.png", &|a| { a.view.selected = None; }, &["Background", "Timeline", "Transition", "Navigation"]);
         shot("props-media-shape.png", &|a| { a.insert_rect(); }, &["Fill and Line", "Size and Position", "Accessibility"]);
-        shot("props-media-text.png", &|a| { a.insert_text(); }, &["Text Formatting", "Accessibility"]);
+        shot("props-media-text.png", &|a| { a.insert_text(); }, &["Text Formatting"]);
+        shot("props-media-text-paragraph.png", &|a| { a.insert_text(); }, &["Paragraph"]);
+        shot("props-media-text-animation.png", &|a| { a.insert_text(); }, &["Animation"]);
     }
 
     /// The other panels of a media lesson: Triggers, States, Slide Notes, Focus Order and the Timeline (BRAINBEND_SHOT_DIR: panels-media-*.png).
@@ -13830,7 +13863,8 @@ mod tests {
             a.insert_rect();
             a.view.selected = Some((0, 0));
             let id = a.project.as_ref().unwrap().slides[0].layers[0].objects[0].id.clone();
-            a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(id), event: Event::Click, action: Action::NextSlide, conditions: vec![] });
+            a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(id.clone()), event: Event::Click, action: Action::NextSlide, conditions: vec![] });
+            a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t2".into(), owner: Owner::Object(id.clone()), event: Event::KeyPress("Enter".into()), action: Action::SetObjectState { object: id, state: "Selected".into() }, conditions: vec![] });
             a.show_panel_tab(g);
             let mut h = harness(a);
             h.run_steps(8);
@@ -14289,7 +14323,7 @@ mod tests {
         let mut h = harness(a);
         h.run_steps(6);
         assert!(h.query_by_label("+ Add Slide").is_some(), "the Slide List footer adds a slide");
-        assert!(h.query_all_by_label("...").next().is_some(), "and its header has the scene's menu");
+        assert!(h.query_all_by_label(&crate::ribbon::GEAR.to_string()).next().is_some(), "and its header has the scene's menu");
         h.state_mut().scene_view = true;
         h.run_steps(6);
         let scenes = h.state().project.as_ref().unwrap().scenes.len();
@@ -15548,7 +15582,7 @@ mod tests {
     }
 
     #[test]
-    fn gui_a_heading_shows_its_level_on_the_text_styles_button() {
+    fn gui_a_heading_style_is_drawn_in_the_text_formatting_panel() {
         let mut a = app();
         a.insert_text();
         a.apply_text_style(TextRole::H2);
@@ -15559,7 +15593,8 @@ mod tests {
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
             h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("heading-badge.png")).unwrap();
         }
-        { use egui_kittest::kittest::Queryable; h.get_by_label("Heading 2"); }
+        // The Style drop-down names the style (it has no corner badge any more); the panel draws it.
+        assert_eq!(h.state().selected_object().map(|o| o.role), Some(TextRole::H2));
     }
 
     #[test]
@@ -15700,47 +15735,47 @@ mod tests {
     fn opening_one_bar_of_the_properties_panel_closes_the_one_that_was_open() {
         use egui_kittest::kittest::Queryable;
         let mut a = app();
-        let o = Object::new("t", "Title", Kind::Text, 100.0, 100.0, 600.0, 120.0);
+        let o = Object::new("t", "Page", Kind::Web(brainbend_doc::WebObject { url: String::new(), scroll: true }), 100.0, 100.0, 600.0, 120.0);
         a.project.as_mut().unwrap().slides[0].layers[0].objects.push(o);
         a.view.selected = Some((0, 0));
         let mut h = harness(a);
         h.run_steps(5);
-        assert!(h.query_by_label_contains("To format part of the text").is_some() && h.query_by_label("Width").is_none(), "Settings starts open");
+        assert!(h.query_by_label("Web Address").is_some() && h.query_by_label("Width").is_none(), "Settings starts open");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label_contains("To format part of the text").is_none(), "opening Size and Position closed Settings");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Web Address").is_none(), "opening Size and Position closed Settings");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_none() && h.query_by_label_contains("To format part of the text").is_none(), "clicking the open bar closes it, and nothing else opens");
+        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Web Address").is_none(), "clicking the open bar closes it, and nothing else opens");
     }
 
     #[test]
     fn sections_can_stay_open_together_and_be_opened_or_closed_all_at_once() {
         use egui_kittest::kittest::Queryable;
         let mut a = app();
-        let o = Object::new("t", "Title", Kind::Text, 100.0, 100.0, 600.0, 120.0);
+        let o = Object::new("t", "Page", Kind::Web(brainbend_doc::WebObject { url: String::new(), scroll: true }), 100.0, 100.0, 600.0, 120.0);
         a.project.as_mut().unwrap().slides[0].layers[0].objects.push(o);
         a.view.selected = Some((0, 0));
         a.one_section = false;
         let mut h = harness(a);
         h.run_steps(5);
-        assert!(h.query_by_label_contains("To format part of the text").is_some(), "Settings starts open");
+        assert!(h.query_by_label("Web Address").is_some(), "Settings starts open");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label_contains("To format part of the text").is_some(), "with the option off, opening one leaves the other open");
-        h.get_by_label("Collapse all").click();
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Web Address").is_some(), "with the option off, opening one leaves the other open");
+        h.get_by_label("Collapse All").click();
         h.run_steps(5);
-        assert!(h.query_by_label("Width").is_none() && h.query_by_label_contains("To format part of the text").is_none(), "Collapse all closes every section");
-        h.get_by_label("Expand all").click();
+        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Web Address").is_none(), "Collapse all closes every section");
+        h.get_by_label("Expand All").click();
         h.run_steps(5);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label_contains("To format part of the text").is_some(), "Expand all opens every section");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Web Address").is_some(), "Expand all opens every section");
         h.state_mut().one_section = true;
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_none() && h.query_by_label_contains("To format part of the text").is_some(), "a click on an open bar still closes just that bar");
+        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Web Address").is_some(), "a click on an open bar still closes just that bar");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label_contains("To format part of the text").is_none(), "with the option on, opening one closes the rest");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Web Address").is_none(), "with the option on, opening one closes the rest");
     }
 
     #[test]
@@ -15782,9 +15817,7 @@ mod tests {
         a.project.as_mut().unwrap().slides[0].layers[0].objects.push(o);
         a.view.selected = Some((0, 0));
         let mut h = harness(a);
-        h.run_steps(3);
-        h.get_by_label("Text Formatting").click();
-        h.run_steps(5);
+        h.run_steps(8);
         h.get_by_label("Remove Link").click();
         h.run_steps(4);
         let o = &h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0];

@@ -139,6 +139,32 @@ pub(crate) fn stack<R>(ui: &mut egui::Ui, label: &str, tip: &str, control: impl 
     r
 }
 
+/// Two short controls side by side, each under its own caption (X and Y, Width and Height). The control is drawn by one closure that is told
+/// which of the two it is drawing (0 or 1) and its width. In a narrow panel they stack as two ordinary rows.
+pub(crate) fn pair(ui: &mut egui::Ui, a: (&str, &str), b: (&str, &str), mut f: impl FnMut(&mut egui::Ui, f32, usize)) {
+    let w = ui.available_width();
+    if w < 220.0 {
+        row(ui, a.0, a.1, |ui, cw| f(ui, cw, 0));
+        if !b.0.is_empty() { row(ui, b.0, b.1, |ui, cw| f(ui, cw, 1)); }
+        return;
+    }
+    let half = ((w - 8.0) / 2.0).floor();
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 2.0);
+        for (i, cap) in [a, b].into_iter().enumerate() {
+            ui.vertical(|ui| {
+                ui.set_width(half);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if cap.0.is_empty() { return; }
+                let l = ui.add(egui::Label::new(egui::RichText::new(cap.0).weak().size(11.5)).truncate());
+                if !cap.1.is_empty() { l.on_hover_text(cap.1); }
+                f(ui, half, i);
+            });
+        }
+    });
+    ui.add_space(GAP);
+}
+
 /// A small heading inside a group, over a run of rows that belong together (the group's colors, say).
 pub(crate) fn subhead(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0);

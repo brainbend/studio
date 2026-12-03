@@ -370,7 +370,7 @@ impl App {
                 return;
             }
             let shown = if on_cover { "Cover".to_string() } else { lesson.sections.get(here).map(|_| name(here)).unwrap_or_default() };
-            combo("section-picker").width(ui.available_width() - 34.0).selected_text(shown).show_ui(ui, |ui| {
+            combo("section-picker").width(ui.available_width() - 44.0).selected_text(shown).show_ui(ui, |ui| {
                 if ui.selectable_label(on_cover, if lesson.cover.is_some() { "Cover" } else { "Cover (off)" }).clicked() { pick_cover = true; }
                 for si in 0..lesson.sections.len() {
                     if ui.selectable_label(!on_cover && si == here, name(si)).clicked() { pick = Some((si, None)); }
@@ -379,13 +379,13 @@ impl App {
                 if ui.button("+ New Section").clicked() { add_new = true; ui.close(); }
             }).response.on_hover_text("Choose the cover or a section");
             ui.add_enabled_ui(!on_cover, |ui| {
-                ui.menu_button("...", |ui| {
+                ui.menu_button(crate::ribbon::icon_text(crate::ribbon::GEAR, 15.0), |ui| {
                     if ui.add(egui::Button::new("Rename").shortcut_text("F2")).clicked() { act = Some(((here, None), Do::Rename(here))); ui.close(); }
                     if ui.add_enabled(here > 0, egui::Button::new("Move Up")).clicked() { act = Some(((here, None), Do::MoveSec(-1))); ui.close(); }
                     if ui.add_enabled(here + 1 < lesson.sections.len(), egui::Button::new("Move Down")).clicked() { act = Some(((here, None), Do::MoveSec(1))); ui.close(); }
                     ui.separator();
                     if ui.add_enabled(lesson.sections.len() > 1, egui::Button::new("Delete Section")).clicked() { act = Some(((here, None), Do::DeleteSec)); ui.close(); }
-                }).response.on_hover_text("Rename, move or delete this section");
+                }).response.on_hover_text("Section Options: rename, move or delete this section");
             });
         });
         ui.add_space(4.0);
@@ -1419,7 +1419,7 @@ fn crop_row(ui: &mut egui::Ui, asset: Option<&str>, crop: &mut Option<[f32; 4]>,
     };
     let mut changed = false;
     panel::row(ui, "Crop To", "", |ui, cw| {
-        combo("block-crop").width(cw + 8.0).selected_text(current).show_ui(ui, |ui| {
+        combo("block-crop").width(cw + 8.0).truncate().selected_text(current).show_ui(ui, |ui| {
             if ui.selectable_label(crop.is_none(), "Whole picture").clicked() { *crop = None; changed = true; }
             for (name, r) in CROP_SHAPES {
                 if ui.selectable_label(current == name, name).clicked() { *crop = crop_for_ratio(iw, ih, r, fx, fy); changed = true; }

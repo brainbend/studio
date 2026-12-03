@@ -107,7 +107,7 @@ pub fn icons() -> egui::FontFamily {
     egui::FontFamily::Name("icons".into())
 }
 
-fn icon_text(c: char, size: f32) -> egui::RichText {
+pub(crate) fn icon_text(c: char, size: f32) -> egui::RichText {
     egui::RichText::new(c.to_string()).family(icons()).size(size)
 }
 
@@ -330,11 +330,11 @@ fn delay_leftover(ui: &mut egui::Ui, delay: &mut u32) -> bool {
 
 impl App {
     /// Text Styles: Normal Text and Heading 2 to 4. The button names the style of the selected object.
-    fn text_styles_menu(&mut self, ui: &mut egui::Ui) {
+    fn text_styles_menu(&mut self, ui: &mut egui::Ui, w: f32) {
         let theme = self.project.as_ref().map(|p| p.theme.clone()).unwrap_or_default();
         let current = self.selected_object().map(|o| o.role).unwrap_or_default();
         let mut pick = None;
-        let btn = big_menu(ui, TEXT_AA, current.label(), "Text styles: set whether the text is a heading (published as <h1> to <h4>) or normal text", |ui| {
+        format_panel::fit_combo(ui, "pf-style", w, current.label(), |ui| {
             ui.set_min_width(250.0);
             for role in TextRole::CHOICES {
                 let (size, heading) = role.look();
@@ -358,16 +358,6 @@ impl App {
                 if resp.on_hover_text(tip).clicked() { pick = Some(role); }
             }
         });
-        // A heading says so on the button: a small H1 to H4 at its corner.
-        if let Some(n) = current.level() {
-            let font = egui::FontId::proportional(8.5);
-            let text = format!("H{n}");
-            let w = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font.clone(), egui::Color32::WHITE).size().x);
-            // At the icon's lower right corner (the icon is centred near the top of the large button).
-            let r = egui::Rect::from_min_size(egui::pos2(btn.rect.center().x + 13.0 - (w + 3.0), btn.rect.top() + 4.0 + 20.0 - 10.0), egui::vec2(w + 3.0, 10.0));
-            ui.painter().rect_filled(r, 2.0, primary(ui));
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, font, on_primary(ui));
-        }
         if let Some(role) = pick { self.apply_text_style(role); }
     }
 
@@ -451,7 +441,7 @@ fn icon_button(ui: &mut egui::Ui, icon: char, on: bool, tip: &str) -> egui::Resp
             ui.painter().text(r.rect.center() + egui::vec2(-1.0, 0.0), egui::Align2::CENTER_CENTER, icon, egui::FontId::new(15.0, icons()), col);
             r
         } else {
-            ui.add(egui::Button::new(icon_text(icon, 15.0)).selected(on).min_size(egui::vec2(22.0, 22.0)))
+            ui.add_sized([22.0, 22.0], egui::Button::new(icon_text(icon, 15.0)).selected(on))
         }
     }).inner;
     // An icon has no words of its own: the tip names it for screen readers and for tests.
@@ -1204,7 +1194,7 @@ pub(crate) fn insert_groups() -> BarGroups {
 /// A check box for each thing a bar can show, under its group's name: ticked is shown, unticked is left off the bar.
 pub(crate) fn bar_choices(ui: &mut egui::Ui, groups: &BarGroups, hidden: &mut Vec<String>) {
     for (heading, entries) in groups {
-        ui.label(egui::RichText::new(heading).weak().size(12.0));
+        crate::panel::subhead(ui, &crate::panel::title_case(heading));
         for (label, tip) in entries {
             let mut on = !hidden.iter().any(|h| h == label);
             if crate::panel::toggle(ui, &mut on, label, tip) {
@@ -1243,47 +1233,49 @@ pub(crate) struct SettingsDraft {
     panels: crate::prefs::Panels,
 }
 
-/// The Studio Settings controls, in the window and on the File page.
+/// The Studio Settings controls on the File page: groups like Player Settings', every on or off choice a switch of its own row.
 pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
-        ui.label(egui::RichText::new("Windows and Panels").strong());
-        crate::panel::toggle(ui, &mut d.one, "Open One Section at a Time", "In the Properties panel, opening a section closes the one that was open. Turn it off to keep several open at once.");
-        crate::panel::toggle(ui, &mut d.each_tab, "Open Every Slide in a New Tab", "Otherwise a slide chosen in the slide list replaces the one in the tab. Double-click or middle-click a slide, or use its menu, to open it in a tab of its own.");
-    crate::panel::toggle(ui, &mut d.insert_bar, "Show the Insert Bar", "The row above the slide with + Add and the objects you add most");
-        ui.collapsing("Objects on the Insert Bar", |ui| { ui.weak("Right-click the bar to do the same. Everything stays in the Insert menu and in command search."); insert_choices(ui, &mut d.hidden); });
-        ui.collapsing("Buttons on a Web Lesson's Bar", |ui| { ui.weak("Right-click the bar to do the same."); bar_choices(ui, &crate::lesson_view::lesson_bar_choices(), &mut d.hidden_blocks); });
-        crate::panel::toggle(ui, &mut d.menu_bar, "Show the Menu Bar", "File, Edit, View, Window and Help along the top of the window");
-        ui.add_space(10.0);
-        ui.label(egui::RichText::new("Where Things Are").strong());
-        ui.weak("Drag a tab to move it: onto another group, to the edge of a group for a new row or column, to the left or top edge of the slide for a panel there, or out of the app for a window. Right-click a tab for the same moves from a menu.");
-        ui.horizontal_wrapped(|ui| {
-            for pr in crate::dock::Preset::ALL {
-                if ui.button(pr.name()).on_hover_text(pr.about()).clicked() { d.preset = Some(pr); }
-            }
-        });
-        ui.weak("Standard is how the app started. Tools go back to windows of their own.");
-        ui.add_space(10.0);
-        ui.label(egui::RichText::new("What Shows").strong());
-        ui.weak("Hide what you do not use. For example, hide Properties if the AI does most of the designing.");
-        ui.add_space(2.0);
-        ui.label("Bottom panel");
-        ui.horizontal(|ui| {
-            crate::panel::toggle(ui, &mut d.panels.timeline, "Timeline", "When things appear and move");
-            crate::panel::toggle(ui, &mut d.panels.notes, "Slide Notes", "");
-            crate::panel::toggle(ui, &mut d.panels.states, "States", "The looks of a button or object in each state");
-        });
-        ui.label("Side panel");
-        ui.horizontal(|ui| {
-            crate::panel::toggle(ui, &mut d.panels.properties, "Properties", "The settings of the slide or object you pick");
-            crate::panel::toggle(ui, &mut d.panels.triggers, "Triggers", "");
-            crate::panel::toggle(ui, &mut d.panels.ai, "AI", "");
-        });
-        ui.label("Slide");
-        ui.horizontal(|ui| {
-            crate::panel::toggle(ui, &mut d.panels.slides, "Slide List", "The slides of the scene, as thumbnails");
-            crate::panel::toggle(ui, &mut d.panels.layers, "Slide Layers", "");
-        });
-        ui.label("Scene View and Overview");
-        crate::panel::toggle(ui, &mut d.panels.project, "Project Settings", "The project's settings, beside the Scene View and the Overview");
+    use crate::panel;
+    use format_panel::section;
+    ui.ctx().data_mut(|c| c.insert_temp(egui::Id::new("format-bar-scope"), 15u8));
+    panel::heading(ui, "Settings");
+    section(ui, "studio-windows", "Windows and Panels", true, |ui| {
+        panel::toggle(ui, &mut d.one, "Open One Section at a Time", "In the Properties panel, opening a section closes the one that was open. Turn it off to keep several open at once.");
+        panel::toggle(ui, &mut d.each_tab, "Open Every Slide in a New Tab", "Otherwise a slide chosen in the slide list replaces the one in the tab. Double-click or middle-click a slide, or use its menu, to open it in a tab of its own.");
+        panel::toggle(ui, &mut d.menu_bar, "Show the Menu Bar", "File, Edit, View, Window and Help along the top of the window");
+    });
+    section(ui, "studio-insert", "Insert Bar", false, |ui| {
+        panel::toggle(ui, &mut d.insert_bar, "Show the Insert Bar", "The row above the slide with + Add and the objects you add most");
+        panel::note(ui, "Right-click the bar to choose what it shows. Everything stays in the Insert menu and in command search.");
+        panel::subhead(ui, "Objects on the Insert Bar");
+        insert_choices(ui, &mut d.hidden);
+        panel::subhead(ui, "Buttons on a Web Lesson's Bar");
+        bar_choices(ui, &crate::lesson_view::lesson_bar_choices(), &mut d.hidden_blocks);
+    });
+    section(ui, "studio-layout", "Window Layout", false, |ui| {
+        panel::note(ui, "Drag a tab to move it: onto another group, to the edge of a group for a new row or column, to the left or top edge of the slide for a panel there, or out of the app for a window. Right-click a tab for the same moves from a menu.");
+        ui.add_space(4.0);
+        let names: Vec<&str> = crate::dock::Preset::ALL.iter().map(|p| p.name()).collect();
+        if let Some(i) = panel::choice(ui, &names, usize::MAX) { d.preset = Some(crate::dock::Preset::ALL[i]); }
+        ui.add_space(4.0);
+        panel::note(ui, "Standard is how the app started. Tools go back to windows of their own.");
+    });
+    section(ui, "studio-shows", "Panels Shown", false, |ui| {
+        panel::note(ui, "Hide what you do not use. For example, hide Properties if the AI does most of the designing.");
+        panel::subhead(ui, "Bottom Panel");
+        panel::toggle(ui, &mut d.panels.timeline, "Timeline", "When things appear and move");
+        panel::toggle(ui, &mut d.panels.notes, "Slide Notes", "");
+        panel::toggle(ui, &mut d.panels.states, "States", "The looks of a button or object in each state");
+        panel::subhead(ui, "Side Panel");
+        panel::toggle(ui, &mut d.panels.properties, "Properties", "The settings of the slide or object you pick");
+        panel::toggle(ui, &mut d.panels.triggers, "Triggers", "");
+        panel::toggle(ui, &mut d.panels.ai, "AI", "");
+        panel::subhead(ui, "Slide Panels");
+        panel::toggle(ui, &mut d.panels.slides, "Slide List", "The slides of the scene, as thumbnails");
+        panel::toggle(ui, &mut d.panels.layers, "Slide Layers", "");
+        panel::subhead(ui, "Scene View and Overview");
+        panel::toggle(ui, &mut d.panels.project, "Project Settings", "The project's settings, beside the Scene View and the Overview");
+    });
 }
 
 impl App {

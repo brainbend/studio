@@ -396,7 +396,7 @@ impl App {
         ui.weak("How Studio looks and behaves for you. They follow you, not the project.");
         ui.add_space(10.0);
         let mut d = self.settings_draft();
-        ribbon::settings_controls(ui, &mut d);
+        ui.scope(|ui| { ui.set_max_width(560.0); ribbon::settings_controls(ui, &mut d); });
         self.apply_settings(d);
     }
 

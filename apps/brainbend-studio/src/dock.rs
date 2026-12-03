@@ -87,7 +87,7 @@ pub enum Preset {
 
 impl Preset {
     pub const ALL: [Preset; 3] = [Preset::Standard, Preset::Wide, Preset::Tall];
-    pub fn name(self) -> &'static str { match self { Preset::Standard => "Standard", Preset::Wide => "Wide screen", Preset::Tall => "Tall screen" } }
+    pub fn name(self) -> &'static str { match self { Preset::Standard => "Standard", Preset::Wide => "Wide Screen", Preset::Tall => "Tall Screen" } }
     pub fn about(self) -> &'static str {
         match self {
             Preset::Standard => "Properties at the right with Slide Layers under it, the Timeline at the bottom",

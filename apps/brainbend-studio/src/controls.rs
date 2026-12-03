@@ -8,7 +8,7 @@ fn variable_picker(ui: &mut egui::Ui, id: &str, current: &mut String, vars: &[(S
     let mut changed = false;
     let shown = vars.iter().find(|(k, _)| k == current).map(|(_, n)| n.as_str()).unwrap_or(if current.is_empty() { "None" } else { "(Missing variable)" });
     crate::panel::row(ui, "Variable", "", |ui, cw| {
-        combo(id).width(cw + 8.0).selected_text(shown).show_ui(ui, |ui| {
+        combo(id).width(cw + 8.0).truncate().selected_text(shown).show_ui(ui, |ui| {
             if ui.selectable_label(current.is_empty(), "None").clicked() { current.clear(); changed = true; }
             for (key, name) in vars {
                 if ui.selectable_label(key == current, name).clicked() { *current = key.clone(); changed = true; }
@@ -78,7 +78,7 @@ pub fn interactive_editor(ui: &mut egui::Ui, o: &mut Object, vars: &[(String, St
     let mut next = now;
     crate::ribbon::format_panel::row(ui, "Acts As", |ui, w| {
         let shown = match now { Acts::Plain => "Nothing special", Acts::Check => "Check box", Acts::Dial => "Dial" };
-        combo("acts-as").width(w + 8.0).selected_text(shown).show_ui(ui, |ui| {
+        combo("acts-as").width(w + 8.0).truncate().selected_text(shown).show_ui(ui, |ui| {
             if ui.selectable_label(now == Acts::Plain, "Nothing special").clicked() { next = Acts::Plain; }
             if can_check && ui.selectable_label(now == Acts::Check, "Check box").on_hover_text("Clicking toggles the object between its Normal and Selected states. Triggers can watch the state.").clicked() { next = Acts::Check; }
             if can_dial && ui.selectable_label(now == Acts::Dial, "Dial").on_hover_text("The learner turns the object by dragging it; the turn sets a number variable.").clicked() { next = Acts::Dial; }
