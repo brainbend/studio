@@ -52,11 +52,20 @@ pub(crate) fn title_case(text: &str) -> String {
 /// The same top line as `heading`, with a grey note after the title and extra buttons before Expand all and Collapse all (the Copy and Paste
 /// Style buttons of an object, say).
 pub(crate) fn heading_with(ui: &mut egui::Ui, text: &str, note: Option<&str>, extra: impl FnOnce(&mut egui::Ui)) {
+    heading_row(ui, text, note, true, extra);
+}
+
+/// The top line of a panel that has no collapsible groups (so no Expand all): the title, a grey note, and what is given at the right.
+pub(crate) fn heading_plain(ui: &mut egui::Ui, text: &str, note: Option<&str>, extra: impl FnOnce(&mut egui::Ui)) {
+    heading_row(ui, text, note, false, extra);
+}
+
+fn heading_row(ui: &mut egui::Ui, text: &str, note: Option<&str>, expand: bool, extra: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.set_min_height(ROW_H);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ribbon::format_panel::expand_buttons(ui);
+            if expand { ribbon::format_panel::expand_buttons(ui); }
             extra(ui);
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(text).strong()).truncate());
@@ -65,6 +74,30 @@ pub(crate) fn heading_with(ui: &mut egui::Ui, text: &str, note: Option<&str>, ex
         });
     });
     ui.add_space(2.0);
+}
+
+/// A choice of one among a few short options, as buttons of equal width across the row. Returns the one chosen.
+pub(crate) fn choice(ui: &mut egui::Ui, labels: &[&str], current: usize) -> Option<usize> {
+    let mut chosen = None;
+    let n = labels.len().max(1) as f32;
+    ui.horizontal(|ui| {
+        let gap = ui.spacing().item_spacing.x;
+        let w = ((ui.available_width() - gap * (n - 1.0)) / n).max(30.0);
+        for (i, l) in labels.iter().enumerate() {
+            let r = ui.add(egui::Button::new(*l).selected(i == current).min_size(egui::vec2(w, ROW_H)));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, i == current, l));
+            if r.clicked() { chosen = Some(i); }
+        }
+    });
+    ui.add_space(GAP - 2.0);
+    chosen
+}
+
+/// An icon button of a panel's footer or toolbar: the same size and look in every panel. It needs a tip, since it has no words.
+pub(crate) fn tool_button(ui: &mut egui::Ui, icon: char, tip: &str, enabled: bool) -> egui::Response {
+    let r = ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(icon.to_string()).family(ribbon::icons()).size(17.0)).min_size(egui::vec2(30.0, 28.0)));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, tip));
+    r.on_hover_text(tip)
 }
 
 /// A label and a control. `control` is given the width of the control column to fill.

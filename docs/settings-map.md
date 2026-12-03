@@ -125,3 +125,44 @@ For every kind of thing: its own content first (Picture, Video, Audio, Items, Qu
 - **Arrange (moving, deleting) is not in Properties.** Web sections and blocks use the Outline's menus. Media objects use the object list's menu (Bring to front, Send to back, Group, Ungroup, Align, Distribute) and the ribbon's Arrange menu.
 - The media "Settings" group is split: Settings, and Accessibility (Alt Text, Decorative, Read As, a video's Captions), drawn after the formatting groups. Done.
 - Layout choices (image width, picture side, items layout, header style, cover style, heading level) become visual pickers.
+
+## Slide and Layer Panels (media)
+
+Draft inventory, from reading the code and the screenshots in the shot tests. Not built yet. These are the panels beside Properties: Slide Layers, Timeline, Triggers, States, Slide Notes and Focus Order.
+
+### Slide Layers (right, below Properties)
+- **Has:** a list of the slide's layers (thumbnail, name, "(Base Layer)", an eye to show or hide); under it three icon buttons (New Layer, Duplicate Layer, Delete Layer), a "Dim" checkbox, and a gear that opens "Layer settings" (a Name field, and a "Layer length" checkbox with a number).
+- **Out of step with the guide:** "Dim" is a checkbox (should be a switch, Title Case, and say what it dims); the gear's popup repeats two things that live elsewhere (a layer's name is renamed in the list by double-click or its menu, and its length is in Properties › Timeline); the buttons are icons only (fine, but they need the same size, spacing and tips as the other panels' footers).
+- **Proposal:** a shared footer toolbar helper, used by Slide Layers, States and the Slide List. Drop the gear popup (Name and length stay where they are); keep Dim as a switch called "Dim Base Layer".
+
+### Timeline (bottom)
+- **Has:** a header "Timeline: Base layer" with Length (a number field in seconds) and "Fit to objects"; one row per object (an icon, its name, an eye, and its bar), drag to move or resize; right-click menus ("Show for the whole timeline", "Start at the beginning", "Show for part of the timeline", "Leave after 2 seconds", "Last until the end", Rename, Duplicate, order, Group and Align items, Delete).
+- **Out of step:** menu entries and buttons in sentence case ("Fit to objects"); the Length field is a bare number field with a label beside it, not a shared row.
+- **Proposal:** Title Case the entries; the header's Length becomes the shared number control; the menus keep their commands (the Arrange commands are already the same as the canvas menu's).
+
+### Triggers (right, a tab beside Properties)
+- **Has:** "Selected | All" tabs and "Variables…" at the top; a heading "Triggers: Button"; each trigger is a bordered card with "When [event] → [action]" as inline drop-downs, "Delete", "+ condition" and under the cards "+ Add trigger".
+- **Out of step:** the cards are hand-built (inline combos, small buttons), sentence-case entries ("+ condition", "+ Add trigger"), and the top row mixes tabs and a button.
+- **Proposal:** the heading is the shared panel heading; each trigger card uses shared rows (When, Do, then one row per condition), with Delete, "+ Add Condition" and "+ Add Trigger" as the shared buttons; "Selected | All" becomes a two-button choice in the shared style; "Variables…" a full-width button.
+
+### States (bottom, a tab beside Timeline)
+- **Has:** a strip of state cards (the first marked with a flag), a one-line explanation, and under it icon buttons (new, delete), a "Dim" checkbox and a gear (state settings).
+- **Out of step:** the same footer problems as Slide Layers.
+- **Proposal:** the shared footer toolbar; "Dim" as a switch.
+
+### Slide Notes (bottom, a tab)
+- **Has:** one large text area with the hint "Notes for this slide".
+- **Proposal:** none; it is already a single field. Check its border matches other text fields.
+
+### Focus Order (a tool, from Window)
+- **Has:** the objects in the order a screen reader reaches them, with up and down buttons, a note for skipped or hidden objects, and "Reset Order".
+- **Proposal:** the shared buttons; "Reset Order" already Title Case.
+
+### Found while looking
+- **Button Set** row at the bottom of a button's Properties was outside any group: move it into a group of its own (done).
+- The Slide List's footer has "+ Add slide" and a "Slide" menu button, which is the third footer style. It belongs in the shared footer toolbar too (that is the next step in the list).
+
+### To decide
+1. Drop the Slide Layers gear popup (its two items are elsewhere)?
+2. Should "Dim" be called "Dim Base Layer" (it dims the base layer while a layer is being edited, as far as I can tell from the code)?
+3. Does the Triggers panel keep its "Selected | All" choice at the top, or move it into the panel heading?

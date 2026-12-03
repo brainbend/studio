@@ -2055,12 +2055,14 @@ impl App {
                 });
             }
             if states_panel::supports_states(obj) && !obj.states.is_empty() {
-                panel::row(ui, "Button Set", "Buttons that share a name work as a set: pressing one selects it and releases the others", |ui, cw| {
-                    let mut set = obj.button_set.clone().unwrap_or_default();
-                    if ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut set).hint_text("None")).changed() {
-                        obj.button_set = (!set.trim().is_empty()).then_some(set);
-                        changed = true;
-                    }
+                ribbon::format_panel::section(ui, "button-set", "Button Set", obj.button_set.is_some(), |ui| {
+                    panel::row(ui, "Name", "Buttons that share a name work as a set: pressing one selects it and releases the others", |ui, cw| {
+                        let mut set = obj.button_set.clone().unwrap_or_default();
+                        if ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut set).hint_text("None")).changed() {
+                            obj.button_set = (!set.trim().is_empty()).then_some(set);
+                            changed = true;
+                        }
+                    });
                 });
             }
             if changed {
@@ -5615,22 +5617,22 @@ impl App {
     }
 
     fn triggers_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, slide_idx: usize) {
-        let (owner, title) = if let Some((id, name, grouped)) = self.trigger_owner(slide_idx).filter(|_| self.selected_object().is_some()) {
-            (Owner::Object(id), if grouped { format!("Triggers: group (kept on {name}); a click on any part runs them") } else { format!("Triggers: {name}") })
+        // What the panel is about, as a short name for the heading and a line of explanation under it.
+        let (owner, who, hint) = if let Some((id, name, grouped)) = self.trigger_owner(slide_idx).filter(|_| self.selected_object().is_some()) {
+            (Owner::Object(id), name.clone(), grouped.then(|| format!("Kept on {name}: a click on any part runs them.")))
         } else {
             let slide = &self.project.as_ref().unwrap().slide(slide_idx);
             let l = &slide.layers[self.view.layer.min(slide.layers.len() - 1)];
-            if self.view.layer == 0 { (Owner::Slide, "Triggers: slide (runs when the slide starts or a variable changes)".to_string()) }
-            else { (Owner::Layer(l.id.clone()), format!("Triggers: layer {}", l.name)) }
+            if self.view.layer == 0 { (Owner::Slide, "Slide".to_string(), Some("Run when the slide starts or a variable changes.".to_string())) }
+            else { (Owner::Layer(l.id.clone()), format!("Layer {}", l.name), None) }
         };
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.trig_all, false, "Selected");
-            ui.selectable_value(&mut self.trig_all, true, "All");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Variables…").on_hover_text("Add or change project variables").clicked() { self.variables_open = true; }
-            });
+        let mut open_variables = false;
+        panel::heading_plain(ui, "Triggers", if self.trig_all { None } else { Some(who.as_str()) }, |ui| {
+            if ui.button("Variables…").on_hover_text("Add or change project variables").clicked() { open_variables = true; }
         });
-        if !self.trig_all { ui.strong(title); }
+        if open_variables { self.variables_open = true; }
+        if let Some(i) = panel::choice(ui, &["Selected", "All"], self.trig_all as usize) { self.trig_all = i == 1; }
+        if !self.trig_all { if let Some(h) = &hint { ui.weak(h); ui.add_space(4.0); } }
         // The slide's whole set: the slide itself, each layer, then each object, with how many triggers each has.
         let groups: Vec<(Owner, String, Option<(usize, usize)>, usize)> = if self.trig_all {
             let slide = &self.project.as_ref().unwrap().slide(slide_idx);
@@ -6089,50 +6091,14 @@ impl App {
             }
         });
         ui.add_space(6.0);
-        // Footer: new, duplicate, delete, Dim, and layer settings.
+        // Footer: new, duplicate and delete, and whether the base layer is dimmed while another layer is worked on. A layer's name is renamed in the
+        // list above and its length is in Properties, so there is no settings button.
         let can_delete = self.view.layer > 0;
         ui.horizontal(|ui| {
-            let btn = |ui: &mut egui::Ui, icon: char, tip: &str, enabled: bool| {
-                ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(icon.to_string()).family(icons()).size(17.0)).min_size(egui::vec2(30.0, 28.0))).on_hover_text(tip)
-            };
-            if btn(ui, '\u{e236}', "New layer", true).clicked() { self.add_layer(); }
-            if btn(ui, '\u{e1ca}', "Duplicate layer", can_delete).clicked() { self.duplicate_layer(self.view.layer); }
-            if btn(ui, '\u{e4a6}', "Delete layer", can_delete).clicked() { self.delete_layer(self.view.layer); }
-            ui.checkbox(&mut self.dim_base, "Dim").on_hover_text("Dim the base layer while you work on another layer");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let gear = btn(ui, '\u{e270}', "Layer settings", true);
-                egui::Popup::from_toggle_button_response(&gear).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    ui.set_min_width(220.0);
-                    let li = self.view.layer.min(n - 1);
-                    ui.strong(if li == 0 { "Base layer" } else { "Layer settings" });
-                    if li > 0 {
-                        ui.horizontal(|ui| {
-                            ui.label("Name");
-                            let mut name = self.project.as_ref().unwrap().slide(slide_idx).layers[li].name.clone();
-                            let r = ui.text_edit_singleline(&mut name);
-                            if r.gained_focus() { self.snapshot(); }
-                            if r.changed() {
-                                self.project.as_mut().unwrap().slide_mut(slide_idx).layers[li].name = name;
-                                self.dirty = true;
-                            }
-                        });
-                    } else {
-                        ui.weak("The base layer is named after the slide (rename the slide in the Slide List).");
-                    }
-                    let dur = self.project.as_ref().unwrap().slide(slide_idx).layers[li].duration_ms;
-                    let mut timed = dur.is_some();
-                    if ui.checkbox(&mut timed, if li == 0 { "Slide length" } else { "Layer length" }).on_hover_text("Length of the timeline").changed() {
-                        self.snapshot();
-                        self.project.as_mut().unwrap().slide_mut(slide_idx).layers[li].duration_ms = if timed { Some(5000) } else { None };
-                    }
-                    if let Some(mut d) = self.project.as_ref().unwrap().slide(slide_idx).layers[li].duration_ms {
-                        if ui.add(egui::DragValue::new(&mut d).range(250..=3_600_000).speed(50.0).suffix(" ms")).changed() {
-                            self.project.as_mut().unwrap().slide_mut(slide_idx).layers[li].duration_ms = Some(d);
-                            self.dirty = true;
-                        }
-                    }
-                });
-            });
+            if panel::tool_button(ui, '\u{e236}', "New layer", true).clicked() { self.add_layer(); }
+            if panel::tool_button(ui, '\u{e1ca}', "Duplicate layer", can_delete).clicked() { self.duplicate_layer(self.view.layer); }
+            if panel::tool_button(ui, '\u{e4a6}', "Delete layer", can_delete).clicked() { self.delete_layer(self.view.layer); }
+            panel::toggle(ui, &mut self.dim_base, "Dim Base Layer", "Dim the base layer while you work on another layer");
         });
     }
 
@@ -7514,7 +7480,7 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                 });
             }
             if let Some(ci) = drop_cond { t.conditions.remove(ci); changed = true; }
-            if ui.small_button("+ condition").clicked() && !first_var.is_empty() {
+            if ui.small_button("+ Add Condition").clicked() && !first_var.is_empty() {
                 t.conditions.push(Condition {
                     variable: first_var.clone(),
                     cmp: Cmp::Eq,
@@ -7544,7 +7510,7 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
         slide.triggers.remove(i);
         changed = true;
     }
-    if ui.button("+ Add trigger").clicked() {
+    if ui.button("+ Add Trigger").clicked() {
         let first_layer = slide.layers.get(1).or(slide.layers.first()).map(|l| l.id.clone()).unwrap_or_default();
         slide.triggers.push(Trigger {
             id: new_id(),
@@ -10945,7 +10911,7 @@ mod tests {
         // Its Triggers tab shows the group's trigger, kept on the card.
         h.state_mut().right_tab = 1;
         h.run_steps(3);
-        assert!(h.query_by_label_contains("Triggers: group (kept on Card)").is_some(), "the group's triggers are shown for any part");
+        assert!(h.query_by_label_contains("Kept on Card").is_some(), "the group's triggers are shown for any part");
         assert_eq!(h.state().trigger_owner(0).map(|(id, _, g)| (id, g)), Some(("card".to_string(), true)));
         // Typing alt text puts it on the owner, as one undo step, and it names the group.
         h.state_mut().project.as_mut().unwrap().slides[0].layers[0].objects[0].alt = "Go to Fire exits".into();
@@ -11127,7 +11093,7 @@ mod tests {
         // A trigger on the selected marker is its own event; its bar is in the panel.
         h.get_by_label("Triggers").click();
         h.run_steps(3);
-        h.get_by_label("+ Add trigger").click();
+        h.get_by_label("+ Add Trigger").click();
         h.run_steps(2);
         let ev = h.state().project.as_ref().unwrap().slides[0].triggers.last().map(|t| t.event.clone());
         let obj = h.state().project.as_ref().unwrap().slides[0].layers[0].objects[at.1].id.clone();
@@ -12668,7 +12634,7 @@ mod tests {
         h.event(egui::Event::PointerButton { pos: egui::pos2(x, from + 400.0), button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }); h.run_steps(3);
         let short = group(&h);
         assert!(short.height() < start.height() - 40.0, "the panel got shorter: {} -> {}", start.height(), short.height());
-        let dim = h.get_by_label("Dim").rect();
+        let dim = h.get_by_label("Dim Base Layer").rect();
         assert!(dim.bottom() <= short.bottom() + 1.0 && dim.top() >= short.top(), "the buttons ({dim:?}) are inside the panel ({short:?})");
     }
 
@@ -13821,6 +13787,29 @@ mod tests {
         shot("props-media-slide.png", &|a| { a.view.selected = None; }, &["Background", "Timeline", "Transition", "Navigation"]);
         shot("props-media-shape.png", &|a| { a.insert_rect(); }, &["Fill and Line", "Size and Position", "Accessibility"]);
         shot("props-media-text.png", &|a| { a.insert_text(); }, &["Text Formatting", "Accessibility"]);
+    }
+
+    /// The other panels of a media lesson: Triggers, States, Slide Notes, Focus Order and the Timeline (BRAINBEND_SHOT_DIR: panels-media-*.png).
+    #[test]
+    fn shot_media_other_panels() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let shot = |name: &str, g: usize| {
+            let mut a = app();
+            a.insert_button();
+            a.insert_rect();
+            a.view.selected = Some((0, 0));
+            let id = a.project.as_ref().unwrap().slides[0].layers[0].objects[0].id.clone();
+            a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(id), event: Event::Click, action: Action::NextSlide, conditions: vec![] });
+            a.show_panel_tab(g);
+            let mut h = harness(a);
+            h.run_steps(8);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        };
+        shot("panels-media-triggers.png", 1);
+        shot("panels-media-states.png", P_STATES);
+        shot("panels-media-notes.png", P_NOTES);
+        shot("panels-media-timeline.png", P_TIMELINE);
+        shot("panels-media-layers.png", dock::LAYERS);
     }
 
     #[test]
@@ -15699,7 +15688,7 @@ mod tests {
         h.state_mut().view.layer = 1;
         h.run_steps(5);
         assert!(h.query_by_label("When This Layer Shows").is_some() && h.query_by_label("Navigation").is_none(), "another layer shows what it does to the slide");
-        assert!(h.query_by_label("Delete layer").is_none(), "deleting is in the layers list");
+        assert_eq!(h.query_all_by_label("Delete layer").count(), 1, "deleting is in the layers list, and only there");
     }
 
     #[test]

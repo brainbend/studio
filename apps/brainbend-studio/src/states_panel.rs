@@ -491,11 +491,10 @@ pub fn editor(ui: &mut egui::Ui, o: &mut Object, viewed: &mut String, dim: &mut 
         use crate::ribbon::icons;
         crate::ribbon::flat(ui);
         ui.spacing_mut().item_spacing.y = 6.0;
-        let btn = |ui: &mut egui::Ui, icon: char, tip: &str, enabled: bool| ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(icon.to_string()).family(icons()).size(17.0)).min_size(egui::vec2(30.0, 28.0))).on_hover_text(tip);
+        let btn = |ui: &mut egui::Ui, icon: char, tip: &str, enabled: bool| crate::panel::tool_button(ui, icon, tip, enabled);
         let can_delete = *viewed != init && o.states.len() > 1;
         if btn(ui, '\u{e236}', "New state: a copy of the one you are viewing", true).clicked() { act = Some((Act::Cmd(Cmd::Duplicate), viewed.clone())); }
         if btn(ui, '\u{e4a6}', "Delete this state (not the one the object starts in)", can_delete).clicked() { act = Some((Act::Cmd(Cmd::Delete), viewed.clone())); }
-        ui.checkbox(dim, "Dim").on_hover_text("Dim the other objects on the slide while you work on this one");
         let gear = btn(ui, '\u{e270}', "State settings", true);
         egui::Popup::from_toggle_button_response(&gear).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
             ui.set_min_width(200.0);
@@ -508,6 +507,7 @@ pub fn editor(ui: &mut egui::Ui, o: &mut Object, viewed: &mut String, dim: &mut 
             if is_image && ui.button("Choose picture…").clicked() { out.want_picture = true; }
         });
     });
+    crate::panel::toggle(ui, dim, "Dim Other Objects", "Dim the other objects on the slide while you work on this one");
 
     // Do what was asked.
     if let Some((what, target)) = act {
