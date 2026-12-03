@@ -166,3 +166,56 @@ Draft inventory, from reading the code and the screenshots in the shot tests. No
 1. Drop the Slide Layers gear popup (its two items are elsewhere)?
 2. Should "Dim" be called "Dim Base Layer" (it dims the base layer while a layer is being edited, as far as I can tell from the code)?
 3. Does the Triggers panel keep its "Selected | All" choice at the top, or move it into the panel heading?
+
+### Built so far (slide and layer panels)
+- Slide Layers: the shared footer buttons, a "Dim Base Layer" switch, no settings popup.
+- States: the shared footer buttons, a "Dim Other Objects" switch (the gear stays).
+- Triggers: the new heading (title with what is selected, "Variables…", and a Selected | All choice); a trigger is two lines, "When ..." and "Then ...", then its conditions ("Only If ..."); "+ Add Condition", "+ Add Trigger". The event and action drop-downs and their small inputs are still inline (not shared rows).
+- Timeline: labels and menu entries in Title Case.
+- Not built: shared rows inside the trigger cards, and the Slide List footer (step 2).
+
+## Outline, Slide List and Overview (both lesson types)
+
+Draft inventory, from the code and from screenshots (`/tmp/shots/lists-*.png`). Not built yet. The Slide List and the Outline are the same idea (the contents of the scene or section being edited), and the Scene View and the web Overview are the same idea (every scene or section at a glance).
+
+### What each has today
+
+| | Media: Slide List | Web: Outline |
+|---|---|---|
+| Picker | Scene drop-down, full width | Section drop-down (Cover, each section, + New section), with a "..." button beside it |
+| Actions on the chosen scene or section | Not in the panel (scene cards in the Scene View have a menu; the picker has New scene) | In the "..." menu: Rename, Move up, Move down, Delete section |
+| Modes | Large, Icons, Text | Large, Icons, Text (same bar) |
+| Rows | Slides: a flow in Large; numbered rows in Icons and Text | Blocks: icon, kind and first words |
+| Footer | "+ Add slide" (a menu) and "Slide" (a menu: Duplicate, Move up, Move down, Move to scene, Delete) | None: blocks are added from the insert bar; a block's actions are in its right-click menu |
+| Rename | Double-click, or Rename in the right-click menu | F2, or Rename in the menu |
+
+| | Media: Scene View | Web: Overview |
+|---|---|---|
+| Content | A card per scene with its slides as a flow | A card for the cover and one per section, with a row per block |
+| Card menu | An arrow menu on each scene card | An arrow menu on each card (Open, New Block Here, Rename, Move, Delete) |
+| Adding | "New scene" only from a right-click on the background | A visible "+ Add section" button under the cards |
+
+### Out of step
+- The header of the two lists differs: web has a "..." menu beside its picker, media has none.
+- The footer differs: media has "+ Add slide" and a "Slide" menu button; web has no footer, so adding a block and a block's actions are not where a person who knows the Slide List would look.
+- The "Slide" menu button is a text button that is easy to mistake for a label; "..." is an icon-like button. Two kinds of menu buttons.
+- The media Scene View can only add a scene by right-clicking; the web Overview has a visible button.
+- Labels in sentence case ("+ Add slide", "New layer"...).
+
+### Proposal
+1. **Header, both:** the picker with a "..." menu beside it, for the chosen scene or section. Media's menu: Rename Scene, Move Earlier, Move Later, Delete Scene, New Scene. Web's stays as it is.
+2. **Footer, both:** "+ Add Slide" or "+ Add Block" (a menu of what can be added), and a menu button named "Slide" or "Block" for the chosen one (Duplicate, Move Up, Move Down, Move to Scene or Section, Delete). Web blocks get this footer; media's stays, in the same shared style as the Layers and States footers.
+3. **Overview, both:** a visible "+ Add Scene" button under the scene cards, as the web Overview has "+ Add Section".
+4. **Words:** Title Case on every entry.
+5. **Not changed here:** the branching tree view (issue #83) and the rows themselves.
+
+### To decide
+1. Add the "..." menu to the media Slide List header as above?
+2. Add the footer ("+ Add Block" and a "Block" menu) to the web Outline?
+3. Add the "+ Add Scene" button to the media Scene View?
+
+### Built (Outline, Slide List and Overview)
+- Media Slide List: a "..." menu beside the scene picker (Rename Scene, Move Earlier, Move Later, Delete Scene); rename is a text box in the picker's place; the footer is "+ Add Slide" and "Slide" in Title Case.
+- Media Scene View: a visible "+ Add Scene" button under the scene cards.
+- Web Outline: a footer with "+ Add Block" (the catalog of blocks) and a "Block" menu (Duplicate, Move Up, Move Down, Move to Section, Delete) for the chosen block; the list scrolls above it.
+- Title Case on every menu entry of these lists and of the slide, scene card and Overview card right-click menus.

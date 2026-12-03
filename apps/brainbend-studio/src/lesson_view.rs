@@ -376,22 +376,24 @@ impl App {
                     if ui.selectable_label(!on_cover && si == here, name(si)).clicked() { pick = Some((si, None)); }
                 }
                 ui.separator();
-                if ui.button("+ New section").clicked() { add_new = true; ui.close(); }
+                if ui.button("+ New Section").clicked() { add_new = true; ui.close(); }
             }).response.on_hover_text("Choose the cover or a section");
             ui.add_enabled_ui(!on_cover, |ui| {
                 ui.menu_button("...", |ui| {
                     if ui.add(egui::Button::new("Rename").shortcut_text("F2")).clicked() { act = Some(((here, None), Do::Rename(here))); ui.close(); }
-                    if ui.add_enabled(here > 0, egui::Button::new("Move up")).clicked() { act = Some(((here, None), Do::MoveSec(-1))); ui.close(); }
-                    if ui.add_enabled(here + 1 < lesson.sections.len(), egui::Button::new("Move down")).clicked() { act = Some(((here, None), Do::MoveSec(1))); ui.close(); }
+                    if ui.add_enabled(here > 0, egui::Button::new("Move Up")).clicked() { act = Some(((here, None), Do::MoveSec(-1))); ui.close(); }
+                    if ui.add_enabled(here + 1 < lesson.sections.len(), egui::Button::new("Move Down")).clicked() { act = Some(((here, None), Do::MoveSec(1))); ui.close(); }
                     ui.separator();
-                    if ui.add_enabled(lesson.sections.len() > 1, egui::Button::new("Delete section")).clicked() { act = Some(((here, None), Do::DeleteSec)); ui.close(); }
+                    if ui.add_enabled(lesson.sections.len() > 1, egui::Button::new("Delete Section")).clicked() { act = Some(((here, None), Do::DeleteSec)); ui.close(); }
                 }).response.on_hover_text("Rename, move or delete this section");
             });
         });
         ui.add_space(4.0);
         mode_bar(ui, &mut self.outline_list, "outline");
         ui.add_space(4.0);
-        egui::ScrollArea::vertical().id_salt("outline-scroll").auto_shrink([false, false]).show(ui, |ui| {
+        // The footer under the list always fits; the list takes what is left and scrolls.
+        let list_h = (ui.available_height() - 44.0).max(60.0);
+        egui::ScrollArea::vertical().id_salt("outline-scroll").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             if on_cover {
                 ui.weak("The cover is the title page. Its layout and picture are in Properties.");
@@ -436,11 +438,11 @@ impl App {
                     if out.resp.clicked() { pick = Some((si, Some(bi))); }
                     if out.resp.drag_started() { dragging = Some((si, Some(bi))); }
                     out.resp.context_menu(|ui| {
-                        if ui.add_enabled(bi > 0, egui::Button::new("Move up")).clicked() { act = Some(((si, Some(bi)), Do::MoveBlk(-1))); ui.close(); }
-                        if ui.add_enabled(bi + 1 < s.blocks.len(), egui::Button::new("Move down")).clicked() { act = Some(((si, Some(bi)), Do::MoveBlk(1))); ui.close(); }
+                        if ui.add_enabled(bi > 0, egui::Button::new("Move Up")).clicked() { act = Some(((si, Some(bi)), Do::MoveBlk(-1))); ui.close(); }
+                        if ui.add_enabled(bi + 1 < s.blocks.len(), egui::Button::new("Move Down")).clicked() { act = Some(((si, Some(bi)), Do::MoveBlk(1))); ui.close(); }
                         if ui.button("Duplicate").clicked() { act = Some(((si, Some(bi)), Do::Duplicate)); ui.close(); }
                         if lesson.sections.len() > 1 {
-                            ui.menu_button("Move to section", |ui| {
+                            ui.menu_button("Move to Section", |ui| {
                                 for (ti, t) in lesson.sections.iter().enumerate().filter(|(ti, _)| *ti != si) {
                                     if ui.button(format!("{}. {}", ti + 1, short(&t.title, 28))).clicked() { act = Some(((si, Some(bi)), Do::ToSection(ti))); ui.close(); }
                                 }
@@ -451,6 +453,38 @@ impl App {
                     });
                 }
             }
+        });
+        // Footer: what can be added, and what can be done to the chosen block, as in the Slide List.
+        let mut add_kind: Option<BlockKind> = None;
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!on_cover, |ui| {
+                ui.menu_button("+ Add Block", |ui| {
+                    for (group, kinds) in BlockKind::catalog() {
+                        ui.weak(group);
+                        for k in kinds { if ui.button(k.label()).clicked() { add_kind = Some(k.clone()); ui.close(); } }
+                    }
+                });
+            });
+            let chosen = if on_cover { None } else { self.blk.filter(|b| lesson.sections.get(here).is_some_and(|s| *b < s.blocks.len())) };
+            ui.add_enabled_ui(chosen.is_some(), |ui| {
+                ui.menu_button("Block", |ui| {
+                    let Some(bi) = chosen else { return };
+                    let count = lesson.sections.get(here).map_or(0, |s| s.blocks.len());
+                    if ui.button("Duplicate").clicked() { act = Some(((here, Some(bi)), Do::Duplicate)); ui.close(); }
+                    if ui.add_enabled(bi > 0, egui::Button::new("Move Up")).clicked() { act = Some(((here, Some(bi)), Do::MoveBlk(-1))); ui.close(); }
+                    if ui.add_enabled(bi + 1 < count, egui::Button::new("Move Down")).clicked() { act = Some(((here, Some(bi)), Do::MoveBlk(1))); ui.close(); }
+                    if lesson.sections.len() > 1 {
+                        ui.menu_button("Move to Section", |ui| {
+                            for (ti, t) in lesson.sections.iter().enumerate().filter(|(ti, _)| *ti != here) {
+                                if ui.button(format!("{}. {}", ti + 1, short(&t.title, 28))).clicked() { act = Some(((here, Some(bi)), Do::ToSection(ti))); ui.close(); }
+                            }
+                        });
+                    }
+                    ui.separator();
+                    if ui.button("Delete").clicked() { act = Some(((here, Some(bi)), Do::DeleteBlk)); ui.close(); }
+                });
+            });
         });
         // F2 and Delete work on the chosen row while the list has the keyboard: one of its rows is in focus, or no field is and the pointer is over it.
         let has_keys = row_ids.iter().any(|id| ctx.memory(|m| m.has_focus(*id))) || (over_panel && ctx.memory(|m| m.focused().is_none()));
@@ -484,6 +518,7 @@ impl App {
         if let Some((s, b)) = pick { self.sec = s; self.blk = b; self.toc_pick = web_tabs::TocPick::Nothing; self.web_show_section(s); }
         if pick_cover { self.web_show_cover(); }
         if add_new { self.add_section(); }
+        if let Some(k) = add_kind { self.add_block(k); }
         if let Some(((s, b), what)) = act {
             self.sec = s; self.blk = b;
             match what {
@@ -561,14 +596,14 @@ impl App {
         let before = Snap::of(self.project.as_ref().unwrap());
         let mut turn_on = false;
         let bg = ui.interact(ui.available_rect_before_wrap(), ui.id().with("toc-bg"), egui::Sense::click());
-        bg.context_menu(|ui| { if ui.button("+ Add section").clicked() { add = true; ui.close(); } });
+        bg.context_menu(|ui| { if ui.button("+ Add Section").clicked() { add = true; ui.close(); } });
         egui::ScrollArea::vertical().id_salt("lesson-toc").auto_shrink([false, false]).show(ui, |ui| {
             let w = ui.available_width();
             ui.add_space(12.0);
             if !lesson.show_toc {
                 egui::Frame::new().stroke(egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)).corner_radius(4).inner_margin(10).show(ui, |ui| {
                     ui.label("The table of contents is off, so learners start in the first section. It stays here so you can turn it back on.");
-                    if ui.button("Turn it on").clicked() { turn_on = true; }
+                    if ui.button("Turn It On").clicked() { turn_on = true; }
                 });
                 ui.add_space(12.0);
             }
@@ -597,7 +632,7 @@ impl App {
                                     ui.add(egui::Label::new(egui::RichText::new("Cover").strong().size(16.0)));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         ui.menu_button(egui::RichText::new(ribbon::CARET.to_string()).family(ribbon::icons()), |ui| {
-                                            if ui.button("Open cover").clicked() { open_cover = true; ui.close(); }
+                                            if ui.button("Open Cover").clicked() { open_cover = true; ui.close(); }
                                             ui.separator();
                                             if ui.button(if lesson.cover.is_some() { "Turn the title banner off" } else { "Turn the title banner on" }).clicked() { toggle_cover = true; ui.close(); }
                                         }).response.on_hover_text("Open the cover or turn its banner on or off");
@@ -635,8 +670,8 @@ impl App {
                                 let s = &lesson.sections[si];
                                 let title_text = if s.title.trim().is_empty() { "(untitled section)".to_string() } else { s.title.clone() };
                                 let mut menu = |ui: &mut egui::Ui| {
-                                    if ui.button("Open section").clicked() { open = Some(si); ui.close(); }
-                                    ui.menu_button("New block here", |ui| {
+                                    if ui.button("Open Section").clicked() { open = Some(si); ui.close(); }
+                                    ui.menu_button("New Block Here", |ui| {
                                         for (group, kinds) in &catalog {
                                             ui.weak(group.to_string());
                                             for k in kinds { if ui.button(k.label()).clicked() { new_block = Some((si, k.clone())); ui.close(); } }
@@ -644,10 +679,10 @@ impl App {
                                     });
                                     ui.separator();
                                     if ui.button("Rename").clicked() { rename_req = Some(si); ui.close(); }
-                                    if ui.add_enabled(si > 0, egui::Button::new("Move earlier")).clicked() { act = Some((si, 0)); ui.close(); }
-                                    if ui.add_enabled(si + 1 < n_sections, egui::Button::new("Move later")).clicked() { act = Some((si, 1)); ui.close(); }
+                                    if ui.add_enabled(si > 0, egui::Button::new("Move Earlier")).clicked() { act = Some((si, 0)); ui.close(); }
+                                    if ui.add_enabled(si + 1 < n_sections, egui::Button::new("Move Later")).clicked() { act = Some((si, 1)); ui.close(); }
                                     ui.separator();
-                                    if ui.add_enabled(n_sections > 1, egui::Button::new("Delete section")).on_hover_text("Deletes the section and its blocks").clicked() { act = Some((si, 2)); ui.close(); }
+                                    if ui.add_enabled(n_sections > 1, egui::Button::new("Delete Section")).on_hover_text("Deletes the section and its blocks").clicked() { act = Some((si, 2)); ui.close(); }
                                 };
                                 egui::Frame::new().fill(fill).stroke(stroke).corner_radius(4).inner_margin(12).show(ui, |ui| ui.vertical(|ui| {
                                     ui.set_width(card_w - 26.0);
@@ -731,7 +766,7 @@ impl App {
                     }
                 });
             }
-            ui.horizontal(|ui| { ui.add_space(((w - card_w) / 2.0).max(0.0)); if ui.button("+ Add section").clicked() { add = true; } });
+            ui.horizontal(|ui| { ui.add_space(((w - card_w) / 2.0).max(0.0)); if ui.button("+ Add Section").clicked() { add = true; } });
             ui.add_space(24.0);
         });
         let (open, pick) = (open.or(open_row), pick.or(pick_row));

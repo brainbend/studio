@@ -1227,16 +1227,42 @@ impl App {
         let cur_scene = self.current_scene();
         let mut goto_scene: Option<usize> = None;
         let mut new_scene = false;
-        {
+        // What the scene's "..." menu asked for: 0 rename, 1 move earlier, 2 move later, 3 delete.
+        let mut scene_act: Option<u8> = None;
+        let n_scenes = self.project.as_ref().unwrap().scenes.len();
+        ui.horizontal(|ui| {
+            // A scene being renamed is a text box in the picker's place; otherwise the picker, and the menu of what can be done to the chosen scene.
+            if self.scene_rename == Some(cur_scene) {
+                let mut name = self.project.as_ref().unwrap().scenes[cur_scene].name.clone();
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(ui.available_width() - 4.0));
+                if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
+                if r.changed() && !name.trim().is_empty() { self.project.as_mut().unwrap().scenes[cur_scene].name = name; self.dirty = true; }
+                if r.lost_focus() { self.scene_rename = None; }
+                return;
+            }
             let proj = self.project.as_ref().unwrap();
             let names: Vec<String> = proj.scenes.iter().map(|c| match c.bank { Some(b) => format!("{} (bank: {})", c.name, if b.draw == 0 { "all".to_string() } else { format!("draw {}", b.draw) }), None => c.name.clone() }).collect();
-            combo("scene-picker").width(ui.available_width() - 8.0).selected_text(names.get(cur_scene).cloned().unwrap_or_default()).show_ui(ui, |ui| {
+            combo("scene-picker").width(ui.available_width() - 34.0).selected_text(names.get(cur_scene).cloned().unwrap_or_default()).show_ui(ui, |ui| {
                 for (si, n) in names.iter().enumerate() {
                     if ui.selectable_label(si == cur_scene, n).clicked() { goto_scene = Some(si); }
                 }
                 ui.separator();
-                if ui.button("+ New scene").clicked() { new_scene = true; ui.close(); }
-            });
+                if ui.button("+ New Scene").clicked() { new_scene = true; ui.close(); }
+            }).response.on_hover_text("Choose a scene");
+            ui.menu_button("...", |ui| {
+                if ui.add(egui::Button::new("Rename Scene")).clicked() { scene_act = Some(0); ui.close(); }
+                if ui.add_enabled(cur_scene > 0, egui::Button::new("Move Earlier")).clicked() { scene_act = Some(1); ui.close(); }
+                if ui.add_enabled(cur_scene + 1 < n_scenes, egui::Button::new("Move Later")).clicked() { scene_act = Some(2); ui.close(); }
+                ui.separator();
+                if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete Scene")).on_hover_text("Deletes the scene and its slides").clicked() { scene_act = Some(3); ui.close(); }
+            }).response.on_hover_text("Rename, move or delete this scene");
+        });
+        match scene_act {
+            Some(0) => { self.snapshot(); self.scene_rename = Some(cur_scene); }
+            Some(1) => self.move_scene(cur_scene, false),
+            Some(2) => self.move_scene(cur_scene, true),
+            Some(3) => self.delete_scene(cur_scene),
+            _ => {}
         }
         if let Some(si) = goto_scene {
             if let Some(&i) = self.project.as_ref().unwrap().scene_slides(si).first() { self.open_slide(i); }
@@ -1265,15 +1291,15 @@ impl App {
             ui.weak(format!("{} slides selected", self.slide_multi.len() + 1));
         }
         ui.horizontal(|ui| {
-            ui.menu_button("+ Add slide", |ui| self.new_slide_items(ui, None));
+            ui.menu_button("+ Add Slide", |ui| self.new_slide_items(ui, None));
             ui.menu_button("Slide", |ui| {
                 if ui.button("Duplicate").clicked() { self.duplicate_slides(); ui.close(); }
                 if self.move_slides_offered() {
-                    if ui.button("Move up").clicked() { self.move_slides(false); ui.close(); }
-                    if ui.button("Move down").clicked() { self.move_slides(true); ui.close(); }
+                    if ui.button("Move Up").clicked() { self.move_slides(false); ui.close(); }
+                    if ui.button("Move Down").clicked() { self.move_slides(true); ui.close(); }
                     ui.separator();
                 }
-                ui.menu_button("Move to scene", |ui| {
+                ui.menu_button("Move to Scene", |ui| {
                     let names: Vec<String> = self.project.as_ref().unwrap().scenes.iter().map(|c| c.name.clone()).collect();
                     let here = self.current_scene();
                     for (si, n) in names.iter().enumerate() {
@@ -1281,7 +1307,7 @@ impl App {
                     }
                 });
                 ui.separator();
-                if ui.button(if self.slide_multi.is_empty() { "Delete" } else { "Delete selected slides" }).clicked() { self.pending_delete = Some(self.slide_selection()); ui.close(); }
+                if ui.button(if self.slide_multi.is_empty() { "Delete" } else { "Delete Selected Slides" }).clicked() { self.pending_delete = Some(self.slide_selection()); ui.close(); }
             });
         });
     }
@@ -3778,6 +3804,7 @@ impl App {
         let mut delete: Option<usize> = None;
         let mut mv: Option<(usize, bool)> = None;
         let mut rename: Option<usize> = None;
+        let mut add_scene = false;
         let card_bg = if ui.visuals().dark_mode { egui::Color32::from_gray(48) } else { egui::Color32::WHITE };
         let avail = ui.available_width();
         // Pack scene cards into rows that fit the window, then centre each row.
@@ -3823,22 +3850,22 @@ impl App {
                                     let l = ui.add(egui::Label::new(egui::RichText::new(format!("{} {}", si + 1, name)).strong()).sense(egui::Sense::click()));
                                     if l.double_clicked() { rename = Some(si); }
                                     l.context_menu(|ui| {
-                                        ui.menu_button("New slide here", |ui| self.new_slide_items(ui, Some(si)));
+                                        ui.menu_button("New Slide Here", |ui| self.new_slide_items(ui, Some(si)));
                                         ui.separator();
                                         if ui.button("Rename").clicked() { rename = Some(si); ui.close(); }
-                                        if ui.add_enabled(si > 0, egui::Button::new("Move earlier")).clicked() { mv = Some((si, false)); ui.close(); }
-                                        if ui.add_enabled(si + 1 < n_scenes, egui::Button::new("Move later")).clicked() { mv = Some((si, true)); ui.close(); }
+                                        if ui.add_enabled(si > 0, egui::Button::new("Move Earlier")).clicked() { mv = Some((si, false)); ui.close(); }
+                                        if ui.add_enabled(si + 1 < n_scenes, egui::Button::new("Move Later")).clicked() { mv = Some((si, true)); ui.close(); }
                                         ui.separator();
-                                        if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete scene")).clicked() { delete = Some(si); ui.close(); }
+                                        if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete Scene")).clicked() { delete = Some(si); ui.close(); }
                                     });
                                 }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.menu_button(egui::RichText::new(ribbon::CARET.to_string()).family(ribbon::icons()), |ui| {
                                         if ui.button("Rename").clicked() { rename = Some(si); ui.close(); }
-                                        if ui.add_enabled(si > 0, egui::Button::new("Move earlier")).clicked() { mv = Some((si, false)); ui.close(); }
-                                        if ui.add_enabled(si + 1 < n_scenes, egui::Button::new("Move later")).clicked() { mv = Some((si, true)); ui.close(); }
+                                        if ui.add_enabled(si > 0, egui::Button::new("Move Earlier")).clicked() { mv = Some((si, false)); ui.close(); }
+                                        if ui.add_enabled(si + 1 < n_scenes, egui::Button::new("Move Later")).clicked() { mv = Some((si, true)); ui.close(); }
                                         ui.separator();
-                                        if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete scene")).on_hover_text("Deletes the scene and its slides").clicked() { delete = Some(si); ui.close(); }
+                                        if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete Scene")).on_hover_text("Deletes the scene and its slides").clicked() { delete = Some(si); ui.close(); }
                                     });
                                 });
                             });
@@ -3851,6 +3878,12 @@ impl App {
                 }
             });
             }
+            // A visible way to add a scene, the same as the web lesson's "+ Add Section".
+            ui.horizontal(|ui| {
+                ui.add_space(((avail - 110.0) / 2.0).max(0.0));
+                if ui.button("+ Add Scene").clicked() { add_scene = true; }
+            });
+            ui.add_space(24.0);
         });
         if rename.is_some() { self.snapshot(); self.scene_rename = rename; }
         if let Some(i) = select { self.view.slide = i; self.view.layer = 0; self.view.selected = None; self.reset_visibility(); }
@@ -3859,6 +3892,7 @@ impl App {
         }
         if let Some((si, down)) = mv { self.move_scene(si, down); }
         if let Some(si) = delete { self.delete_scene(si); }
+        if add_scene { self.add_scene(); }
     }
 
     #[allow(dead_code)]
@@ -4198,14 +4232,14 @@ impl App {
     fn slide_context_menu(&mut self, ui: &mut egui::Ui) {
         let n = self.slide_selection().len();
         let many = n > 1;
-        ui.menu_button("New slide after", |ui| self.new_slide_items(ui, None));
+        ui.menu_button("New Slide After", |ui| self.new_slide_items(ui, None));
         if ui.button(if many { format!("Duplicate {n} slides") } else { "Duplicate".to_string() }).clicked() { self.duplicate_slides(); ui.close(); }
         if !many && ui.button("Rename").on_hover_text("Or double-click its name").clicked() { self.snapshot(); self.slide_rename = Some(self.view.slide); ui.close(); }
         if self.move_slides_offered() {
-            ui.add_enabled_ui(self.can_move_slides(false), |ui| { if ui.button("Move up").clicked() { self.move_slides(false); ui.close(); } });
-            ui.add_enabled_ui(self.can_move_slides(true), |ui| { if ui.button("Move down").clicked() { self.move_slides(true); ui.close(); } });
+            ui.add_enabled_ui(self.can_move_slides(false), |ui| { if ui.button("Move Up").clicked() { self.move_slides(false); ui.close(); } });
+            ui.add_enabled_ui(self.can_move_slides(true), |ui| { if ui.button("Move Down").clicked() { self.move_slides(true); ui.close(); } });
         }
-        ui.menu_button("Move to scene", |ui| {
+        ui.menu_button("Move to Scene", |ui| {
             let names: Vec<String> = self.project.as_ref().unwrap().scenes.iter().map(|c| c.name.clone()).collect();
             for (si, nm) in names.iter().enumerate() {
                 if ui.button(nm).clicked() { self.move_selected_slides_to_scene(si); ui.close(); }
@@ -4213,7 +4247,7 @@ impl App {
         });
         // The slide that is showing in the tab already has it.
         let open_here = !self.scene_view && self.active_tab.and_then(|k| self.tabs.get(k)).zip(self.project.as_ref().and_then(|p| p.slide_get(self.view.slide))).is_some_and(|(t, s)| t.slide_id == s.id);
-        if ui.add_enabled(!open_here, egui::Button::new("Open in new tab")).on_disabled_hover_text("This slide is open in the tab that is showing").clicked() {
+        if ui.add_enabled(!open_here, egui::Button::new("Open in New Tab")).on_disabled_hover_text("This slide is open in the tab that is showing").clicked() {
             self.new_tab_request = true;
             self.scene_view = false;
             self.view.layer = 0;
@@ -4221,10 +4255,10 @@ impl App {
             self.reset_visibility();
             ui.close();
         }
-        if ui.button("Open in new window").on_hover_text("Work on this slide in a window of its own").clicked() { let i = self.view.slide; self.open_slide_window(i); ui.close(); }
+        if ui.button("Open in New Window").on_hover_text("Work on this slide in a window of its own").clicked() { let i = self.view.slide; self.open_slide_window(i); ui.close(); }
         ui.separator();
-        if ui.button("Preview from here").clicked() { self.preview(PreviewScope::FromHere); ui.close(); }
-        if many && ui.button("Preview selected slides").clicked() { self.preview(PreviewScope::Selected); ui.close(); }
+        if ui.button("Preview From Here").clicked() { self.preview(PreviewScope::FromHere); ui.close(); }
+        if many && ui.button("Preview Selected Slides").clicked() { self.preview(PreviewScope::Selected); ui.close(); }
         ui.separator();
         if ui.button(if many { format!("Delete {n} slides") } else { "Delete".to_string() }).clicked() { self.pending_delete = Some(self.slide_selection()); ui.ctx().request_repaint(); ui.close(); }
     }
@@ -4636,7 +4670,7 @@ impl App {
             if r.changed() { len_edit = Some(Some((secs * 1000.0).round() as u32)); }
             // Shorten (or lengthen) the timeline to where the last object leaves.
             let fit = ((max_end as f32 / 100.0).ceil() * 100.0).max(1000.0) as u32;
-            if max_end > 0 && (total - fit as f32).abs() > 1.0 && ui.small_button("Fit to objects").on_hover_text("Make the timeline as long as the last object to leave. Objects that last until the end simply stay").clicked() {
+            if max_end > 0 && (total - fit as f32).abs() > 1.0 && ui.small_button("Fit to Objects").on_hover_text("Make the timeline as long as the last object to leave. Objects that last until the end simply stay").clicked() {
                 len_edit = Some(Some(fit));
                 len_snap = true;
             }
@@ -4717,8 +4751,8 @@ impl App {
                             if ui.button(if open { "Fold" } else { "Show members" }).clicked() { if !self.tl_open.remove(&gid) { self.tl_open.insert(gid.clone()); } ui.close(); }
                             if ui.button("Rename").clicked() { self.snapshot(); self.view.group_edit = Some(gid.clone()); ui.close(); }
                             ui.separator();
-                            if ui.button("Set start and length").on_hover_text("The same start and length for every member").clicked() { row_action = Some((top, 7)); ui.close(); }
-                            if ui.button("Show for the whole timeline").clicked() { row_action = Some((top, 8)); ui.close(); }
+                            if ui.button("Set Start and Length").on_hover_text("The same start and length for every member").clicked() { row_action = Some((top, 7)); ui.close(); }
+                            if ui.button("Show for the Whole Timeline").clicked() { row_action = Some((top, 8)); ui.close(); }
                             ui.separator();
                             if ui.button("Duplicate").clicked() { row_action = Some((top, 1)); ui.close(); }
                             if ui.button("Bring to front").clicked() { row_action = Some((top, 5)); ui.close(); }
@@ -4860,11 +4894,11 @@ impl App {
                 let timed_now = timing.is_some();
                 body_resp.context_menu(|ui| {
                     if timed_now {
-                        if ui.button("Show for the whole timeline").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { o.timing = None; } self.dirty = true; ui.close(); }
-                        if ui.button("Start at the beginning").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.start_ms = 0; } } self.dirty = true; ui.close(); }
-                        if timing.is_some_and(|t| t.dur_ms.is_none()) && ui.button("Leave after 2 seconds").on_hover_text("Gives it an end, so an exit effect can play. Drag the end of its bar to change it").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.dur_ms = Some(2000); } } self.dirty = true; ui.close(); }
-                        if ui.button("Last until the end").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.dur_ms = None; } } self.dirty = true; ui.close(); }
-                    } else if ui.button("Show for part of the timeline").on_hover_text("Gives it a start and an end (2 seconds to begin with). Drag the bar to move it, and drag its end to change when it leaves").clicked() {
+                        if ui.button("Show for the Whole Timeline").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { o.timing = None; } self.dirty = true; ui.close(); }
+                        if ui.button("Start at the Beginning").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.start_ms = 0; } } self.dirty = true; ui.close(); }
+                        if timing.is_some_and(|t| t.dur_ms.is_none()) && ui.button("Leave After 2 Seconds").on_hover_text("Gives it an end, so an exit effect can play. Drag the end of its bar to change it").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.dur_ms = Some(2000); } } self.dirty = true; ui.close(); }
+                        if ui.button("Last Until the End").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.dur_ms = None; } } self.dirty = true; ui.close(); }
+                    } else if ui.button("Show for Part of the Timeline").on_hover_text("Gives it a start and an end (2 seconds to begin with). Drag the bar to move it, and drag its end to change when it leaves").clicked() {
                         self.snapshot();
                         if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { o.timing = Some(Timing { start_ms: 0, dur_ms: Some(2000) }); }
                         self.dirty = true;
@@ -7347,7 +7381,10 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                         }
                     }
                 }
-                ui.label("→");
+            });
+            // The action is a line of its own, so a long one wraps under "Then" and not under "When".
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Then");
                 let kind = match &t.action {
                     Action::ShowLayer(_) => "show layer",
                     Action::HideLayer(_) => "hide layer",
@@ -7455,7 +7492,7 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
             for (ci, c) in t.conditions.iter_mut().enumerate() {
                 ui.horizontal_wrapped(|ui| {
                     if ci == 0 {
-                        ui.label("   only if");
+                        ui.label("Only If");
                     } else {
                         let mut or = c.or_with_previous;
                         combo((i, ci, "andor")).width(50.0).selected_text(if or { "or" } else { "and" }).show_ui(ui, |ui| {
@@ -13027,7 +13064,7 @@ mod tests {
         h.get_by_label_contains("OVERVIEW").click();
         h.run_steps(4);
         // A new section, with a card for it.
-        h.get_by_label("+ Add section").click();
+        h.get_by_label("+ Add Section").click();
         h.run_steps(3);
         assert_eq!(h.state().lesson_ref().sections.len(), 2);
         // A card is renamed in place (double-click, or Rename in its menu), and Undo takes it back.
@@ -13812,6 +13849,43 @@ mod tests {
         shot("panels-media-layers.png", dock::LAYERS);
     }
 
+    /// The list panels of both lesson types in each of their modes (BRAINBEND_SHOT_DIR: lists-*.png).
+    #[test]
+    fn shot_list_panels() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let save = |h: &mut egui_kittest::Harness<'_, App>, name: &str| { h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap(); };
+        // A media lesson: three slides, the Slide List in each mode, and the Scene View.
+        for (name, mode) in [("large", list_view::ListMode::Large), ("icon", list_view::ListMode::Icon), ("text", list_view::ListMode::Text)] {
+            let mut a = app();
+            a.add_slide(SlideKind::Normal);
+            a.add_slide(SlideKind::Normal);
+            a.view.slide = 1;
+            a.slides_list = mode;
+            let mut h = harness(a);
+            h.run_steps(8);
+            save(&mut h, &format!("lists-media-slides-{name}.png"));
+        }
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.add_scene();
+        a.open_to_scene_view = true;
+        a.scene_view = true;
+        let mut h = harness(a);
+        h.run_steps(8);
+        save(&mut h, "lists-media-scene-view.png");
+        // A web lesson: the Outline in each mode.
+        for (name, mode) in [("large", list_view::ListMode::Large), ("icon", list_view::ListMode::Icon), ("text", list_view::ListMode::Text)] {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.web_open_section(0);
+            a.blk = Some(0);
+            a.outline_list = mode;
+            let mut h = harness(a);
+            h.run_steps(8);
+            save(&mut h, &format!("lists-web-outline-{name}.png"));
+        }
+    }
+
     #[test]
     fn shot_web_toc_cards() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
@@ -14085,7 +14159,7 @@ mod tests {
         a.view.selected = None;
         let mut h = harness(a);
         h.run_steps(4);
-        h.get_by_label("+ Add slide").click();
+        h.get_by_label("+ Add Slide").click();
         h.run_steps(3);
         h.get_by_label_contains("Graded question").click();
         h.run_steps(3);
@@ -14161,6 +14235,38 @@ mod tests {
         assert!(a.move_slides_offered(), "a slide with no part in the branch can still move");
         a.view.slide = 2;
         assert!(!a.move_slides_offered(), "one that is jumped to cannot");
+    }
+
+    #[test]
+    fn gui_the_lists_of_both_lesson_types_have_the_same_header_and_footer_controls() {
+        use egui_kittest::kittest::Queryable;
+        // A media lesson: the Slide List has a "..." menu for the scene and "+ Add Slide"; the Scene View has a visible "+ Add Scene".
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        let mut h = harness(a);
+        h.run_steps(6);
+        assert!(h.query_by_label("+ Add Slide").is_some(), "the Slide List footer adds a slide");
+        assert!(h.query_all_by_label("...").next().is_some(), "and its header has the scene's menu");
+        h.state_mut().scene_view = true;
+        h.run_steps(6);
+        let scenes = h.state().project.as_ref().unwrap().scenes.len();
+        h.get_by_label("+ Add Scene").click();
+        h.run_steps(4);
+        assert_eq!(h.state().project.as_ref().unwrap().scenes.len(), scenes + 1, "the Scene View adds a scene from its button");
+        // A web lesson: the Outline has a footer with "+ Add Block" and a "Block" menu.
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.blk = Some(0);
+        let mut h = harness(a);
+        h.run_steps(6);
+        assert!(h.query_by_label("+ Add Block").is_some() && h.query_by_label("Block").is_some(), "the Outline footer adds a block and acts on the chosen one");
+        let blocks = h.state().lesson_ref().sections[0].blocks.len();
+        h.get_by_label("+ Add Block").click();
+        h.run_steps(4);
+        h.query_all_by_label("Heading").last().unwrap().click();
+        h.run_steps(4);
+        assert_eq!(h.state().lesson_ref().sections[0].blocks.len(), blocks + 1, "a block was added from the footer menu");
     }
 
     #[test]
@@ -14791,7 +14897,7 @@ mod tests {
         // The window has the list of layouts, with its own buttons.
         // The window lists the layouts; the main window's Slide List is still its slides.
         assert_eq!(h.query_all_by_label("+ Add layout").count(), 1, "the layouts are listed in the window only");
-        assert!(h.query_all_by_label_contains("+ Add slide").count() >= 1, "and the main window lists its slides");
+        assert!(h.query_all_by_label_contains("+ Add Slide").count() >= 1, "and the main window lists its slides");
         h.get_by_label("+ Add layout").click();
         h.run_steps(4);
         assert_eq!(h.state().project.as_ref().unwrap().layouts.len(), n_layouts + 1, "a layout added in the window is a layout of the project");
