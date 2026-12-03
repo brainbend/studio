@@ -1279,8 +1279,8 @@ impl App {
         list_bg.context_menu(|ui| self.new_slide_items(ui, Some(cur_scene)));
         let mode = self.slides_list;
         egui::ScrollArea::both().id_salt("slides").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
-            // Large keeps the flow, with its arrows between the slides; the other two list the slides in order.
-            let (sel, opn) = if mode == list_view::ListMode::Large { self.scene_flow(ui, ctx, cur_scene, 64.0, Some(fit_w)) } else { self.scene_rows(ui, ctx, cur_scene, mode) };
+            // A scene that branches is a flow in all three views (only the size of a slide changes); a sequential scene lists its slides in order in Icons and Text.
+            let (sel, opn) = if mode == list_view::ListMode::Large || self.scene_branches(cur_scene) { self.scene_flow(ui, ctx, cur_scene, 64.0, Some(fit_w), mode) } else { self.scene_rows(ui, ctx, cur_scene, mode) };
             clicked = sel.or(opn);
         });
         if let Some(i) = clicked {
@@ -3526,6 +3526,13 @@ impl App {
         (cells, edges)
     }
 
+    /// Whether any slide of the scene jumps to another slide of it. Such a scene is drawn as a flow in every list view; a sequential one is a plain list.
+    fn scene_branches(&self, si: usize) -> bool {
+        let Some(p) = self.project.as_ref() else { return false };
+        let slides = p.scene_slides(si);
+        slides.iter().any(|&i| p.slide(i).triggers.iter().any(|t| matches!(&t.action, Action::JumpToSlide(to) if slides.iter().any(|&j| j != i && p.slide(j).id == *to))))
+    }
+
     /// Display number of each slide in a scene: reading order of the flow (top to bottom, left to right),
     /// so the numbers follow what the layout shows. Keyed by slide index.
     fn scene_numbers(&self, si: usize) -> HashMap<usize, usize> {
@@ -3646,25 +3653,28 @@ impl App {
     }
 
     /// Draw one scene as a flow of slide thumbnails `tw` wide. Returns the slide clicked and the slide double-clicked.
-    fn scene_flow(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, si: usize, tw: f32, fit: Option<f32>) -> (Option<usize>, Option<usize>) {
+    fn scene_flow(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, si: usize, tw: f32, fit: Option<f32>, mode: list_view::ListMode) -> (Option<usize>, Option<usize>) {
         let (cells, edges) = self.scene_layout(si);
         // With `fit` (the width available), thumbnails scale to fill it and the flow is centred.
         let n_cols = cells.iter().map(|c| c.2).fold(0.0f32, f32::max) + 1.0;
-        let tw = fit.map(|w| ((w + 14.0) / n_cols - 22.0).clamp(40.0, 130.0)).unwrap_or(tw);
+        // Icons and Text draw the same flow with small nodes (the row of the plain list) in place of thumbnails.
+        let compact = mode != list_view::ListMode::Large;
+        let tw = fit.map(|w| ((w + 14.0) / n_cols - 22.0).clamp(if compact { 60.0 } else { 40.0 }, if compact { 170.0 } else { 130.0 })).unwrap_or(tw);
         let (sw, sh) = {
             let p = self.project.as_ref().unwrap();
             let f = &p.slide(cells[0].0);
             (f.width, f.height)
         };
-        let th = tw * sh / sw;
-        let (cw, ch) = (tw + 8.0 + 14.0, th + 8.0 + 18.0 + 24.0);
+        let node_h = mode.row_height();
+        let th = if compact { node_h - 8.0 - 18.0 } else { tw * sh / sw };
+        let (cw, ch) = (tw + 8.0 + 14.0, if compact { node_h + 22.0 } else { th + 8.0 + 18.0 + 24.0 });
         let cols = cells.iter().map(|c| c.2).fold(0.0f32, f32::max) + 1.0;
         let rows = cells.iter().map(|c| c.1).max().unwrap_or(0) + 1;
         // The last column has no trailing gap, so the flow is centred on what is actually drawn.
         let flow_w = cols * cw - 14.0;
         let (outer, _) = ui.allocate_exact_size(egui::vec2(flow_w.max(fit.unwrap_or(0.0)), rows as f32 * ch), egui::Sense::hover());
         let rect = egui::Rect::from_min_size(outer.min + egui::vec2((outer.width() - flow_w) / 2.0, 0.0), egui::vec2(flow_w, outer.height()));
-        let cell_rect = |row: usize, col: f32| egui::Rect::from_min_size(rect.min + egui::vec2(col * cw, row as f32 * ch), egui::vec2(tw + 8.0, th + 8.0 + 18.0));
+        let cell_rect = |row: usize, col: f32| egui::Rect::from_min_size(rect.min + egui::vec2(col * cw, row as f32 * ch), egui::vec2(tw + 8.0, if compact { node_h } else { th + 8.0 + 18.0 }));
         let mut by_slide: HashMap<usize, egui::Rect> = HashMap::new();
         for &(i, row, col) in &cells { by_slide.insert(i, cell_rect(row, col)); }
         let stroke = egui::Stroke::new(1.5, ui.visuals().text_color().gamma_multiply(0.55));
@@ -3703,7 +3713,28 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let marked = i == self.view.slide || self.slide_multi.contains(&self.project.as_ref().unwrap().slide(i).id) || self.menu_pick.as_ref().is_some_and(|mp| mp.picked == self.project.as_ref().unwrap().slide(i).id);
                 let in_selection = i == self.view.slide || self.slide_multi.contains(&self.project.as_ref().unwrap().slide(i).id);
-                let resp = self.slide_thumbnail(ui, ctx, i, tw, marked);
+                let resp = if compact {
+                    let name = self.project.as_ref().unwrap().slide(i).name.clone();
+                    if self.slide_rename == Some(i) {
+                        let mut name = name;
+                        let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(tw));
+                        if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
+                        if r.changed() && !name.trim().is_empty() { self.project.as_mut().unwrap().slide_mut(i).name = name; self.dirty = true; }
+                        if r.lost_focus() {
+                            self.slide_rename = None;
+                            let t = self.project.as_ref().unwrap().slide(i).name.trim().to_string();
+                            self.project.as_mut().unwrap().slide_mut(i).name = t;
+                        }
+                        return;
+                    }
+                    let sl = self.project.as_ref().unwrap().slide(i);
+                    let icon = match &sl.kind { SlideKind::Normal => ribbon::FRAME, SlideKind::Question(_) => ribbon::QUESTION, SlideKind::Results => ribbon::CHECK };
+                    let spec = list_view::RowSpec { icon, title: &name, detail: "", number: Some(format!("{}.{}", si + 1, numbers.get(&i).copied().unwrap_or(0))), depth: 0, selected: marked, bold: false, caret: None };
+                    let resp = list_view::row(ui, mode, &spec, &mut |_, _| {}).resp;
+                    resp.on_hover_text(name)
+                } else {
+                    self.slide_thumbnail(ui, ctx, i, tw, marked)
+                };
                 // Pressing on a slide gives the slide list (or Scene View) the keyboard.
                 if resp.hovered() && ctx.input(|inp| inp.pointer.any_pressed()) { self.slides_focus = true; self.slide_hit = true; }
                 if resp.secondary_clicked() && !in_selection && !self.scene_view {
@@ -3737,7 +3768,9 @@ impl App {
                     }
                 }
                 let n = numbers.get(&i).copied().unwrap_or(0);
-                if self.slide_rename == Some(i) {
+                if compact {
+                    // (the name and number are on the node)
+                } else if self.slide_rename == Some(i) {
                     let mut name = self.project.as_ref().unwrap().slide(i).name.clone();
                     let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(tw));
                     if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
@@ -3757,7 +3790,7 @@ impl App {
             if let Some((_, targets)) = chips.iter().find(|c| c.0 == i) {
                 let p = self.project.as_ref().unwrap();
                 let icon = if targets[0] < i { ribbon::ARROW_UP } else { ribbon::ARROW_DOWN };
-                let chip = egui::Rect::from_center_size(egui::pos2(r.left() + 4.0 + tw - 11.0, r.top() + 4.0 + th - 11.0), egui::vec2(16.0, 16.0));
+                let chip = if compact { egui::Rect::from_center_size(egui::pos2(r.right() - 12.0, r.center().y), egui::vec2(16.0, 16.0)) } else { egui::Rect::from_center_size(egui::pos2(r.left() + 4.0 + tw - 11.0, r.top() + 4.0 + th - 11.0), egui::vec2(16.0, 16.0)) };
                 let resp = ui.interact(chip, egui::Id::new(("jump-chip", i)), egui::Sense::click());
                 let fill = if resp.hovered() { ribbon::ACCENT_HOVER } else { ribbon::ACCENT };
                 ui.painter().circle_filled(chip.center(), 8.0, fill);
@@ -3856,7 +3889,7 @@ impl App {
                                 });
                             });
                             ui.add_space(6.0);
-                            let (sel, opn) = self.scene_flow(ui, ctx, si, 84.0, None);
+                            let (sel, opn) = self.scene_flow(ui, ctx, si, 84.0, None, list_view::ListMode::Large);
                             if sel.is_some() { select = sel; }
                             if opn.is_some() { open = opn; }
                         });
@@ -12987,6 +13020,26 @@ mod tests {
     }
 
     #[test]
+    fn gui_a_branching_scene_is_the_same_flow_in_every_slide_list_view() {
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.add_slide(SlideKind::Normal);
+        a.add_slide(SlideKind::Normal);
+        assert!(!a.scene_branches(0), "a sequential scene stays a plain list");
+        let id = |a: &App, i: usize| a.project.as_ref().unwrap().slide(i).id.clone();
+        let mk = |n: &str, to: String| brainbend_doc::Trigger { id: n.into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::JumpToSlide(to) };
+        let (s2, s3) = (id(&a, 2), id(&a, 3));
+        a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j1", s2));
+        a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j2", s3.clone()));
+        a.project.as_mut().unwrap().slide_mut(1).triggers.push(mk("j3", s3));
+        assert!(a.scene_branches(0));
+        let (cells, _) = a.scene_layout(0);
+        let mut h = harness(a);
+        for m in list_view::ListMode::ALL { h.state_mut().slides_list = m; h.state_mut().right_tab = P_SLIDES; h.run_steps(3); }
+        assert_eq!(h.state().scene_layout(0).0, cells, "the layout does not depend on the view");
+    }
+
+    #[test]
     fn gui_a_web_lesson_has_a_table_of_contents_tab_and_a_tab_for_each_section_that_is_open() {
         use egui_kittest::kittest::Queryable;
         use web_tabs::WebTab;
@@ -13875,6 +13928,28 @@ mod tests {
         shot("panels-media-notes.png", P_NOTES);
         shot("panels-media-timeline.png", P_TIMELINE);
         shot("panels-media-layers.png", dock::LAYERS);
+    }
+
+    /// A branching scene in each mode of the Slide List (BRAINBEND_SHOT_DIR: lists-branch-*.png).
+    #[test]
+    fn shot_branching_slide_list() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        for (name, mode) in [("large", list_view::ListMode::Large), ("icon", list_view::ListMode::Icon), ("text", list_view::ListMode::Text)] {
+            let mut a = app();
+            for _ in 0..4 { a.add_slide(SlideKind::Normal); }
+            let id = |a: &App, i: usize| a.project.as_ref().unwrap().slide(i).id.clone();
+            let mk = |n: &str, to: String| brainbend_doc::Trigger { id: n.into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::JumpToSlide(to) };
+            let (s1, s2, s3, s4) = (id(&a, 1), id(&a, 2), id(&a, 3), id(&a, 4));
+            a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j1", s1));
+            a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j2", s2));
+            a.project.as_mut().unwrap().slide_mut(1).triggers.push(mk("j3", s3.clone()));
+            a.project.as_mut().unwrap().slide_mut(2).triggers.push(mk("j4", s3));
+            a.project.as_mut().unwrap().slide_mut(3).triggers.push(mk("j5", s4));
+            a.slides_list = mode;
+            let mut h = harness(a);
+            h.run_steps(8);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("lists-branch-{name}.png"))).unwrap();
+        }
     }
 
     /// The list panels of both lesson types in each of their modes (BRAINBEND_SHOT_DIR: lists-*.png).
