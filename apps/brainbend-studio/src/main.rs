@@ -3764,7 +3764,9 @@ impl App {
                 resp.context_menu(|ui| {
                     if !in_selection && !self.scene_view { self.with_menu_target(i, |a| a.slide_context_menu(ui)); } else { self.slide_context_menu(ui); }
                 });
-                if resp.double_clicked() || resp.middle_clicked() { open = Some(i); }
+                // On a small node the name is the node, so a double-click renames it (as on the name under a thumbnail); middle-click opens.
+                if compact && resp.double_clicked() { start_slide_rename = Some(i); }
+                else if (!compact && resp.double_clicked()) || resp.middle_clicked() { open = Some(i); }
                 else if resp.clicked() {
                     let (cmd, shift) = ctx.input(|inp| (inp.modifiers.command, inp.modifiers.shift));
                     let id = self.project.as_ref().unwrap().slide(i).id.clone();
