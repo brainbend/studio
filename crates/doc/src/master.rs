@@ -533,9 +533,32 @@ impl Project {
 }
 
 impl Project {
-    /// Switch to `theme`: the master's and layouts' placeholders take its fonts and colors, and
-    /// slides whose placeholders still look like their layout's follow. Other objects keep their colors.
+    /// Every color in the slides, master, layouts and web lesson that is exactly one of the current theme's colors becomes
+    /// the same place in `new`. A color that is not a theme color (one picked by hand) is left alone, and so is one that two
+    /// theme places share when only one of them changed (it is not clear which was meant). Returns how many colors changed.
+    pub fn recolor_for_theme(&mut self, new: &Theme) -> usize {
+        let old = &self.theme;
+        let mut map: Vec<(Rgba, Rgba)> = vec![];
+        for from in old.colors.iter() {
+            if from.3 != 255 || map.iter().any(|(f, _)| f == from) { continue; }
+            // What every place that has this color becomes.
+            let targets: Vec<Rgba> = old.colors.iter().enumerate().filter(|(_, c)| *c == from).map(|(j, _)| new.color(j)).collect();
+            if targets.iter().all(|t| *t == targets[0]) && targets[0] != *from && targets[0].3 == 255 { map.push((*from, targets[0])); }
+        }
+        if map.is_empty() { return 0; }
+        let mut count = 0;
+        count += recolor_through_json(&mut self.slides, &map);
+        count += recolor_through_json(&mut self.layouts, &map);
+        count += recolor_through_json(&mut self.master, &map);
+        if let Some(l) = self.lesson.as_mut() { count += recolor_through_json(l, &map); }
+        count
+    }
+
+    /// Switch to `theme`: colors on the slides that were the old theme's follow it, the master's and layouts' placeholders
+    /// take its fonts and colors, and slides whose placeholders still look like their layout's follow.
     pub fn set_theme(&mut self, theme: Theme) {
+        // First, colors already on the slides, so the placeholders' own restyling below is not mistaken for them.
+        self.recolor_for_theme(&theme);
         let old_layouts = self.layouts.clone();
         let restyle = |o: &mut Object| {
             let Some(k) = o.placeholder else { return };
@@ -551,6 +574,33 @@ impl Project {
         }
         self.theme = theme;
     }
+}
+
+/// Changes the colors of `value` that are a key of `map`, by writing it as JSON (where every color is a four-number list
+/// of whole numbers), changing those, and reading it back. Anything that cannot be read back is left as it was.
+fn recolor_through_json<T: serde::Serialize + serde::de::DeserializeOwned>(value: &mut T, map: &[(Rgba, Rgba)]) -> usize {
+    fn walk(v: &mut serde_json::Value, map: &[(Rgba, Rgba)]) -> usize {
+        use serde_json::Value;
+        match v {
+            Value::Array(a) => {
+                if a.len() == 4 && a.iter().all(|n| n.as_u64().is_some_and(|n| n <= 255)) {
+                    let c = Rgba(a[0].as_u64().unwrap() as u8, a[1].as_u64().unwrap() as u8, a[2].as_u64().unwrap() as u8, a[3].as_u64().unwrap() as u8);
+                    if let Some((_, to)) = map.iter().find(|(f, _)| *f == c) {
+                        *a = vec![to.0.into(), to.1.into(), to.2.into(), to.3.into()];
+                        return 1;
+                    }
+                    return 0;
+                }
+                a.iter_mut().map(|x| walk(x, map)).sum()
+            }
+            Value::Object(o) => o.values_mut().map(|x| walk(x, map)).sum(),
+            _ => 0,
+        }
+    }
+    let Ok(mut json) = serde_json::to_value(&*value) else { return 0 };
+    let n = walk(&mut json, map);
+    if n == 0 { return 0; }
+    match serde_json::from_value::<T>(json) { Ok(back) => { *value = back; n } Err(_) => 0 }
 }
 
 #[cfg(test)]
@@ -640,6 +690,50 @@ mod tests {
         let mut back = Project::from_json(&json).unwrap();
         back.sanitize();
         assert_eq!(back.layouts.len(), 1);
+    }
+
+    #[test]
+    fn changing_a_theme_color_recolors_what_uses_it_on_the_slides_but_not_colors_picked_by_hand() {
+        let mut p = project();
+        let accent = p.theme.color(4);
+        let hand = Rgba(1, 2, 3, 255);
+        let mut o = Object::new("a", "A", Kind::Rect, 0.0, 0.0, 50.0, 50.0);
+        o.fill = Some(accent);
+        o.stroke = Some(crate::Stroke { color: accent, width: 2.0 });
+        let mut by_hand = Object::new("b", "B", Kind::Rect, 0.0, 0.0, 50.0, 50.0);
+        by_hand.fill = Some(hand);
+        p.slides[0].layers[0].objects.extend([o, by_hand]);
+        p.master.background = Some(Background::Solid(accent));
+        let mut next = p.theme.clone();
+        next.colors[4] = Rgba(200, 10, 10, 255);
+        p.set_theme(next.named());
+        let objs = &p.slides[0].layers[0].objects;
+        let a = objs.iter().find(|o| o.id == "a").unwrap();
+        assert_eq!(a.fill, Some(Rgba(200, 10, 10, 255)), "a fill that was the accent follows it");
+        assert_eq!(a.stroke.as_ref().unwrap().color, Rgba(200, 10, 10, 255), "and so does a line");
+        assert_eq!(objs.iter().find(|o| o.id == "b").unwrap().fill, Some(hand), "a color picked by hand stays");
+        assert_eq!(p.master.background, Some(Background::Solid(Rgba(200, 10, 10, 255))), "the master's background too");
+    }
+
+    #[test]
+    fn a_color_two_theme_places_share_is_left_alone_when_only_one_of_them_changes() {
+        let mut p = project();
+        let mut t = p.theme.clone();
+        t.colors[5] = t.colors[0];
+        p.theme = t.clone();
+        let mut o = Object::new("a", "A", Kind::Rect, 0.0, 0.0, 50.0, 50.0);
+        o.fill = Some(t.colors[0]);
+        p.slides[0].layers[0].objects.push(o);
+        let mut next = t.clone();
+        next.colors[5] = Rgba(9, 9, 200, 255);
+        assert_eq!(p.recolor_for_theme(&next), 0, "text and the sixth color were the same: which was meant is not known");
+        assert_eq!(p.slides[0].layers[0].objects.last().unwrap().fill, Some(t.colors[0]));
+        // Both changing the same way is clear.
+        let mut both = t.clone();
+        both.colors[0] = Rgba(5, 5, 5, 255);
+        both.colors[5] = Rgba(5, 5, 5, 255);
+        assert!(p.recolor_for_theme(&both) >= 1);
+        assert_eq!(p.slides[0].layers[0].objects.last().unwrap().fill, Some(Rgba(5, 5, 5, 255)));
     }
 
     #[test]

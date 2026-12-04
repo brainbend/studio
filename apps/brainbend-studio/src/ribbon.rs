@@ -1535,7 +1535,7 @@ impl App {
             // The picker takes the width the window has, so there is no empty strip beside it.
             let w = ui.available_width().clamp(240.0, 720.0);
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), w));
-            ui.weak("Your project's colors. They show first in every color menu. Colors already on slides do not change.");
+            ui.weak("Your project's colors. They show first in every color menu. Changing one here does not change slides that already use it.");
             ui.add_space(6.0);
             let n = proj.palette.len();
             sel = sel.min(n.saturating_sub(1));

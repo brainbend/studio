@@ -48,6 +48,7 @@ pub(crate) enum Cmd {
     /// Open one of the working tools (Variables, Focus Order, Spelling, the accessibility check, Brand Colors).
     Tool(crate::Tool),
     LayoutBuilder,
+    UpdateIcons,
     PlayerSettings,
     /// Make every slide this size, in points.
     SlideSize(u32, u32),
@@ -81,7 +82,7 @@ pub(crate) fn menus() -> Vec<(&'static str, Vec<Item>)> {
         ("Arrange", vec![Do(Cmd::BringToFront), Do(Cmd::BringForward), Do(Cmd::SendBackward), Do(Cmd::SendToBack), Gap, Do(Cmd::Group), Do(Cmd::Ungroup), Gap,
             Sub("Align", vec![Cmd::Align(0, 0), Cmd::Align(0, 1), Cmd::Align(0, 2), Cmd::Align(1, 0), Cmd::Align(1, 1), Cmd::Align(1, 2)]),
             Sub("Distribute", vec![Cmd::Distribute(0), Cmd::Distribute(1)])]),
-        ("Tools", vec![Do(Cmd::LayoutBuilder), Sub("Slide Size", SLIDE_SIZES.iter().map(|&(w, h)| Cmd::SlideSize(w, h)).collect()), Do(Cmd::Tool(crate::Tool::Colors)), Do(Cmd::PlayerSettings), Gap, Do(Cmd::Tool(crate::Tool::Variables)), Do(Cmd::Tool(crate::Tool::FocusOrder)), Gap, Do(Cmd::Tool(crate::Tool::Check))]),
+        ("Tools", vec![Do(Cmd::LayoutBuilder), Do(Cmd::UpdateIcons), Sub("Slide Size", SLIDE_SIZES.iter().map(|&(w, h)| Cmd::SlideSize(w, h)).collect()), Do(Cmd::Tool(crate::Tool::Colors)), Do(Cmd::PlayerSettings), Gap, Do(Cmd::Tool(crate::Tool::Variables)), Do(Cmd::Tool(crate::Tool::FocusOrder)), Gap, Do(Cmd::Tool(crate::Tool::Check))]),
         ("Window", PANELS.iter().map(|&g| Do(Cmd::TogglePanel(g))).chain([Gap]).chain(dock::Preset::ALL.iter().map(|&p| Do(Cmd::Preset(p)))).collect()),
         ("Help", vec![Do(Cmd::CommandSearch), Gap, Do(Cmd::Docs), Do(Cmd::SubmitIssue), Do(Cmd::Community), Gap, Do(Cmd::CheckForUpdates), Do(Cmd::About)]),
     ]
@@ -137,6 +138,7 @@ impl Cmd {
             Cmd::CheckForUpdates => "Check for Updates".into(),
             Cmd::Tool(t) => t.title().into(),
             Cmd::LayoutBuilder => "Layout Builder".into(),
+            Cmd::UpdateIcons => "Update Old Icons".into(),
             Cmd::PlayerSettings => "Player Settings…".into(),
             Cmd::SlideSize(w, h) => format!("{w} × {h} ({})", if w * 9 == h * 16 { "16:9" } else { "4:3" }),
             Cmd::BringToFront => "Bring to Front".into(),
@@ -211,7 +213,8 @@ impl App {
             Cmd::CommandSearch | Cmd::New | Cmd::Open | Cmd::Settings | Cmd::About | Cmd::Quit | Cmd::DarkMode | Cmd::ShowMenuBar | Cmd::ShowInsertBar | Cmd::SubmitIssue | Cmd::Community | Cmd::TogglePanel(_) | Cmd::Preset(_) => true,
             Cmd::Docs => false,
             Cmd::Tool(crate::Tool::Find) => true,
-            Cmd::PlayerSettings | Cmd::Tool(_) | Cmd::LayoutBuilder | Cmd::SlideSize(..) if !has => false,
+            Cmd::PlayerSettings | Cmd::Tool(_) | Cmd::LayoutBuilder | Cmd::UpdateIcons | Cmd::SlideSize(..) if !has => false,
+            Cmd::UpdateIcons => !self.project.as_ref().is_some_and(|p| p.is_web()),
             Cmd::LayoutBuilder => !self.in_master_view() && !self.project.as_ref().is_some_and(|p| p.is_web()),
             Cmd::PlayerSettings | Cmd::Tool(_) => true,
             Cmd::SlideSize(..) => true,
@@ -301,6 +304,7 @@ impl App {
                 crate::Tool::Colors => self.theme_colors_open = true,
             },
             Cmd::LayoutBuilder => self.enter_master_view(),
+            Cmd::UpdateIcons => self.update_old_icons(),
             Cmd::PlayerSettings => self.open_file_page(crate::backstage::FilePage::Player),
             Cmd::BringToFront => self.reorder_selected(true),
             Cmd::SendToBack => self.reorder_selected(false),

@@ -176,6 +176,34 @@ pub fn make_live(o: &mut brainbend_doc::Object, ch: char) {
     refresh(o);
 }
 
+/// Whether the object is an icon from before icons were live: a library icon's path with no link back to its character, so
+/// its lines could not be given another weight and its colors were the fill's alone.
+pub fn is_old_icon(o: &brainbend_doc::Object) -> bool {
+    o.icon.is_some() && o.icon_src.is_none() && matches!(o.kind, brainbend_doc::Kind::Path(_))
+}
+
+/// Which library icon an old icon's path is: the one named like the object whose outline it is, else any whose outline it is.
+fn character_of(o: &brainbend_doc::Object) -> Option<char> {
+    let brainbend_doc::Kind::Path(cmds) = &o.kind else { return None };
+    let same = |icon: &Icon| outline(icon).is_some_and(|(c, _)| c == *cmds);
+    let name = o.name.trim().to_lowercase();
+    all().iter().filter(|i| i.title().to_lowercase() == name).find(|i| same(i)).or_else(|| all().iter().find(|i| same(i))).map(|i| i.ch)
+}
+
+/// Makes an old icon a live one with the look it has now: its lines the color they were drawn in (the outline color), its inside
+/// the fill if it had an outline color too, and its outline size the weight it is drawn at, so nothing seems to change. False when
+/// it is not an old icon or is not one of the library's.
+pub fn make_old_icon_live(o: &mut brainbend_doc::Object) -> bool {
+    if !is_old_icon(o) { return false; }
+    let Some(look) = o.icon_look() else { return false };
+    let Some(ch) = character_of(o) else { return false };
+    let weight = ((designed_weight(ch, o.w, o.h) + look.bold) * 2.0).round() / 2.0;
+    o.stroke = Some(brainbend_doc::Stroke { color: look.lines, width: weight });
+    o.fill = look.inside;
+    make_live(o, ch);
+    true
+}
+
 /// Draws a live icon's path again when its size or weight is not the one it was made for. True when it did.
 pub fn refresh(o: &mut brainbend_doc::Object) -> bool {
     let Some(src) = o.icon_src else { return false };
@@ -190,6 +218,44 @@ pub fn refresh(o: &mut brainbend_doc::Object) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_icon_becomes_a_live_one_that_looks_the_same() {
+        let house = all().iter().find(|i| i.names[0] == "house").unwrap();
+        let (cmds, aspect) = outline(house).unwrap();
+        let mk = |stroke: Option<brainbend_doc::Stroke>, fill| {
+            let mut o = brainbend_doc::Object::new("i", "house", brainbend_doc::Kind::Path(cmds.clone()), 0.0, 0.0, 200.0, 200.0 / aspect);
+            o.icon = Some(brainbend_doc::shapes::silhouette(&cmds));
+            o.stroke = stroke;
+            o.fill = fill;
+            o
+        };
+        let red = brainbend_doc::Rgba(192, 57, 43, 255);
+        let cream = brainbend_doc::Rgba(249, 231, 159, 255);
+        // Fill only: the lines were drawn in that color, with nothing inside.
+        let mut a = mk(None, Some(cream));
+        assert!(is_old_icon(&a));
+        let before = a.icon_look().unwrap();
+        assert!(make_old_icon_live(&mut a) && !is_old_icon(&a) && a.icon_src.is_some());
+        let after = a.icon_look().unwrap();
+        assert_eq!((after.lines, after.inside), (before.lines, before.inside), "same colors");
+        assert!(a.fill.is_none() && a.stroke.is_some_and(|s| s.color == cream && s.width > 1.0), "the fill color is now the outline color, at the designed weight");
+        // Outline and fill, with extra weight on the lines.
+        let mut b = mk(Some(brainbend_doc::Stroke { color: red, width: 6.0 }), Some(cream));
+        let before = b.icon_look().unwrap();
+        let designed = designed_weight(house.ch, b.w, b.h);
+        assert!(make_old_icon_live(&mut b));
+        let after = b.icon_look().unwrap();
+        assert_eq!((after.lines, after.inside), (before.lines, before.inside));
+        assert!((b.stroke.unwrap().width - (designed + 6.0)).abs() <= 0.5, "the old extra weight is kept on top of the designed one");
+        // Done once; a live icon, a plain shape and a path that is no library icon are left alone.
+        assert!(!make_old_icon_live(&mut b));
+        let mut shape = brainbend_doc::Object::new("s", "S", brainbend_doc::Kind::Rect, 0.0, 0.0, 10.0, 10.0);
+        assert!(!make_old_icon_live(&mut shape));
+        let mut odd = mk(None, Some(cream));
+        odd.kind = brainbend_doc::Kind::Path(vec![brainbend_doc::PathCmd::Move(0.0, 0.0), brainbend_doc::PathCmd::Line(1.0, 1.0), brainbend_doc::PathCmd::Close]);
+        assert!(!make_old_icon_live(&mut odd), "not a library icon: it cannot be made live");
+    }
 
     #[test]
     fn the_names_cover_the_font_and_search_finds_by_any_word() {

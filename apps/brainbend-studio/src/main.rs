@@ -1107,6 +1107,27 @@ impl App {
         Area::of(self.dock.edge_of(g))
     }
 
+    /// Tools > Update Old Icons: icons from before icons had outline and fill colors and a weight of their own become live ones
+    /// that look the same, so the Properties panel can change them like any other icon. One undo step.
+    fn update_old_icons(&mut self) {
+        let Some(p) = self.project.as_ref() else { return };
+        let count = |p: &Project| -> usize {
+            p.slides.iter().flat_map(|s| s.layers.iter()).flat_map(|l| l.objects.iter())
+                .chain(p.master.objects.iter()).chain(p.layouts.iter().flat_map(|l| l.objects.iter()))
+                .filter(|o| icons::is_old_icon(o)).count()
+        };
+        if count(p) == 0 { self.status = "No old icons: every icon here already has its own colors and weight".into(); return; }
+        self.snapshot();
+        let Some(p) = self.project.as_mut() else { return };
+        let mut each = |o: &mut Object| { icons::make_old_icon_live(o); };
+        for s in p.slides.iter_mut() { for l in s.layers.iter_mut() { l.objects.iter_mut().for_each(&mut each); } }
+        p.master.objects.iter_mut().for_each(&mut each);
+        for l in p.layouts.iter_mut() { l.objects.iter_mut().for_each(&mut each); }
+        let left = count(p);
+        self.status = if left == 0 { "Updated the old icons: they look the same and now take an outline color, a fill and a weight".into() }
+            else { format!("Updated the old icons that could be; {left} are not from the icon library and stay as they are") };
+    }
+
     /// An icon keeps the weight of its lines whatever its size (see `IconSrc`): any whose size or weight changed gets its path drawn again.
     fn refresh_icons(&mut self) {
         let Some(p) = self.project.as_mut() else { return };
@@ -11295,6 +11316,31 @@ mod tests {
         old.stroke = None;
         assert_eq!(old.icon_look().map(|l| (l.lines, l.inside)), Some((Rgba(249, 231, 159, 255), None)));
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("icons-colors.png")).unwrap(); }
+    }
+
+    #[test]
+    fn update_old_icons_makes_them_live_in_one_undo_step_and_says_when_there_are_none() {
+        let mut a = app();
+        a.file_view = false;
+        a.run_cmd(commands::Cmd::UpdateIcons);
+        assert!(a.status.starts_with("No old icons"), "{}", a.status);
+        assert!(a.undo.is_empty(), "nothing to change, nothing to undo");
+        let icon = icons::all().iter().find(|ic| ic.names[0] == "house").unwrap();
+        let (cmds, aspect) = icons::outline(icon).unwrap();
+        let mut o = Object::new("old", "house", Kind::Path(cmds.clone()), 100.0, 100.0, 200.0, 200.0 / aspect);
+        o.icon = Some(brainbend_doc::shapes::silhouette(&cmds));
+        o.fill = Some(Rgba(249, 231, 159, 255));
+        a.project.as_mut().unwrap().slides[0].layers[0].objects.push(o);
+        let before = a.project.as_ref().unwrap().slides[0].layers[0].objects.last().unwrap().icon_look().unwrap();
+        a.run_cmd(commands::Cmd::UpdateIcons);
+        let now = a.project.as_ref().unwrap().slides[0].layers[0].objects.last().unwrap().clone();
+        assert!(now.icon_src.is_some() && now.stroke.is_some() && now.fill.is_none(), "{}", a.status);
+        assert_eq!(now.icon_look().map(|l| (l.lines, l.inside)), Some((before.lines, before.inside)), "it looks the same");
+        a.run_cmd(commands::Cmd::UpdateIcons);
+        assert!(a.status.starts_with("No old icons"), "done once: {}", a.status);
+        a.undo();
+        let back = a.project.as_ref().unwrap().slides[0].layers[0].objects.last().unwrap();
+        assert!(back.icon_src.is_none() && back.stroke.is_none(), "one undo puts it back");
     }
 
     /// An SVG is accepted wherever a picture is: inserted, dropped, or chosen as the player's logo (issue #54).

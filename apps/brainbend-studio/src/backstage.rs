@@ -336,7 +336,7 @@ impl App {
                 proj.set_theme(next.named());
                 changed = true;
             }
-            crate::panel::note(ui, "New content starts from these colors. Colors already on slides do not change.");
+            crate::panel::note(ui, "New content starts from these colors. A color on a slide that is one of these follows when you change it; colors you picked by hand stay.");
             ui.add_space(crate::panel::GAP);
             if crate::panel::button(ui, "Brand Colors…", "Your project's colors, offered first in every color menu").clicked() { colors = true; }
             ui.add_space(crate::panel::GAP);
