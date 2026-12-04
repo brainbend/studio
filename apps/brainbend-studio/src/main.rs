@@ -2953,10 +2953,7 @@ impl App {
         match brainbend_publish_html::export(p, &dir) {
             Ok(()) => {
                 // A window the shape of the slide (a web lesson is a page, so a taller one), with the bar of the window itself on top.
-                let size = if p.is_web() { (1100, 860) } else {
-                    let s = p.slide(0);
-                    (1280, (1280.0 * s.height / s.width.max(1.0)).round().clamp(360.0, 1200.0) as u32 + 40)
-                };
+                let size = { let s = p.slide(0); preview::whole_window_size(p.is_web(), (s.width, s.height)) };
                 self.preview_ids = ids;
                 self.preview_fp = fingerprint;
                 self.preview_seen = fingerprint;

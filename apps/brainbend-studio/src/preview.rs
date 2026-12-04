@@ -263,6 +263,15 @@ pub const DEVICES: [(&str, &str, (u32, u32)); 4] = [("phone", "Phone", (390, 844
 /// The size of a device by its key, or `None` for the whole window (an empty or unknown key).
 pub fn device_size(key: &str) -> Option<(u32, u32)> { DEVICES.iter().find(|d| d.0 == key).map(|d| d.2) }
 
+/// The size of a Full Window preview, before the bar is added: always wider than it is tall, like a computer screen. A slide lesson follows its
+/// slides' proportions but is never taller than a laptop screen allows (the player scales the slide to fit); a web lesson is a page, which
+/// gets a wide window to be read in.
+pub fn whole_window_size(is_web: bool, slide: (f32, f32)) -> (u32, u32) {
+    if is_web { return (1280, 780); }
+    let tall = (1280.0 * slide.1 / slide.0.max(1.0)).round();
+    (1280, (tall.max(360.0) as u32 + 40).clamp(360, 780))
+}
+
 /// The size of the browser window to open: the screen of the device with the bar and the window's own edges around it, kept to what a screen
 /// holds (the frame then scales to fit), or `whole` (with the bar added on top) when there is no device.
 pub fn window_size(whole: (u32, u32), device: &str) -> (u32, u32) {
@@ -893,5 +902,51 @@ mod tests {
         if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
         let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_whole_window_preview_is_always_wider_than_it_is_tall() {
+        for (name, web, slide) in [("16:9 slides", false, (1920.0, 1080.0)), ("4:3 slides", false, (1024.0, 768.0)), ("square slides", false, (1000.0, 1000.0)), ("portrait slides", false, (1080.0, 1920.0)), ("a web lesson", true, (1920.0, 1080.0)), ("no size", false, (0.0, 0.0))] {
+            let (w, h) = whole_window_size(web, slide);
+            let (bar_w, bar_h) = window_size((w, h), "");
+            assert!(w > h && bar_w > bar_h, "{name}: {w} x {h} (with the bar {bar_w} x {bar_h})");
+            assert!(bar_h <= 830, "{name}: it fits a laptop screen ({bar_h} tall)");
+        }
+        assert_eq!(whole_window_size(false, (1920.0, 1080.0)), (1280, 760), "16:9 slides keep their shape");
+    }
+
+    /// Opens a real Full Window preview of a web lesson and reads back the size the browser gave the window (from its profile, written when it closes).
+    #[test]
+    #[ignore = "opens a browser window"]
+    fn a_real_full_window_preview_opens_wider_than_it_is_tall() {
+        let _turn = ONE_WINDOW_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("bb-preview-size-{}", std::process::id()));
+        let mut p = brainbend_doc::Project::new_web_lesson("Size check", brainbend_doc::ProjectKind::WebLesson);
+        p.sanitize();
+        brainbend_publish_html::export(&p, &dir).unwrap();
+        let profile = std::env::temp_dir().join("brainbend-preview-profile");
+        let _ = std::fs::remove_dir_all(&profile);
+        let size = whole_window_size(true, (1920.0, 1080.0));
+        eprintln!("{}", show(&dir, size, "", true, ""));
+        let mut up = false;
+        for _ in 0..60 { if window_open() { up = true; break; } std::thread::sleep(std::time::Duration::from_millis(500)); }
+        assert!(up);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
+        let _ = std::process::Command::new("pkill").args(["-TERM", "-f", "brainbend-preview-profile"]).status();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let prefs = std::fs::read_to_string(profile.join("Default/Preferences")).unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_str(&prefs).unwrap_or_default();
+        let mut found = vec![];
+        fn walk(v: &serde_json::Value, found: &mut Vec<(i64, i64)>) {
+            if let Some(o) = v.as_object() {
+                if let (Some(l), Some(r), Some(t), Some(b)) = (o.get("left"), o.get("right"), o.get("top"), o.get("bottom")) { found.push((r.as_i64().unwrap_or(0) - l.as_i64().unwrap_or(0), b.as_i64().unwrap_or(0) - t.as_i64().unwrap_or(0))); }
+                for x in o.values() { walk(x, found); }
+            }
+        }
+        walk(&v["browser"]["app_window_placement"], &mut found);
+        eprintln!("asked for {size:?} + bar; the browser gave {found:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(found.iter().any(|(w, h)| w > h), "no recorded window is wider than tall: {found:?}");
     }
 }
