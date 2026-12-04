@@ -144,7 +144,7 @@ impl App {
             None => { let r = brainbend_publish_html::fonts_report(p); ctx.data_mut(|d| d.insert_temp(fonts_id, r.clone())); r }
         };
         let completion = crate::backstage::completion_summary(p);
-        let (mut go, mut cancel) = (false, false);
+        let mut go = false;
         ui.heading("Publish");
         ui.add_space(8.0);
         ui.separator();
@@ -295,14 +295,13 @@ impl App {
             let publish = egui::Button::new(egui::RichText::new("Publish").strong().color(on_primary(ui))).fill(primary(ui)).corner_radius(RIBBON_RADIUS as u8).min_size(egui::vec2(120.0, 34.0));
             let enabled = page.available();
             if ui.add_enabled(enabled, publish).on_disabled_hover_text("Coming soon").clicked() { go = true; }
-            if !page_mode && ui.add(egui::Button::new("Cancel").corner_radius(RIBBON_RADIUS as u8).min_size(egui::vec2(100.0, 34.0))).clicked() { cancel = true; }
         });
         self.publish_page = page;
         self.publish_lms = lms;
         self.handout = handout;
         self.handout_range = range;
         self.video_options = video;
-        PublishOutcome { go: go && page.available(), cancel, page, lms, fonts_id }
+        PublishOutcome { go: go && page.available(), page, lms, fonts_id }
     }
 
     /// What the page decided: publish to the destination (when the button was pressed).
@@ -338,10 +337,10 @@ impl App {
     }
 }
 
-struct PublishOutcome { go: bool, cancel: bool, page: PublishPage, lms: Lms, fonts_id: egui::Id }
+struct PublishOutcome { go: bool, page: PublishPage, lms: Lms, fonts_id: egui::Id }
 
 impl Default for PublishOutcome {
-    fn default() -> Self { PublishOutcome { go: false, cancel: false, page: PublishPage::default(), lms: Lms::Scorm12, fonts_id: egui::Id::new("publish-fonts-report") } }
+    fn default() -> Self { PublishOutcome { go: false, page: PublishPage::default(), lms: Lms::Scorm12, fonts_id: egui::Id::new("publish-fonts-report") } }
 }
 
 /// One destination in the list: its icon and name, with a Coming soon tag when it cannot be used yet.

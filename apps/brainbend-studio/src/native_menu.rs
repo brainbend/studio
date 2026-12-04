@@ -95,7 +95,7 @@ impl NativeMenu {
 
         // The app's own menu: About, Settings, the system's lines, Quit.
         let app = Submenu::new("BrainBend Studio", true);
-        let mut add = |parent: &Submenu, action: Action, label: String, accel: Option<Accelerator>, entries: &mut Vec<Entry>, ids: &mut HashMap<MenuId, Action>| {
+        let add = |parent: &Submenu, action: Action, label: String, accel: Option<Accelerator>, entries: &mut Vec<Entry>, ids: &mut HashMap<MenuId, Action>| {
             let (item, id) = match action {
                 Action::Cmd(c) if is_switch(c) => { let it = CheckMenuItem::new(label, true, false, accel); let id = it.id().clone(); let _ = parent.append(&it); (Native::Switch(it), id) }
                 _ => { let it = MenuItem::new(label, true, accel); let id = it.id().clone(); let _ = parent.append(&it); (Native::Plain(it), id) }

@@ -237,6 +237,7 @@ mod tests {
         let html = String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap();
         assert!(html.contains("Make this red please"), "the words are there");
         assert!(html.contains("\"color\":[200,30,30,255]"), "and the color of the chosen word, for the page to draw");
+    }
 
     #[test]
     fn headings_statements_quotes_and_captions_publish_their_formatting_and_old_plain_strings_stay_plain() {
@@ -262,6 +263,5 @@ mod tests {
         match old { BlockKind::Heading { text, .. } => assert_eq!((text.text.as_str(), text.runs.is_none()), ("2*3*4 and **x**", true)), _ => unreachable!() }
         let old: BlockKind = serde_json::from_str(r#"{"Image":{"asset":null,"alt":"","caption":"A *star*","width":"Full","decorative":false}}"#).unwrap();
         match old { BlockKind::Image { caption, .. } => assert_eq!(caption.text, "A *star*"), _ => unreachable!() }
-    }
     }
 }

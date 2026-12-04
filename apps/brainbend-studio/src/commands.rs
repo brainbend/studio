@@ -88,12 +88,14 @@ pub(crate) fn menus() -> Vec<(&'static str, Vec<Item>)> {
 }
 
 /// The Edit menu, in order (a gap between the groups goes after Redo, Delete and SelectAll).
+#[cfg(test)]
 pub(crate) const EDIT: [Cmd; 9] = [Cmd::Undo, Cmd::Redo, Cmd::Cut, Cmd::Copy, Cmd::Paste, Cmd::Delete, Cmd::Duplicate, Cmd::SelectAll, Cmd::Find];
 
 /// The panels the Window menu switches on and off, in the order they sit on screen.
 pub(crate) const PANELS: [usize; 8] = [crate::P_SLIDES, 0, crate::P_TRIGGERS, 2, crate::P_TIMELINE, crate::P_NOTES, crate::P_STATES, dock::LAYERS];
 
 /// The Window menu: a switch for each panel, then the layouts.
+#[cfg(test)]
 pub(crate) fn window() -> Vec<Cmd> {
     PANELS.iter().map(|&g| Cmd::TogglePanel(g)).chain(dock::Preset::ALL.iter().map(|&p| Cmd::Preset(p))).collect()
 }

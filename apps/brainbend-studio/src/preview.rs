@@ -61,6 +61,7 @@ pub fn parse_macos_handler(json: &str) -> Option<String> {
 }
 
 /// A browser by the name of the program Windows registers for web addresses.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))] // read on Windows; its rules are tested everywhere
 pub fn browser_for_progid(id: &str) -> Option<(&'static str, Family, &'static [&'static str])> {
     let id = id.to_ascii_lowercase();
     const CHROME: &[&str] = &["Google\\Chrome\\Application\\chrome.exe"];
@@ -79,11 +80,13 @@ pub fn browser_for_progid(id: &str) -> Option<(&'static str, Family, &'static [&
 }
 
 /// The program id in the output of `reg query ... /v ProgId`.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))] // read on Windows; its rules are tested everywhere
 pub fn parse_reg_progid(out: &str) -> Option<String> {
     out.lines().find(|l| l.contains("ProgId")).and_then(|l| l.split_whitespace().last()).map(String::from)
 }
 
 /// A browser by its desktop file name on Linux: its name and the programs that start it, in the order to try them.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))] // read on Linux; its rules are tested everywhere
 pub fn browser_for_desktop(file: &str) -> Option<(&'static str, Family, &'static [&'static str])> {
     let f = file.trim().trim_end_matches(".desktop").to_ascii_lowercase();
     Some(match f.as_str() {
@@ -99,6 +102,7 @@ pub fn browser_for_desktop(file: &str) -> Option<(&'static str, Family, &'static
 }
 
 /// Whether `program` can be run from the places programs are looked for.
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))] // read on Linux; its rules are tested everywhere
 fn on_path(program: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
     std::env::split_paths(&paths).map(|d| d.join(program)).find(|p| p.is_file())
@@ -377,7 +381,8 @@ pub struct Server {
     pub port: u16,
     version: Arc<AtomicU64>,
     seen: Arc<AtomicU64>,
-    /// How many times the lesson's page has been asked for (a reload is one more).
+    /// How many times the lesson's page has been asked for (a reload is one more); the tests read it.
+    #[cfg_attr(not(test), allow(dead_code))]
     loads: Arc<AtomicU64>,
     /// The browser and window kind it was opened with: a different choice needs a window of its own.
     launch: Mutex<(String, bool, String)>,
@@ -481,6 +486,7 @@ impl Server {
         Ok(Server { server, dir, token, port, version, seen, loads, launch: Mutex::new((String::new(), true, String::new())) })
     }
 
+    #[cfg(test)]
     pub fn url(&self) -> String { format!("http://127.0.0.1:{}/{}/index.html", self.port, self.token) }
 
     /// The address to open: the page with the device bar, holding the lesson in a frame of the device's size (or filling the window for no device).
@@ -496,6 +502,7 @@ impl Server {
     pub fn window_open(&self) -> bool { now_ms().saturating_sub(self.seen.load(Ordering::SeqCst)) < ALIVE_MS }
 
     /// The folder being served now.
+    #[cfg(test)]
     pub fn dir(&self) -> PathBuf { self.dir.lock().unwrap_or_else(|e| e.into_inner()).clone() }
 
     /// Serves a new folder from now on (a lesson written whole beside the old one, so a page never reads half of each).
@@ -503,6 +510,7 @@ impl Server {
 
     pub fn stop(&self) { self.server.unblock(); }
 
+    #[cfg(test)]
     pub fn page_loads(&self) -> u64 { self.loads.load(Ordering::SeqCst) }
 }
 

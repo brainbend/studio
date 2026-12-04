@@ -44,6 +44,6 @@ pub(crate) fn place_buttons(frame: &eframe::Frame, inset: f64, bar_height: f64) 
         // The holder sits at the top of the window; its own origin is at its bottom left.
         let want = NSPoint::new(inset + offsets[i], holder_h - bar_height / 2.0 - size.height / 2.0);
         let now = button.frame().origin;
-        if (now.x - want.x).abs() > 0.5 || (now.y - want.y).abs() > 0.5 { unsafe { button.setFrameOrigin(want) }; }
+        if (now.x - want.x).abs() > 0.5 || (now.y - want.y).abs() > 0.5 { button.setFrameOrigin(want); }
     }
 }

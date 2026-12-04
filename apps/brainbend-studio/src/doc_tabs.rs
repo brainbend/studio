@@ -378,12 +378,7 @@ pub(crate) fn tab_chip(ui: &mut egui::Ui, icon: Option<char>, label: &str, activ
     tab_chip_ex(ui, icon, label, active, closable, width, if closable { 12.5 } else { 11.5 }, true)
 }
 
-/// `panel_tabs` for tabs that carry their own number, so a panel can leave some out and keep the numbers of the rest.
-pub(super) fn panel_tabs_of(ui: &mut egui::Ui, tabs: &[(usize, String)], current: &mut usize) -> bool {
-    panel_tabs_inner(ui, tabs, current, None).0
-}
-
-/// `panel_tabs_of` with tabs that can be dragged to a new place. Also returns the move made, as (place it was, place it goes to).
+/// `panel_tabs` for tabs that carry their own number, with tabs that can be dragged to a new place. Also returns the move made, as (place it was, place it goes to).
 pub(super) fn panel_tabs_movable(ui: &mut egui::Ui, tabs: &[(usize, String)], current: &mut usize, salt: &str) -> Option<(usize, usize)> {
     panel_tabs_inner(ui, tabs, current, Some(salt)).1
 }

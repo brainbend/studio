@@ -384,24 +384,6 @@ impl App {
     }
 }
 
-/// The common font sizes Grow and Shrink step through, as in Office.
-const SIZE_STEPS: [f32; 19] = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0, 48.0, 60.0, 72.0, 96.0, 120.0];
-
-/// The next size up or down from `cur` (stays put at either end).
-pub(super) fn step_size(cur: f32, up: bool) -> f32 {
-    if up { SIZE_STEPS.iter().copied().find(|s| *s > cur + 0.01).unwrap_or(cur) }
-    else { SIZE_STEPS.iter().rev().copied().find(|s| *s < cur - 0.01).unwrap_or(cur) }
-}
-
-/// A large "A" with a small arrow: Grow font (up) or Shrink font (down).
-fn grow_job(ui: &egui::Ui, up: bool) -> egui::text::LayoutJob {
-    let col = text_col(ui);
-    let mut job = egui::text::LayoutJob::default();
-    job.append("A", 0.0, egui::text::TextFormat { font_id: egui::FontId::proportional(if up { 14.0 } else { 11.0 }), color: col, ..Default::default() });
-    job.append(&(if up { ARROW_UP } else { ARROW_DOWN }).to_string(), 0.0, egui::text::TextFormat { font_id: egui::FontId::new(8.0, icons()), color: col, ..Default::default() });
-    job
-}
-
 /// An icon and a word in the menu's own color, for a row of a dropdown.
 /// The heading icons are drawn as the letters "H2" in the page's own narrow type, not as the icon font's wide H.
 pub(crate) fn is_heading_icon(c: char) -> bool { matches!(c, TEXT_H | TEXT_H_ONE | TEXT_H_TWO | TEXT_H_THREE | TEXT_H_FOUR) }
@@ -454,14 +436,6 @@ fn icon_popup(ui: &mut egui::Ui, icon: char, tip: &str, close: egui::PopupCloseB
     let resp = icon_button(ui, icon, false, tip);
     egui::Popup::from_toggle_button_response(&resp).close_behavior(close).show(content);
     resp
-}
-
-/// A small text button as compact as the icon ones (22px square minimum).
-fn compact_text_button(ui: &mut egui::Ui, job: egui::text::LayoutJob, tip: &str) -> egui::Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(1.0, 1.0);
-        ui.add(egui::Button::new(job).min_size(egui::vec2(22.0, 22.0)))
-    }).inner.on_hover_text(tip)
 }
 
 /// A down chevron: two strokes, drawn rather than typeset so it stays crisp and the same at every size.
@@ -559,10 +533,6 @@ fn tab_shape(hang: bool) -> (egui::CornerRadius, f32) {
     if hang { (egui::CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, 3.0) } else { (egui::CornerRadius::same(6), 0.0) }
 }
 
-fn title_icon(ui: &mut egui::Ui, icon: char, tip: &str) -> egui::Response {
-    ui.add(egui::Button::new(icon_text(icon, 17.0).color(tint(icon))).min_size(egui::vec2(24.0, 24.0))).on_hover_text(tip)
-}
-
 /// Space small-control rows so two (or one) of them sit centred in the ribbon height.
 fn rows(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.y = 6.0;
@@ -615,10 +585,6 @@ pub(super) fn color_menu(ui: &mut egui::Ui, icon: char, tip: &str, cur: &mut Opt
     changed
 }
 
-/// A color square that opens the same choices as the ribbon's color buttons: the project's colors first. For settings
-/// outside the ribbon (a slider's colors, the player's accent).
-pub(super) fn color_swatch(ui: &mut egui::Ui, c: &mut Rgba) -> bool { color_swatch_sized(ui, c, egui::vec2(28.0, 20.0)).0 }
-
 /// The same, `size` big; also hands back the swatch's response (for a tool tip).
 pub(super) fn color_swatch_sized(ui: &mut egui::Ui, c: &mut Rgba, size: egui::Vec2) -> (bool, egui::Response) {
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -654,7 +620,7 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
     use egui::ecolor::Hsva;
     // Menus use the usual width; a window can ask for more.
     let w_id = egui::Id::new("color-entry-width");
-    let W: f32 = ui.ctx().data(|d| d.get_temp(w_id)).unwrap_or(232.0);
+    let width: f32 = ui.ctx().data(|d| d.get_temp(w_id)).unwrap_or(232.0);
     let mut changed = false;
     // Hue and shade are kept between frames: a grey or black has no hue of its own to come back to.
     let state_id = ui.id().with("hsv");
@@ -665,7 +631,7 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
     let mut moved = false;
 
     // The shade square: white to the hue across, to black down.
-    let (sq, sq_resp) = ui.allocate_exact_size(egui::vec2(W, 132.0), egui::Sense::click_and_drag());
+    let (sq, sq_resp) = ui.allocate_exact_size(egui::vec2(width, 132.0), egui::Sense::click_and_drag());
     {
         let hue = Hsva::new(hsv.h, 1.0, 1.0, 1.0);
         let hue = egui::Color32::from_rgb(hue.to_srgb()[0], hue.to_srgb()[1], hue.to_srgb()[2]);
@@ -693,7 +659,7 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
 
     // The hue bar.
     ui.add_space(4.0);
-    let (bar, bar_resp) = ui.allocate_exact_size(egui::vec2(W, 14.0), egui::Sense::click_and_drag());
+    let (bar, bar_resp) = ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::click_and_drag());
     {
         let mut mesh = egui::epaint::Mesh::default();
         for i in 0..=6u32 {
@@ -729,7 +695,7 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
     // The color, and how to say it: a hex code, or red, green and blue. These rows are exactly as wide as the picture above them.
     ui.add_space(6.0);
     ui.scope(|ui| {
-    ui.set_width(W);
+    ui.set_width(width);
     let rgb_id = ui.id().with("rgb-mode");
     let mut rgb_mode: bool = ui.data(|d| d.get_temp(rgb_id)).unwrap_or(false);
     ui.horizontal(|ui| {
@@ -1211,6 +1177,7 @@ fn insert_sections(layouts: bool) -> [(&'static str, Vec<InsertEntry>); 3] {
 
 
 /// Every entry of the insert bar, in order, as its name and icon (`layouts`: in the Layout Builder).
+#[cfg(test)]
 pub(crate) fn insert_labels(layouts: bool) -> Vec<(&'static str, char)> {
     insert_sections(layouts).into_iter().flat_map(|(_, e)| e).map(|e| (e.label(), e.icon())).collect()
 }

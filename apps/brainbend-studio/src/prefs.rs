@@ -46,8 +46,4 @@ impl Panels {
         let on = |k: &str| get_bool(k).unwrap_or(true);
         Panels { properties: on("show_properties"), timeline: on("show_timeline"), notes: on("show_notes"), states: on("show_states"), triggers: on("show_triggers"), ai: on("show_ai"), layers: on("show_layers"), slides: on("show_slides"), project: on("show_project") }
     }
-    /// The first of the bottom panel's tabs (0 Timeline, 1 Slide Notes, 2 States) that shows, or `None` when all are hidden.
-    pub fn bottom_tabs(&self) -> Vec<usize> { [(0, self.timeline), (1, self.notes), (2, self.states)].into_iter().filter(|t| t.1).map(|t| t.0).collect() }
-    /// The side panel's tabs (0 Properties, 1 Triggers, 2 AI) that show.
-    pub fn side_tabs(&self) -> Vec<usize> { [(0, self.properties), (1, self.triggers), (2, self.ai)].into_iter().filter(|t| t.1).map(|t| t.0).collect() }
 }

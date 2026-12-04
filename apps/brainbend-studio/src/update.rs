@@ -259,8 +259,6 @@ fn fetch(url: &str, max: u64, progress: Option<&Progress>, allow_any: bool) -> R
 
 fn home_dir() -> Option<PathBuf> { std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from) }
 
-fn settings_path() -> Option<PathBuf> { Some(home_dir()?.join(".brainbend-studio").join("settings.json")) }
-
 /// Where downloads are unpacked: inside the user's own folder, so no other account can plant files there.
 fn update_dir() -> Option<PathBuf> { Some(home_dir()?.join(".brainbend-studio").join("update")) }
 

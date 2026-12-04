@@ -189,16 +189,14 @@ impl RichBuf {
         }
         if let Attr::Indent(d) = attr {
             // Whole paragraphs: every paragraph the range touches.
-            let (mut first, mut last) = (0usize, 0usize);
             let mut para = 0usize;
             let mut marks = vec![];
-            for (i, (c, _)) in chars.iter().enumerate() {
+            for (c, _) in chars.iter() {
                 marks.push(para);
                 if *c == '\n' { para += 1; }
-                let _ = i;
             }
-            first = marks[start];
-            last = marks[end - 1];
+            let first = marks[start];
+            let last = marks[end - 1];
             for (i, (_, f)) in chars.iter_mut().enumerate() {
                 if marks[i] >= first && marks[i] <= last { f.indent = (f.indent as i16 + *d as i16).clamp(0, 8) as u8; }
             }

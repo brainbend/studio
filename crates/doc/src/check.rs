@@ -479,7 +479,7 @@ mod tests {
     #[test]
     fn web_objects_need_a_safe_address_and_a_title() {
         let mut p = project();
-        let mut web = |url: &str, alt: &str| { let mut o = Object::new("w", "Page", Kind::Web(WebObject { url: url.into(), scroll: true }), 0.0, 0.0, 100.0, 100.0); o.alt = alt.into(); o };
+        let web = |url: &str, alt: &str| { let mut o = Object::new("w", "Page", Kind::Web(WebObject { url: url.into(), scroll: true }), 0.0, 0.0, 100.0, 100.0); o.alt = alt.into(); o };
         p.slides[0].layers[0].objects = vec![web("", "A page")];
         assert!(msgs(&p).iter().any(|m| m.contains("has no web address")));
         p.slides[0].layers[0].objects = vec![web("javascript:alert(1)", "A page")];

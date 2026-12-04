@@ -576,7 +576,7 @@ impl App {
 
         // The picture.
         let mut finish: Option<Vec<(f32, f32)>> = None;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_rgb(176, 184, 192))).show_inside(root, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_rgb(176, 184, 192))).show(root, |ui| {
             let avail = ui.available_rect_before_wrap().shrink(24.0);
             let size = if avail.width() / avail.height().max(1.0) > aspect { egui::vec2(avail.height() * aspect, avail.height()) } else { egui::vec2(avail.width(), avail.width() / aspect) };
             let cv = egui::Rect::from_center_size(avail.center(), size.max(egui::vec2(64.0, 36.0)));

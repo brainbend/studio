@@ -359,9 +359,6 @@ impl App {
         self.assistant.poll();
     }
 
-    /// The provider list.
-    pub(super) fn provider_picker(&mut self, ui: &mut egui::Ui) { self.provider_picker_w(ui, None) }
-
     /// The provider list, as a drop-down of the given width (the shared panel one) or the usual one.
     pub(super) fn provider_picker_w(&mut self, ui: &mut egui::Ui, width: Option<f32>) {
         let provider = self.assistant.settings.provider;
@@ -378,9 +375,6 @@ impl App {
         });
         if chosen != provider { self.assistant.switch_provider(chosen); }
     }
-
-    /// The list of the provider's models.
-    pub(super) fn model_picker(&mut self, ui: &mut egui::Ui) { self.model_picker_w(ui, None) }
 
     /// The provider's models, as a drop-down of the given width (the shared panel one) or the usual one.
     pub(super) fn model_picker_w(&mut self, ui: &mut egui::Ui, width: Option<f32>) {

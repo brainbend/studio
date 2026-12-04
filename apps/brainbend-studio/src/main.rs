@@ -1136,6 +1136,7 @@ impl App {
     }
 
     /// Back to the layout the app starts with: the tabs where they began, and the tools in windows.
+    #[cfg(test)]
     fn reset_layout(&mut self) { self.apply_preset(dock::Preset::Standard); }
 
     /// Lay the panels out the way a preset says, with every tool a window again.
@@ -1192,8 +1193,10 @@ impl App {
         self.dock.lanes(edge).iter().flat_map(|l| l.groups.iter()).flat_map(|g| g.tabs.iter().copied()).filter(|g| self.tab_visible(*g)).collect()
     }
 
+    #[cfg(test)]
     fn side_tab_ids(&self) -> Vec<usize> { self.tabs_in(Area::Side) }
 
+    #[cfg(test)]
     fn bottom_tab_ids(&self) -> Vec<usize> { self.tabs_in(Area::Bottom) }
 
     /// The names on the tabs, with the number of triggers on the one for Triggers and a dot on AI while a tool is connected.
@@ -1393,6 +1396,7 @@ impl App {
     fn is_web_lesson(&self) -> bool { self.project.as_ref().is_some_and(|p| p.is_web()) }
 
     /// The tools that are open and docked in the side panel, in the order they were docked.
+    #[cfg(test)]
     fn docked_open(&self) -> Vec<Tool> { self.docked.iter().copied().filter(|t| self.tool_open(*t) && self.can_dock_here() && self.area_of(TOOL_TAB + t.index()) == Area::Side).collect() }
 
     fn show_tool(&mut self, ctx: &egui::Context, t: Tool, ui: &mut egui::Ui) {
@@ -1718,7 +1722,7 @@ impl App {
                 let mut want_asset: Option<AssetWant> = None;
                 let mut want_bg_picture = false;
                 let number_vars: Vec<(String, String)> = proj.variables.iter().filter(|v| !v.built_in && matches!(v.initial, Value::Num(_))).map(|v| (v.id.clone(), v.name.clone())).collect();
-                let mut delete_layer = None;
+                let delete_layer = None;
                 let mut show_master_set: Option<(String, bool)> = None;
                 // The slide's own bars, the layer's and an object's are separate lists: each remembers which bar of it is open.
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), if layer_idx > 0 { 2u8 } else { 1u8 }));
@@ -2362,7 +2366,7 @@ pub(crate) fn os_window_inner(ctx: &egui::Context, key: &str, title: &str, size:
         else {
             // No space above the tabs: they are the top of the window. Without tabs it is an ordinary window.
             let frame = if closer { egui::Frame::central_panel(&ui.ctx().global_style()) } else { egui::Frame::central_panel(&ui.ctx().global_style()).inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 8 }) };
-            egui::CentralPanel::default().frame(frame).show_inside(ui, |ui| {
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 c(ui)
             });
         }
@@ -4848,7 +4852,6 @@ impl App {
             ui.data_mut(|d| d.insert_temp(frozen_id, total));
         }
         let layer_name = layer.name.clone();
-        let timed_layer = layer.duration_ms.is_some();
 
         let mut len_edit: Option<Option<u32>> = None;
         let mut len_snap = false;
@@ -8004,16 +8007,6 @@ fn font_family(name: &str) -> egui::FontFamily {
     font_store::family(name)
 }
 
-/// Brand accent + softer geometry. Applied to both light and dark themes.
-/// A small section heading for the side panel: quiet capitals with a thin rule above, instead of a large heading.
-fn section_label(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(4.0);
-    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(r, 0.0, ui.visuals().text_color().gamma_multiply(0.15));
-    ui.add_space(2.0);
-    ui.label(egui::RichText::new(text.to_uppercase()).size(10.5).strong().color(ui.visuals().text_color().gamma_multiply(0.6)));
-}
-
 /// A file as the status bar names it: just its name, never a path with `..` in it.
 fn file_label(path: &std::path::Path) -> String {
     path.file_name().and_then(|n| n.to_str()).map(str::to_string).unwrap_or_else(|| path.display().to_string())
@@ -9755,7 +9748,7 @@ mod tests {
             })
         };
         let bearer = Some(format!("Bearer {token}"));
-        let mut ask = |h: &mut egui_kittest::Harness<'static, App>, auth: Option<String>, body: serde_json::Value| -> (u16, serde_json::Value) {
+        let ask = |h: &mut egui_kittest::Harness<'static, App>, auth: Option<String>, body: serde_json::Value| -> (u16, serde_json::Value) {
             let t = call(auth, body);
             let mut waited = 0;
             while !t.is_finished() && waited < 2000 { h.step(); std::thread::sleep(std::time::Duration::from_millis(5)); waited += 1; }
@@ -10419,7 +10412,7 @@ mod tests {
             shot(&mut h, "5b-multi-selected.png");
             h.state_mut().view.multi.clear();
         }
-        for (tab, name) in [(0usize, "5b2-ribbon-file.png"), (2, "5c-ribbon-insert.png"), (3, "5d-ribbon-slides.png"), (4, "5e-ribbon-design.png"), (5, "5g-ribbon-animations.png")] {
+        for (_tab, name) in [(0usize, "5b2-ribbon-file.png"), (2, "5c-ribbon-insert.png"), (3, "5d-ribbon-slides.png"), (4, "5e-ribbon-design.png"), (5, "5g-ribbon-animations.png")] {
             shot(&mut h, name);
         }
         h.state_mut().add_layer();
@@ -11540,15 +11533,6 @@ mod tests {
     }
 
     #[test]
-    fn grow_and_shrink_step_through_the_common_sizes() {
-        assert_eq!(ribbon::step_size(40.0, true), 48.0);
-        assert_eq!(ribbon::step_size(40.0, false), 36.0);
-        assert_eq!(ribbon::step_size(13.0, true), 14.0);
-        assert_eq!(ribbon::step_size(120.0, true), 120.0);
-        assert_eq!(ribbon::step_size(8.0, false), 8.0);
-    }
-
-    #[test]
     fn gui_deleting_the_last_slide_with_tabs_open_does_not_crash() {
         let mut a = App::default();
         a.new_project();
@@ -12416,7 +12400,7 @@ mod tests {
         assert_eq!(runs.iter().map(|x| (x.text.as_str(), x.bold)).collect::<Vec<_>>(), [("Make ", None), ("this", Some(true)), (" bold please", None)], "only the chosen word is bold");
         // The panel reads the same formatting back.
         let state = crate::lesson_view::text_state(&ctx, &bid).expect("the panel is told what is chosen");
-        assert!(state.fmts.iter().all(|f| f.bold == Some(true)) && state.fmts.len() == 4 && !state.whole);
+        assert!(state.fmts.iter().all(|f| f.bold == Some(true)) && state.fmts.len() == 4);
         // With nothing chosen a change covers all of the text; a list marks every paragraph.
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-text-sel"), None::<(egui::Id, usize, usize)>));
         crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::List(brainbend_doc::ListStyle::Bullet));
@@ -15301,7 +15285,7 @@ mod tests {
         assert!(a.in_master_view());
         assert!(!a.cmd_enabled(Cmd::LayoutBuilder), "already in it");
         // With no project open, the project's tools are off, and the app's own are on.
-        let mut b = App::default();
+        let b = App::default();
         assert!(!b.cmd_enabled(Cmd::Tool(Tool::Variables)) && !b.cmd_enabled(Cmd::LayoutBuilder) && !b.cmd_enabled(Cmd::SlideSize(1280, 720)));
         assert!(b.cmd_enabled(Cmd::Settings) && b.cmd_enabled(Cmd::Open));
         assert_eq!(Cmd::Tool(Tool::Check).shortcut().as_deref(), Some("F7"));
@@ -16288,7 +16272,7 @@ mod tests {
     /// The main window coming to the front, with no click in it, is the active editor again (issue #74).
     #[test]
     fn gui_the_main_window_gaining_the_focus_becomes_the_active_editor() {
-        let mut a = app();
+        let a = app();
         let mut h = harness(a);
         h.run_steps(3);
         let focus = |h: &mut egui_kittest::Harness<'_, App>, on: bool| {
@@ -17395,7 +17379,7 @@ mod tests {
         h.run_steps(4);
         // The only bar runs the whole (automatic) timeline; find its right end from where the row is drawn.
         let img = h.render().expect("renderer");
-        let (w, hgt) = (img.width() as f32, img.height() as f32);
+        let (_w, hgt) = (img.width() as f32, img.height() as f32);
         let mut best: Option<(f32, f32)> = None;
         // (Not the status bar at the very bottom, whose switch is a similar grey.)
         for y in (hgt * 0.7) as u32..(hgt - 60.0) as u32 {

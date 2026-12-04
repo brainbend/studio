@@ -121,6 +121,7 @@ fn rect_path(x: f32, y: f32, w: f32, h: f32) -> Option<krilla::geom::Path> {
 
 /// Draws text, a line at a time, down from `y`. Returns where the next line would start.
 struct Writer<'a, 'b> { s: &'a mut Surface<'b>, fonts: &'a Fonts, /// Every line of text drawn, for the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     drawn: Vec<String> }
 
 impl Writer<'_, '_> {

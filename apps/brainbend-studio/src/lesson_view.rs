@@ -1386,7 +1386,6 @@ pub(crate) enum TextAction {
 pub(crate) struct TextState {
     pub block: String,
     pub fmts: Vec<brainbend_doc::Fmt>,
-    pub whole: bool,
     pub list: brainbend_doc::ListStyle,
     /// The style of the text itself (a heading is bold, a quotation italic), which a word is unless the author says otherwise.
     pub bold: bool,
@@ -1528,7 +1527,7 @@ fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, rich: &mut Ri
         let sel = chosen(ctx, n);
         let (x, y) = sel.unwrap_or((0, n));
         let fmts: Vec<brainbend_doc::Fmt> = rich.char_fmts().into_iter().enumerate().filter(|(i, _)| *i >= x && *i < y).map(|(_, (_, f))| f).collect();
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(TEXT_STATE), TextState { block: block.clone(), fmts, whole: sel.is_none(), list: rich.list_style(), bold: t.bold, italic: t.italic, size: t.size, lists: t.lists }));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(TEXT_STATE), TextState { block: block.clone(), fmts, list: rich.list_style(), bold: t.bold, italic: t.italic, size: t.size, lists: t.lists }));
     }
 }
 
@@ -1773,14 +1772,14 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
             });
             sec(ui, "access", "Accessibility", false, |ui| { changed |= single(ui, "Alt Text", "Describe the picture", alt); });
         }
-        BlockKind::Video { asset, captions, caption } => {
+        BlockKind::Video { asset, captions, caption: _ } => {
             sec(ui, "picture", "Video", true, |ui| { if asset_row(ui, "Video", asset.as_deref(), names, want, LessonAsset::Video, "Choose Video…", true) { *asset = None; changed = true; } });
             text_format_panel(ui, id);
             sec(ui, "access", "Accessibility", false, |ui| {
                 if asset_row(ui, "Captions", captions.as_deref(), names, want, LessonAsset::Captions, "Choose Captions (.vtt)…", true) { *captions = None; changed = true; }
             });
         }
-        BlockKind::Audio { asset, caption } => {
+        BlockKind::Audio { asset, caption: _ } => {
             sec(ui, "picture", "Audio", true, |ui| { if asset_row(ui, "Audio", asset.as_deref(), names, want, LessonAsset::Audio, "Choose Audio…", true) { *asset = None; changed = true; } });
             text_format_panel(ui, id);
         }

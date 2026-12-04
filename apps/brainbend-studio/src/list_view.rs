@@ -89,8 +89,6 @@ pub(crate) struct RowSpec<'a> {
 /// What happened to a row.
 pub(crate) struct RowOut {
     pub resp: egui::Response,
-    /// The little arrow of a heading was pressed.
-    pub caret_clicked: bool,
 }
 
 /// One row, in the mode given. `thumb` paints the thumbnail of Large mode inside the rectangle it is given.
@@ -107,14 +105,12 @@ pub(crate) fn row(ui: &mut egui::Ui, mode: ListMode, spec: &RowSpec, thumb: &mut
     let fg = if spec.selected { egui::Color32::WHITE } else { ui.visuals().text_color() };
     let weak = if spec.selected { egui::Color32::from_white_alpha(200) } else { ui.visuals().weak_text_color() };
     let mut x = rect.left() + 6.0 + spec.depth as f32 * 14.0;
-    let mut caret_clicked = false;
     if let Some(open) = spec.caret {
         let c = egui::Rect::from_min_size(egui::pos2(x - 2.0, rect.top()), egui::vec2(16.0, h));
         // (drawn, not written: the fonts here have no triangle)
         let m = c.center();
         let tri = if open { vec![m + egui::vec2(-4.0, -2.5), m + egui::vec2(4.0, -2.5), m + egui::vec2(0.0, 3.0)] } else { vec![m + egui::vec2(-2.5, -4.0), m + egui::vec2(-2.5, 4.0), m + egui::vec2(3.0, 0.0)] };
         painter.add(egui::Shape::convex_polygon(tri, fg, egui::Stroke::NONE));
-        if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| c.contains(p)) { caret_clicked = true; }
         x += 16.0;
     }
     let title = match &spec.number { Some(n) => format!("{n}  {}", spec.title), None => spec.title.to_string() };
@@ -155,7 +151,7 @@ pub(crate) fn row(ui: &mut egui::Ui, mode: ListMode, spec: &RowSpec, thumb: &mut
             }
         }
     }
-    RowOut { resp, caret_clicked }
+    RowOut { resp }
 }
 
 /// One line of text that ends in "…" when it does not fit `width`.

@@ -372,7 +372,6 @@ pub fn editor(ui: &mut egui::Ui, o: &mut Object, viewed: &mut String, dim: &mut 
 
     // The buttons: New, Delete, Dim, and the settings (the other panels keep theirs here too).
     ui.horizontal_wrapped(|ui| {
-        use crate::ribbon::icons;
         crate::ribbon::flat(ui);
         ui.spacing_mut().item_spacing.y = 6.0;
         let btn = |ui: &mut egui::Ui, icon: char, tip: &str, enabled: bool| crate::panel::tool_button(ui, icon, tip, enabled);

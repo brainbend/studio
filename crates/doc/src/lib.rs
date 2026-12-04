@@ -2731,8 +2731,6 @@ mod tests {
         assert!(p.check().iter().all(|i| !i.message.contains("hotspot")));
     }
 
-    use super::*;
-
     #[test]
     fn json_round_trip() {
         let mut p = Project::new("t");

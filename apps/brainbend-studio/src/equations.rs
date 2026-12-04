@@ -102,7 +102,7 @@ fn chemistry(src: &str) -> String {
             '<' if chars[i..].starts_with(&['<', '-', '>']) => { out.push_str("}\\leftrightarrow\\mathrm{"); i += 3; prev_alpha = false; continue; }
             '<' if chars[i..].starts_with(&['<', '=', '>']) => { out.push_str("}\\rightleftharpoons\\mathrm{"); i += 3; prev_alpha = false; continue; }
             '<' if chars[i..].starts_with(&['<', '-']) => { out.push_str("}\\leftarrow\\mathrm{"); i += 2; prev_alpha = false; continue; }
-            '+' => { out.push_str("}+\\mathrm{"); prev_alpha = false; }
+            '+' => { out.push_str("}+\\mathrm{"); }
             '^' => {
                 // A charge: ^+, ^-, ^2+, ^{2-}
                 let mut j = i + 1;
