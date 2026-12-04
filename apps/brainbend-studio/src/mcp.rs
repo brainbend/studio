@@ -218,9 +218,10 @@ impl App {
         let has_terminal = self.assistant.terminal.is_some();
         if !has_key && !connected && !has_terminal {
             ui.add_space(14.0);
-            ui.label("Ask an AI to build and change your lesson while you watch.");
+            crate::panel::subhead(ui, "AI Assistant");
+            crate::panel::note(ui, "Ask an AI to build and change your lesson while you watch. What it does is listed, and Undo takes it back.");
             ui.add_space(8.0);
-            if ui.add(egui::Button::new(egui::RichText::new("Set Up AI").strong()).min_size(egui::vec2(120.0, 30.0))).clicked() { self.assistant.setup_open = true; }
+            if crate::panel::button(ui, "Set Up AI", "Add a key, or connect an AI tool you already use").clicked() { self.assistant.setup_open = true; }
             return;
         }
         if has_key && has_terminal {

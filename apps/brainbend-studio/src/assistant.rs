@@ -360,28 +360,44 @@ impl App {
     }
 
     /// The provider list.
-    pub(super) fn provider_picker(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn provider_picker(&mut self, ui: &mut egui::Ui) { self.provider_picker_w(ui, None) }
+
+    /// The provider list, as a drop-down of the given width (the shared panel one) or the usual one.
+    pub(super) fn provider_picker_w(&mut self, ui: &mut egui::Ui, width: Option<f32>) {
         let provider = self.assistant.settings.provider;
         let mut chosen = provider;
         ui.add_enabled_ui(!self.assistant.busy(), |ui| {
-            egui::ComboBox::from_id_salt("assistant-provider").selected_text(provider.label()).show_ui(ui, |ui| {
-                for p in ai::PROVIDERS { ui.selectable_value(&mut chosen, p, p.label()); }
-            });
+            match width {
+                Some(w) => ribbon::format_panel::fit_combo(ui, "assistant-provider", w, provider.label(), |ui| {
+                    for p in ai::PROVIDERS { if ui.selectable_label(chosen == p, p.label()).clicked() { chosen = p; } }
+                }),
+                None => { egui::ComboBox::from_id_salt("assistant-provider").selected_text(provider.label()).show_ui(ui, |ui| {
+                    for p in ai::PROVIDERS { ui.selectable_value(&mut chosen, p, p.label()); }
+                }); }
+            }
         });
         if chosen != provider { self.assistant.switch_provider(chosen); }
     }
 
     /// The list of the provider's models.
-    pub(super) fn model_picker(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn model_picker(&mut self, ui: &mut egui::Ui) { self.model_picker_w(ui, None) }
+
+    /// The provider's models, as a drop-down of the given width (the shared panel one) or the usual one.
+    pub(super) fn model_picker_w(&mut self, ui: &mut egui::Ui, width: Option<f32>) {
         let provider = self.assistant.settings.provider;
         let current = self.assistant.settings.model();
         let known = ai::find_model(provider, &current);
+        let shown = known.map(|m| m.name).unwrap_or(current.as_str()).to_string();
         ui.add_enabled_ui(!self.assistant.busy(), |ui| {
-            egui::ComboBox::from_id_salt(("assistant-model", provider.id())).selected_text(known.map(|m| m.name).unwrap_or(current.as_str())).show_ui(ui, |ui| {
+            let list = |ui: &mut egui::Ui| {
                 for m in provider.models() {
                     if ui.selectable_label(m.id == current, format!("{}  ({})", m.name, m.note)).clicked() && m.id != current { self.assistant.settings.set_model(m.id); self.assistant.settings.save(); }
                 }
-            });
+            };
+            match width {
+                Some(w) => ribbon::format_panel::fit_combo(ui, &format!("assistant-model-{}", provider.id()), w, &shown, list),
+                None => { egui::ComboBox::from_id_salt(("assistant-model", provider.id())).selected_text(shown).show_ui(ui, list); }
+            }
         });
     }
 
@@ -408,32 +424,57 @@ impl App {
         let model_id = self.assistant.settings.model();
         let known = ai::find_model(provider, &model_id);
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            self.provider_picker(ui);
-            self.model_picker(ui);
+        // Who is answering: the provider and the model, side by side across the panel.
+        let gap = ui.spacing().item_spacing.x;
+        let half = ((ui.available_width() - gap) / 2.0).floor().max(60.0);
+        ui.horizontal(|ui| {
+            self.provider_picker_w(ui, Some(half));
+            self.model_picker_w(ui, Some(half));
         });
+        ui.add_space(2.0);
         if !self.mcp.settings.allow_edit { ui.colored_label(ui.visuals().warn_fg_color, format!("Changes are off, so {name} can look but not change anything.")); }
-        let room = (ui.available_height() - 150.0).max(150.0);
+        // The box for the next message and its buttons are the same height whatever is above, so the chat takes the rest.
+        let room = (ui.available_height() - 170.0).max(150.0);
+        let accent = ribbon::ACCENT;
         egui::ScrollArea::vertical().id_salt("assistant-chat").max_height(room).auto_shrink([false, true]).stick_to_bottom(self.assistant.stick).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
             if self.assistant.chat.is_empty() {
-                ui.weak("Ask for something, or start with one of these:");
+                panel::note(ui, "Ask for something, or start with one of these:");
                 for s in ["Make a title slide for a workplace safety course", "Make every title on every slide bigger and bold", "Fade in the text on this slide, one box after another", "Add a slide that sums up the lesson in three points"] {
-                    if ui.button(s).clicked() { self.assistant.input = s.to_string(); }
+                    let w = ui.available_width();
+                    if ui.add(egui::Button::new(s).wrap().min_size(egui::vec2(w, panel::ROW_H))).clicked() { self.assistant.input = s.to_string(); }
                 }
             }
             for line in &self.assistant.chat {
                 match line {
-                    Line::You(t) => { ui.label(egui::RichText::new(format!("You: {t}")).strong()); }
-                    Line::Reply(t) => { ui.label(t); }
+                    // What the author asked: a tinted bubble at the right.
+                    Line::You(t) => {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
+                            ui.set_max_width(ui.available_width() * 0.9);
+                            egui::Frame::new().fill(accent.gamma_multiply(0.25)).corner_radius(8.0).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| { ui.add(egui::Label::new(t.as_str()).wrap()); });
+                        });
+                    }
+                    // What the AI said: a soft card across the panel.
+                    Line::Reply(t) => {
+                        egui::Frame::new().fill(ui.visuals().faint_bg_color).stroke(ui.visuals().widgets.noninteractive.bg_stroke).corner_radius(8.0).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(egui::Label::new(t.as_str()).wrap());
+                        });
+                    }
                     Line::Tool { what, state, .. } => {
                         let (mark, color) = match state { ToolState::Running => ("…", ui.visuals().weak_text_color()), ToolState::Done => ("✓", ui.visuals().weak_text_color()), ToolState::Failed(_) => ("✗", egui::Color32::from_rgb(220, 70, 70)) };
                         let text = match state { ToolState::Failed(why) => format!("{mark} {what}: {why}"), _ => format!("{mark} {what}") };
-                        ui.label(egui::RichText::new(text).small().color(color));
+                        ui.add(egui::Label::new(egui::RichText::new(text).small().color(color)).wrap());
                     }
-                    Line::Notice(t) => { ui.weak(t); }
-                    Line::Error(t) => { ui.colored_label(egui::Color32::from_rgb(220, 70, 70), t); }
+                    Line::Notice(t) => { panel::note(ui, t); }
+                    Line::Error(t) => {
+                        let red = egui::Color32::from_rgb(220, 70, 70);
+                        egui::Frame::new().fill(red.gamma_multiply(0.12)).stroke(egui::Stroke::new(1.0, red.gamma_multiply(0.5))).corner_radius(8.0).inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.add(egui::Label::new(egui::RichText::new(t.as_str()).color(red)).wrap());
+                        });
+                    }
                 }
-                ui.add_space(2.0);
             }
             if busy { ui.horizontal(|ui| { ui.spinner(); ui.weak(format!("{name} is working…")); }); }
         });
@@ -441,23 +482,34 @@ impl App {
         let id = ui.make_persistent_id("assistant-input");
         // Enter sends and Shift+Enter starts a new line; taking the key before the box sees it keeps the line break out.
         let send_key = ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        ui.add_space(4.0);
         ui.add_enabled(!busy, egui::TextEdit::multiline(&mut self.assistant.input).id(id).desired_rows(3).desired_width(f32::INFINITY).hint_text("Ask for a change…"));
-        ui.horizontal_wrapped(|ui| {
-            if busy {
-                if ui.button("Stop").clicked() { self.assistant.stop(); }
-            } else {
-                let can = !self.assistant.input.trim().is_empty();
-                if (ui.add_enabled(can, egui::Button::new("Send")).clicked() || (send_key && can)) && can { let t = self.assistant.input.clone(); self.assistant.send(&t, &ctx); }
-                if ui.add_enabled(!self.assistant.chat.is_empty(), egui::Button::new("New chat")).on_hover_text("Clear the chat and start over").clicked() { self.assistant.new_chat(); }
-            }
-            if ui.small_button("Settings").on_hover_text("Keys, models and connecting other AI tools").clicked() { self.assistant.setup_open = true; }
-        });
+        if busy {
+            if panel::button(ui, "Stop", "").clicked() { self.assistant.stop(); }
+        } else {
+            let can = !self.assistant.input.trim().is_empty();
+            // Send is the main button, wider than the two beside it.
+            let gap = ui.spacing().item_spacing.x;
+            let w = ui.available_width();
+            let small = ((w - gap * 2.0) * 0.25).floor();
+            let big = w - gap * 2.0 - small * 2.0;
+            let (mut send, mut fresh, mut settings) = (false, false, false);
+            ui.horizontal(|ui| {
+                send = ui.add_enabled(can, egui::Button::new(egui::RichText::new("Send").strong()).fill(accent).min_size(egui::vec2(big, panel::ROW_H))).clicked();
+                fresh = ui.add_enabled(!self.assistant.chat.is_empty(), egui::Button::new("New").min_size(egui::vec2(small, panel::ROW_H))).on_hover_text("Clear the chat and start over").clicked();
+                settings = ui.add(egui::Button::new("Settings").truncate().min_size(egui::vec2(small, panel::ROW_H))).on_hover_text("Keys, models and connecting other AI tools").clicked();
+            });
+            if (send || (send_key && can)) && can { let t = self.assistant.input.clone(); self.assistant.send(&t, &ctx); }
+            if fresh { self.assistant.new_chat(); }
+            if settings { self.assistant.setup_open = true; }
+        }
+        if busy && ui.small_button("Settings").on_hover_text("Keys, models and connecting other AI tools").clicked() { self.assistant.setup_open = true; }
         let u = self.assistant.usage;
         let shown = known.map(|m| m.name.to_string()).unwrap_or_else(|| model_id.clone());
         if u.tokens() > 0 {
             match u.dollars(known.and_then(|m| m.price)) {
-                Some(d) => { ui.weak(format!("{} tokens, about ${d:.2} at {shown}'s list price.", u.tokens())); }
-                None => { ui.weak(format!("{} tokens. No price is known for {shown}.", u.tokens())); }
+                Some(d) => { panel::note(ui, &format!("{} tokens, about ${d:.2} at {shown}'s list price.", u.tokens())); }
+                None => { panel::note(ui, &format!("{} tokens. No price is known for {shown}.", u.tokens())); }
             }
         }
     }

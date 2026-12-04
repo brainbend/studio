@@ -6031,24 +6031,31 @@ impl App {
         egui::ScrollArea::vertical().id_salt("vars").show(ui, |ui| {
             let proj = self.project.as_mut().unwrap();
             for v in proj.variables.iter_mut().filter(|v| !v.built_in && variable_shown(v, &in_triggers, &query, kind, usage)) {
-                let row = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| { ui.style_mut().interaction.selectable_labels = false; ui.horizontal(|ui| {
-                    let renaming = self.var_rename.as_ref().is_some_and(|(id, ..)| *id == v.id);
-                    if renaming {
-                        if let Some((_, buf, fresh)) = self.var_rename.as_mut() {
-                            let r = ui.add(egui::TextEdit::singleline(buf).desired_width(120.0));
-                            if *fresh { r.request_focus(); *fresh = false; }
-                            if ui.input(|i| i.key_pressed(egui::Key::Escape)) { cancel_rename = true; }
-                            else if r.lost_focus() { commit_rename = Some((v.id.clone(), buf.clone())); }
-                        }
-                        ui.label("=");
-                    } else if ui.add(egui::Label::new(format!("{} =", v.name)).sense(egui::Sense::click())).on_hover_text("Double-click to rename").double_clicked() {
-                        start_rename = Some((v.id.clone(), v.name.clone()));
-                    }
-                    if value_editor(ui, &mut v.initial) { var_edited = true; }
-                    if ui.small_button("x").on_hover_text("Delete variable and the triggers that use it").clicked() {
-                        remove_var = Some(v.id.clone());
-                    }
+                // One card for each variable: its name and what kind it is, the way to delete it, and what it starts as.
+                let used = in_triggers.contains(&v.id);
+                let row = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| { ui.style_mut().interaction.selectable_labels = false; trigger_card(ui, |ui| {
+                    let kind_name = { let l = brainbend_doc::variables::type_of(&v.initial).label(); let mut c = l.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() };
+                    egui::Sides::new().height(panel::ROW_H).shrink_left().truncate().show(ui,
+                        |ui| {
+                            let renaming = self.var_rename.as_ref().is_some_and(|(id, ..)| *id == v.id);
+                            if renaming {
+                                if let Some((_, buf, fresh)) = self.var_rename.as_mut() {
+                                    let r = ui.add_sized([ui.available_width(), panel::ROW_H], egui::TextEdit::singleline(buf));
+                                    if *fresh { r.request_focus(); *fresh = false; }
+                                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) { cancel_rename = true; }
+                                    else if r.lost_focus() { commit_rename = Some((v.id.clone(), buf.clone())); }
+                                }
+                            } else if ui.add(egui::Label::new(egui::RichText::new(&v.name).strong()).truncate().sense(egui::Sense::click())).on_hover_text("Double-click to rename").double_clicked() {
+                                start_rename = Some((v.id.clone(), v.name.clone()));
+                            }
+                        },
+                        |ui| {
+                            if panel::tool_button(ui, '\u{e4f6}', "Delete variable and the triggers that use it", true).clicked() { remove_var = Some(v.id.clone()); }
+                        });
+                    panel::note(ui, &format!("{kind_name}  ·  {}", if used { "used in a trigger" } else { "in no trigger" }));
+                    panel::row(ui, "Starts As", "", |ui, cw| { ui.scope(|ui| { ui.set_max_width(cw); if value_editor_fill(ui, &mut v.initial) { var_edited = true; } }); });
                 }) });
+                ui.add_space(4.0);
                 row.response.context_menu(|ui| {
                     if ui.button("Copy Name").clicked() { ui.ctx().copy_text(v.name.clone()); ui.close(); }
                     if ui.button("Duplicate").clicked() { dup_var = Some(v.id.clone()); ui.close(); }
@@ -10058,7 +10065,7 @@ mod tests {
         h.run_steps(3);
         assert!(!h.state().assistant.setup_open);
         assert!(h.query_by_label("Set Up AI").is_none(), "once it is set up the button is gone from the tab");
-        assert!(h.query_by_label("Send").is_some() && h.query_by_label("New chat").is_some());
+        assert!(h.query_by_label("Send").is_some() && h.query_by_label("New").is_some());
         assert!(h.query_by_label_contains("Make a title slide").is_some(), "it offers a few ways to start");
         assert!(h.query_by_label("Settings").is_some(), "and the settings are one click away");
     }
@@ -11927,18 +11934,18 @@ mod tests {
         // Escape puts the old name back.
         h.state_mut().var_rename = Some(("v1".into(), "Scored".into(), true));
         h.run_steps(3);
-        assert!(h.query_by_label("Score =").is_none(), "the name is a box while it is renamed");
+        assert!(h.query_by_label("Score").is_none(), "the name is a box while it is renamed");
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
         assert!(h.state().var_rename.is_none());
-        assert!(h.query_by_label("Score =").is_some(), "Escape keeps the old name");
+        assert!(h.query_by_label("Score").is_some(), "Escape keeps the old name");
         // Enter keeps the new one.
         h.state_mut().var_rename = Some(("v1".into(), "Points".into(), true));
         h.run_steps(3);
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
         assert!(h.state().var_rename.is_none(), "{:?}", h.state().var_rename);
-        assert!(h.query_by_label("Points =").is_some(), "the new name is listed");
+        assert!(h.query_by_label("Points").is_some(), "the new name is listed");
         assert_eq!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].text, "You scored %Points% points");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("variables-3-renamed.png")).unwrap(); }
     }
@@ -11965,19 +11972,19 @@ mod tests {
         a.variables_open = true;
         let mut h = harness(a);
         h.run_steps(4);
-        for name in ["Score", "Passed", "Learner Name", "Attempts"] { assert!(h.query_by_label(&format!("{name} =")).is_some(), "{name} is listed"); }
+        for name in ["Score", "Passed", "Learner Name", "Attempts"] { assert!(h.query_by_label(&format!("{name}")).is_some(), "{name} is listed"); }
         assert!(h.query_by_label_contains("Showing").is_none(), "no count while nothing is filtered");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("variables-1-all.png")).unwrap(); }
 
         h.state_mut().var_query = "a".into();
         h.run_steps(3);
-        assert!(h.query_by_label("Score =").is_none(), "Score has no 'a'");
-        assert!(h.query_by_label("Attempts =").is_some() && h.query_by_label("Learner Name =").is_some() && h.query_by_label("Passed =").is_some());
+        assert!(h.query_by_label("Score").is_none(), "Score has no 'a'");
+        assert!(h.query_by_label("Attempts").is_some() && h.query_by_label("Learner Name").is_some() && h.query_by_label("Passed").is_some());
         assert!(h.query_by_label("Showing 3 of 4 variables").is_some());
 
         h.state_mut().var_kind = 2;
         h.run_steps(3);
-        assert!(h.query_by_label("Attempts =").is_some() && h.query_by_label("Passed =").is_none(), "number variables with an 'a': Attempts");
+        assert!(h.query_by_label("Attempts").is_some() && h.query_by_label("Passed").is_none(), "number variables with an 'a': Attempts");
         assert!(h.query_by_label("Showing 1 of 4 variables").is_some());
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("variables-2-filtered.png")).unwrap(); }
 
@@ -11987,7 +11994,7 @@ mod tests {
         h.get_by_label("Clear Filters").click();
         h.run_steps(3);
         assert!((h.state().var_query.is_empty(), h.state().var_kind, h.state().var_use) == (true, 0, 0), "Clear resets the search and both filters");
-        assert!(h.query_by_label("Score =").is_some(), "everything is back");
+        assert!(h.query_by_label("Score").is_some(), "everything is back");
     }
 
     #[test]
