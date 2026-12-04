@@ -341,11 +341,17 @@ pub(crate) mod art {
     }
     /// The new slide pushes the old one along.
     pub fn tr_push(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
-        let h = r.height();
-        let (a, b) = (egui::Rect::from_min_size(r.min, egui::vec2(r.width() * 0.46, h)), egui::Rect::from_min_size(egui::pos2(r.right() - r.width() * 0.46, r.top()), egui::vec2(r.width() * 0.46, h)));
-        frame(p, a, ink.gamma_multiply(0.6));
-        p.rect_filled(b.shrink(1.0), 2.0, ink.gamma_multiply(0.5));
-        p.line_segment([egui::pos2(a.right() + 2.0, r.center().y), egui::pos2(b.left() - 2.0, r.center().y)], egui::Stroke::new(1.5, ink));
+        // The old slide at the left, the new one at the right, and a plain arrow across both showing which way they move.
+        frame(p, r, ink.gamma_multiply(0.7));
+        let mid = r.center().x;
+        p.rect_filled(egui::Rect::from_min_max(r.min + egui::vec2(2.0, 2.0), egui::pos2(mid, r.bottom() - 2.0)), 0.0, ink.gamma_multiply(0.16));
+        p.rect_filled(egui::Rect::from_min_max(egui::pos2(mid, r.top() + 2.0), r.max - egui::vec2(2.0, 2.0)), 0.0, ink.gamma_multiply(0.34));
+        p.line_segment([egui::pos2(mid, r.top() + 2.0), egui::pos2(mid, r.bottom() - 2.0)], egui::Stroke::new(1.0, ink.gamma_multiply(0.7)));
+        let (y, tail, tip) = (r.center().y, mid + r.width() * 0.26, mid - r.width() * 0.26);
+        let stroke = egui::Stroke::new(2.0, ink);
+        p.line_segment([egui::pos2(tail, y), egui::pos2(tip, y)], stroke);
+        p.line_segment([egui::pos2(tip, y), egui::pos2(tip + 4.5, y - 4.0)], stroke);
+        p.line_segment([egui::pos2(tip, y), egui::pos2(tip + 4.5, y + 4.0)], stroke);
     }
     /// An edge moving across and uncovering the new slide.
     pub fn tr_wipe(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {

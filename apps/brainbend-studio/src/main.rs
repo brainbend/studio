@@ -7789,11 +7789,14 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                         if or != c.or_with_previous { c.or_with_previous = or; changed = true; }
                     });
                 }
-                line(ui, if ci == 0 { "Only If" } else { "" }, &mut |ui, _| {
+                // The variable, and beside it the button that removes the condition.
+                line(ui, if ci == 0 { "Only If" } else { "" }, &mut |ui, cw| {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("trig-w"), (cw - 44.0).max(60.0)));
                     if pick_var(ui, (i, ci, "cvar"), &mut c.variable, &var_list) {
                         c.value = default_value(vars, &c.variable);
                         changed = true;
                     }
+                    if panel::tool_button(ui, '\u{e4f6}', "Remove Condition", true).clicked() { drop_cond = Some(ci); }
                 });
                 line(ui, "", &mut |ui, cw| {
                     let ops = [(Cmp::Eq, "=="), (Cmp::Ne, "!="), (Cmp::Gt, ">"), (Cmp::Lt, "<"), (Cmp::Ge, ">="), (Cmp::Le, "<=")];
@@ -7804,8 +7807,7 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                             if ui.selectable_label(c.cmp == o, l).clicked() { c.cmp = o; changed = true; }
                         }
                     });
-                    ui.scope(|ui| { ui.set_max_width((cw - opw - 30.0 - ui.spacing().item_spacing.x * 2.0).max(40.0)); changed |= value_editor_fill(ui, &mut c.value); });
-                    if panel::tool_button(ui, '\u{e4f6}', "Remove Condition", true).clicked() { drop_cond = Some(ci); }
+                    ui.scope(|ui| { ui.set_max_width((cw - opw - ui.spacing().item_spacing.x).max(40.0)); changed |= value_editor_fill(ui, &mut c.value); });
                 });
             }
             if let Some(ci) = drop_cond { t.conditions.remove(ci); changed = true; }
@@ -14561,6 +14563,63 @@ mod tests {
                 h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("lists-branch-{shape}-{name}.png"))).unwrap();
             }
         }
+    }
+
+    /// Project Check and Focus Order docked in the side panel, and a trigger with conditions (BRAINBEND_SHOT_DIR: left-*.png).
+    #[test]
+    fn shot_leftovers_docked_tools_and_trigger_conditions() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.view.slide = 0;
+        a.insert_rect();
+        a.insert_ellipse();
+        let (rect, other) = { let ob = &a.project.as_ref().unwrap().slides[0].layers[0].objects; (ob[0].id.clone(), ob[1].id.clone()) };
+        {
+            let p = a.project.as_mut().unwrap();
+            p.variables.push(brainbend_doc::Variable { id: "score".into(), name: "score".into(), initial: brainbend_doc::Value::Num(0.0), built_in: false });
+            p.variables.push(brainbend_doc::Variable { id: "passed".into(), name: "passed".into(), initial: brainbend_doc::Value::Bool(false), built_in: false });
+            let conds = vec![
+                brainbend_doc::Condition { variable: "score".into(), cmp: brainbend_doc::Cmp::Ge, value: brainbend_doc::Value::Num(80.0), or_with_previous: false },
+                brainbend_doc::Condition { variable: "passed".into(), cmp: brainbend_doc::Cmp::Eq, value: brainbend_doc::Value::Bool(true), or_with_previous: true },
+            ];
+            p.slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(rect.clone()), event: Event::Click, action: Action::ShowObject(other.clone()), conditions: conds });
+        }
+        a.view.selected = Some((0, 0));
+        a.right_tab = 1;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1100.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
+        h.run_steps(5);
+        h.render().expect("renderer").save(dir.join("left-trigger-conditions.png")).unwrap();
+        // The Animation rows with an entrance, an exit and an emphasis set.
+        {
+            let o = &mut h.state_mut().project.as_mut().unwrap().slides[0].layers[0].objects[0];
+            o.entrance = Some(brainbend_doc::Entrance { kind: brainbend_doc::EffectKind::Fade, delay_ms: 0, duration_ms: 500 });
+            o.exit = Some(brainbend_doc::Entrance { kind: brainbend_doc::EffectKind::Fade, delay_ms: 0, duration_ms: 500 });
+            o.click_steps.entrance = 1;
+        }
+        h.state_mut().right_tab = 0;
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 0u8)), vec!["animation".to_string()]));
+        h.run_steps(6);
+        h.render().expect("renderer").save(dir.join("left-animation-rows.png")).unwrap();
+        // Project Check, docked.
+        h.state_mut().check_results = h.state().project.as_ref().map(|p| p.check());
+        h.run_steps(4);
+        h.get_by_label("Dock").click();
+        h.run_steps(5);
+        h.render().expect("renderer").save(dir.join("left-check-docked.png")).unwrap();
+        // Focus Order, docked.
+        h.state_mut().view.selected = None;
+        h.state_mut().focus_open = true;
+        h.run_steps(4);
+        h.get_by_label("Dock").click();
+        h.run_steps(5);
+        h.render().expect("renderer").save(dir.join("left-focus-docked.png")).unwrap();
     }
 
     /// The trigger cards of every kind of action, in the Triggers tab at its usual width (BRAINBEND_SHOT_DIR: triggers-actions-*.png).
