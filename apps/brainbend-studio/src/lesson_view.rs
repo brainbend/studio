@@ -1727,7 +1727,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
             let _ = &text;
             text_format_panel(ui, id);
         }
-        BlockKind::Image { asset, alt, caption, width, decorative, crop } => {
+        BlockKind::Image { asset, alt, caption: _, width, decorative, crop } => {
             sec(ui, "picture", "Picture", true, |ui| {
                 if asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose Picture…", true) { *asset = None; changed = true; }
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);

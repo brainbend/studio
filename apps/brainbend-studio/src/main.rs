@@ -2542,15 +2542,16 @@ fn ellipse_poly(r: egui::Rect) -> Vec<egui::Pos2> {
     }).collect()
 }
 
-/// Flatten a path into one screen-space polygon per figure (Beziers sampled at 12 steps).
-fn path_polygons(cmds: &[PathCmd], r: egui::Rect) -> Vec<Vec<egui::Pos2>> {
+/// Flatten a path into its figures in screen space (Beziers sampled at 12 steps), each with whether the path closed it. A figure of two points
+/// is kept, so that a straight line can be stroked; fills use `path_polygons`, which has only the figures that enclose something.
+fn path_figures(cmds: &[PathCmd], r: egui::Rect) -> Vec<(Vec<egui::Pos2>, bool)> {
     let at = |x: f32, y: f32| egui::pos2(r.min.x + x * r.width(), r.min.y + y * r.height());
-    let mut out: Vec<Vec<egui::Pos2>> = vec![];
+    let mut out: Vec<(Vec<egui::Pos2>, bool)> = vec![];
     let mut cur: Vec<egui::Pos2> = vec![];
     for c in cmds {
         match *c {
             PathCmd::Move(x, y) => {
-                if cur.len() > 2 { out.push(std::mem::take(&mut cur)); } else { cur.clear(); }
+                if cur.len() > 1 { out.push((std::mem::take(&mut cur), false)); } else { cur.clear(); }
                 cur.push(at(x, y));
             }
             PathCmd::Line(x, y) => cur.push(at(x, y)),
@@ -2565,12 +2566,29 @@ fn path_polygons(cmds: &[PathCmd], r: egui::Rect) -> Vec<Vec<egui::Pos2>> {
                 }
             }
             PathCmd::Close => {
-                if cur.len() > 2 { out.push(std::mem::take(&mut cur)); } else { cur.clear(); }
+                if cur.len() > 1 { out.push((std::mem::take(&mut cur), true)); } else { cur.clear(); }
             }
         }
     }
-    if cur.len() > 2 { out.push(cur); }
+    if cur.len() > 1 { out.push((cur, false)); }
     out
+}
+
+/// One screen-space polygon per figure that encloses something (an open figure is filled as if it were closed, as in SVG).
+fn path_polygons(cmds: &[PathCmd], r: egui::Rect) -> Vec<Vec<egui::Pos2>> {
+    path_figures(cmds, r).into_iter().filter(|f| f.0.len() > 2).map(|f| f.0).collect()
+}
+
+/// The outline of one figure of a path: round it when the path closed it, along it when it did not.
+fn figure_outline(poly: Vec<egui::Pos2>, closed: bool, stroke: egui::Stroke, dash: brainbend_doc::LineDash) -> Vec<egui::Shape> {
+    use brainbend_doc::LineDash;
+    if closed { return outline_shapes(poly, stroke, dash); }
+    let w = stroke.width.max(1.0);
+    match dash {
+        LineDash::Solid => vec![egui::Shape::line(poly, stroke)],
+        LineDash::Dotted => egui::Shape::dashed_line(&poly, stroke, w, w * 1.5),
+        LineDash::Dashed => egui::Shape::dashed_line(&poly, stroke, w * 4.0, w * 2.0),
+    }
 }
 
 /// Triangles for the figures of a path, filled the way the published SVG fills it (non-zero winding: a figure wound
@@ -6712,7 +6730,7 @@ impl App {
                     fill_figures(painter, &figs, &|p| p, &|_| color(f));
                 }
                 if let Some(st) = o.stroke {
-                    for poly in &figs { painter.extend(outline_shapes(poly.clone(), egui::Stroke::new((st.width * scale).max(1.0), color(st.color)), o.dash)); }
+                    for (poly, closed) in path_figures(cmds, r) { painter.extend(figure_outline(poly, closed, egui::Stroke::new((st.width * scale).max(1.0), color(st.color)), o.dash)); }
                 }
             }
             if matches!(o.kind, Kind::Line | Kind::LineUp) {
@@ -6901,7 +6919,7 @@ impl App {
                 let figs = path_polygons(cmds, r);
                 if let (Some(f), Some(edge), true) = (o.fill, soft, o.gradient.is_none()) { effects_paint::soft_fill(painter, &figs, r, color(f), edge, &rot); }
                 else if has_fill { fill_figures(painter, &figs, &rot, &shade); }
-                if let Some(st) = stroke { for poly in &figs { painter.extend(outline_shapes(poly.iter().map(|p| rot(*p)).collect(), st, o.dash)); } }
+                if let Some(st) = stroke { for (poly, closed) in path_figures(cmds, r) { painter.extend(figure_outline(poly.iter().map(|p| rot(*p)).collect(), closed, st, o.dash)); } }
             }
             Kind::Slider(sl) => {
                 // The track, and the thumb where its variable starts.
@@ -13787,6 +13805,23 @@ mod tests {
     }
 
     #[test]
+    fn a_path_is_stroked_open_unless_it_closes_and_a_two_point_line_is_kept() {
+        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        let open = [PathCmd::Move(0.0, 0.0), PathCmd::Line(0.5, 1.0), PathCmd::Line(1.0, 0.0)];
+        let closed = [PathCmd::Move(0.0, 0.0), PathCmd::Line(0.5, 1.0), PathCmd::Line(1.0, 0.0), PathCmd::Close];
+        assert_eq!(path_figures(&open, r).iter().map(|f| f.1).collect::<Vec<_>>(), [false], "no Close, so the outline stays open");
+        assert_eq!(path_figures(&closed, r).iter().map(|f| f.1).collect::<Vec<_>>(), [true]);
+        // Both fill the same way: an open figure is filled as if it were closed.
+        assert_eq!((path_polygons(&open, r).len(), path_polygons(&closed, r).len()), (1, 1));
+        // A straight line of two points is a figure to stroke, and has nothing to fill.
+        let line = [PathCmd::Move(0.0, 0.0), PathCmd::Line(1.0, 1.0)];
+        assert_eq!((path_figures(&line, r).len(), path_polygons(&line, r).len()), (1, 0));
+        // Several figures keep their own state.
+        let mixed = [PathCmd::Move(0.0, 0.0), PathCmd::Line(1.0, 0.0), PathCmd::Line(1.0, 1.0), PathCmd::Close, PathCmd::Move(0.2, 0.2), PathCmd::Line(0.8, 0.8)];
+        assert_eq!(path_figures(&mixed, r).iter().map(|f| f.1).collect::<Vec<_>>(), [true, false]);
+    }
+
+    #[test]
     fn gui_an_svg_can_be_added_as_one_group_of_editable_shapes() {
         let dir = std::env::temp_dir().join(format!("bb-svg-shapes-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -13828,6 +13863,36 @@ mod tests {
         assert!(matches!(a.project.as_ref().unwrap().slides[0].layers[0].objects.last().unwrap().kind, Kind::Image));
         assert_eq!(a.project.as_ref().unwrap().slides[0].layers[0].objects.len(), before + 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same SVG as editable shapes and as a picture, side by side (BRAINBEND_SHOT_DIR: svg-fidelity.png).
+    #[test]
+    fn shot_svg_shapes_against_the_picture() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let tmp = std::env::temp_dir().join(format!("bb-svg-fid-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let f = tmp.join("brand.svg");
+        std::fs::write(&f, r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a18"/><stop offset="1" stop-color="#af002d"/></linearGradient></defs>
+  <rect x="10" y="10" width="130" height="90" rx="18" fill="url(#g)"/>
+  <path fill-rule="evenodd" fill="#1b6ac9" d="M200 20 a45 45 0 1 0 0.01 0 Z M200 40 a25 25 0 1 1 -0.01 0 Z"/>
+  <path d="M20 150 q40 -60 80 0 t80 0" fill="none" stroke="#2a9d5c" stroke-width="8" stroke-linecap="round"/>
+  <polygon points="230,120 290,150 230,180 245,150" fill="#f2c200" stroke="#333333" stroke-width="3"/>
+  <text x="20" y="195" font-family="Montserrat" font-size="30" font-weight="700" fill="#222222">Brand</text>
+</svg>"##).unwrap();
+        let mut a = app();
+        let conv = svg_shapes::convert(&std::fs::read(&f).unwrap()).expect("convertible");
+        let n = conv.shapes.len();
+        a.insert_svg_shapes(&conv, "brand.svg");
+        // Move the group to the left half, then add the picture at the right.
+        for o in a.project.as_mut().unwrap().slides[0].layers[0].objects.iter_mut().rev().take(n) { o.x -= 480.0; }
+        assert!(a.insert_picture_file(&f));
+        { let o = a.project.as_mut().unwrap().slides[0].layers[0].objects.last_mut().unwrap(); o.x = 1000.0; }
+        a.view.selected = None; a.view.multi.clear();
+        let mut h = harness(a);
+        h.run_steps(4);
+        h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("svg-fidelity.png")).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
