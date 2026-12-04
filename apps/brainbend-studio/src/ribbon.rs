@@ -1258,6 +1258,9 @@ pub(crate) struct SettingsDraft {
     preset: Option<crate::dock::Preset>,
     menu_bar: bool,
     insert_bar: bool,
+    /// Which browser Preview opens in (empty for the default browser), and whether as a window with only the page in it.
+    pub(crate) preview_browser: String,
+    pub(crate) preview_app_window: bool,
     /// The objects left off the insert bar (by name).
     pub(crate) hidden: Vec<String>,
     /// The buttons left off a web lesson's bar (by name).
@@ -1283,6 +1286,19 @@ pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
         insert_choices(ui, &mut d.hidden);
         panel::subhead(ui, "Buttons on a Web Lesson's Bar");
         bar_choices(ui, &crate::lesson_view::lesson_bar_choices(), &mut d.hidden_blocks);
+    });
+    section(ui, "studio-preview", "Preview", false, |ui| {
+        let installed = crate::preview::installed_browsers();
+        let default = crate::preview::default_browser_cached();
+        let shown = if d.preview_browser.is_empty() { default.map_or("Default Browser".to_string(), |b| format!("Default Browser ({})", b.name)) } else { d.preview_browser.clone() };
+        panel::row(ui, "Browser", "The browser Preview opens in. Studio finds the ones installed on this computer.", |ui, cw| {
+            format_panel::fit_combo(ui, "preview-browser", cw, &shown, |ui| {
+                if ui.selectable_label(d.preview_browser.is_empty(), "Default Browser").clicked() { d.preview_browser.clear(); }
+                for b in installed { if ui.selectable_label(d.preview_browser == b.name, &b.name).clicked() { d.preview_browser = b.name.clone(); } }
+            });
+        });
+        panel::toggle(ui, &mut d.preview_app_window, "Open as an App Window", "In Chrome, Edge, Brave and the other browsers that have them, the preview opens in a window with no address bar, tabs or extensions. Turn it off for a normal window.");
+        panel::note(ui, "Firefox and Safari always open a normal window. If the browser chosen cannot be found, the default browser is used.");
     });
     section(ui, "studio-layout", "Window Layout", false, |ui| {
         panel::note(ui, "Drag a tab to move it: onto another group, to the edge of a group for a new row or column, to the left or top edge of the slide for a panel there, or out of the app for a window. Right-click a tab for the same moves from a menu.");
@@ -1675,11 +1691,13 @@ impl App {
 
     /// The settings as they are now, for the controls to change; `apply_settings` puts what they changed back.
     pub(crate) fn settings_draft(&self) -> SettingsDraft {
-        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, hidden: self.insert_hidden.clone(), hidden_blocks: self.lesson_hidden.clone(), panels: self.panels }
+        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, preview_browser: self.preview_browser.clone(), preview_app_window: self.preview_app_window, hidden: self.insert_hidden.clone(), hidden_blocks: self.lesson_hidden.clone(), panels: self.panels }
     }
 
     pub(crate) fn apply_settings(&mut self, d: SettingsDraft) {
-        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, hidden, hidden_blocks, panels } = d;
+        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, preview_browser, preview_app_window, hidden, hidden_blocks, panels } = d;
+        if preview_browser != self.preview_browser { crate::prefs::set_str("preview_browser", &preview_browser); self.preview_browser = preview_browser; }
+        if preview_app_window != self.preview_app_window { crate::prefs::set_bool("preview_app_window", preview_app_window); self.preview_app_window = preview_app_window; }
         if let Some(pr) = preset { self.apply_preset(pr); }
         if menu_bar != self.show_menu_bar { self.run_cmd(crate::commands::Cmd::ShowMenuBar); }
         if insert_bar != self.show_insert_bar { self.run_cmd(crate::commands::Cmd::ShowInsertBar); }

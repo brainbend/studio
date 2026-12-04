@@ -132,6 +132,70 @@ pub fn default_browser() -> Option<Browser> {
     Some(Browser { name: name.into(), family, program: exe.to_string_lossy().into_owned() })
 }
 
+// ---- the browsers that are installed -----------------------------------------------------------------------------
+
+/// A browser Studio knows how to start, and where each system keeps it.
+struct Known {
+    name: &'static str,
+    family: Family,
+    /// macOS: the application's name, kept in /Applications or ~/Applications.
+    mac: &'static str,
+    /// Windows: the program, under Program Files, Program Files (x86) or the person's local application data.
+    windows: &'static [&'static str],
+    /// Linux: the program, anywhere a program is looked for.
+    linux: &'static [&'static str],
+}
+
+const KNOWN: &[Known] = &[
+    Known { name: "Google Chrome", family: Family::Chromium, mac: "Google Chrome", windows: &["Google\\Chrome\\Application\\chrome.exe"], linux: &["google-chrome-stable", "google-chrome"] },
+    Known { name: "Microsoft Edge", family: Family::Chromium, mac: "Microsoft Edge", windows: &["Microsoft\\Edge\\Application\\msedge.exe"], linux: &["microsoft-edge-stable", "microsoft-edge"] },
+    Known { name: "Brave", family: Family::Chromium, mac: "Brave Browser", windows: &["BraveSoftware\\Brave-Browser\\Application\\brave.exe"], linux: &["brave-browser", "brave"] },
+    Known { name: "Chromium", family: Family::Chromium, mac: "Chromium", windows: &["Chromium\\Application\\chrome.exe"], linux: &["chromium", "chromium-browser"] },
+    Known { name: "Vivaldi", family: Family::Chromium, mac: "Vivaldi", windows: &["Vivaldi\\Application\\vivaldi.exe"], linux: &["vivaldi-stable", "vivaldi"] },
+    Known { name: "Opera", family: Family::Chromium, mac: "Opera", windows: &["Opera\\opera.exe", "Programs\\Opera\\opera.exe"], linux: &["opera"] },
+    Known { name: "Arc", family: Family::Chromium, mac: "Arc", windows: &[], linux: &[] },
+    Known { name: "Firefox", family: Family::Other, mac: "Firefox", windows: &["Mozilla Firefox\\firefox.exe"], linux: &["firefox", "firefox-esr"] },
+    Known { name: "Safari", family: Family::Other, mac: "Safari", windows: &[], linux: &[] },
+];
+
+/// The browsers found, given a way to tell whether a place exists (so it can be tried without a computer that has them).
+fn installed_with(exists: &dyn Fn(&Path) -> bool) -> Vec<Browser> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let win_roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(|k| std::env::var_os(k)).map(PathBuf::from).collect();
+    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    KNOWN.iter().filter_map(|k| {
+        let program = if cfg!(target_os = "macos") {
+            let app = format!("{}.app", k.mac);
+            let mut places = vec![PathBuf::from("/Applications").join(&app), PathBuf::from("/System/Cryptexes/App/System/Applications").join(&app)];
+            if let Some(h) = &home { places.push(h.join("Applications").join(&app)); }
+            places.iter().any(|p| exists(p)).then(|| k.mac.to_string())?
+        } else if cfg!(target_os = "windows") {
+            k.windows.iter().flat_map(|f| win_roots.iter().map(move |r| r.join(f))).find(|p| exists(p))?.to_string_lossy().into_owned()
+        } else {
+            k.linux.iter().flat_map(|b| path_dirs.iter().map(move |d| d.join(b))).find(|p| exists(p))?.to_string_lossy().into_owned()
+        };
+        Some(Browser { name: k.name.into(), family: k.family, program })
+    }).collect()
+}
+
+/// The browsers installed on this computer, found once.
+pub fn installed_browsers() -> &'static [Browser] {
+    static FOUND: std::sync::OnceLock<Vec<Browser>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| installed_with(&|p| p.exists()))
+}
+
+/// The default browser, found once (finding it runs a program).
+pub fn default_browser_cached() -> Option<&'static Browser> {
+    static FOUND: std::sync::OnceLock<Option<Browser>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(default_browser).as_ref()
+}
+
+/// The browser to open: the one chosen by name when it is installed, else the default browser.
+pub fn choose_browser(choice: &str, installed: &[Browser], default: Option<Browser>) -> Option<Browser> {
+    if choice.is_empty() { return default; }
+    installed.iter().find(|b| b.name == choice).cloned().or(default)
+}
+
 // ---- starting it -----------------------------------------------------------------------------------------------
 
 /// What to run to open `url` in `browser` as a window with only the page in it, `size` wide and high, with a profile of its own at
@@ -158,19 +222,31 @@ pub fn app_window_command(browser: &Browser, url: &str, profile: &Path, size: (u
     }
 }
 
+/// What to run to open `url` in `browser` as an ordinary window.
+pub fn normal_command(browser: &Browser, url: &str) -> (String, Vec<String>) {
+    if cfg!(target_os = "macos") { ("open".into(), vec!["-a".into(), browser.program.clone(), url.into()]) } else { (browser.program.clone(), vec![url.into()]) }
+}
+
 fn system_opener() -> &'static str { if cfg!(target_os = "macos") { "open" } else if cfg!(target_os = "windows") { "explorer" } else { "xdg-open" } }
 
 /// Opens `url` the ordinary way, in the default browser.
 fn open_normally(url: &str) -> std::io::Result<()> { std::process::Command::new(system_opener()).arg(url).spawn().map(|_| ()) }
 
-/// Opens `url` as the best window the default browser offers. Says what it did.
-pub fn open_window(url: &str, size: (u32, u32), profile: &Path) -> String {
-    if let Some(b) = default_browser() {
-        if let Some((program, args)) = app_window_command(&b, url, profile, size) {
+/// Opens `url` in the browser chosen (by name; empty for the default browser): as a window with only the page in it when `app_window` is on and
+/// the browser has one, otherwise as an ordinary window. Says what it did.
+pub fn open_window(url: &str, size: (u32, u32), profile: &Path, choice: &str, app_window: bool) -> String {
+    let browser = choose_browser(choice, installed_browsers(), default_browser_cached().cloned());
+    if let Some(b) = &browser {
+        let app = if app_window { app_window_command(b, url, profile, size) } else { None };
+        if let Some((program, args)) = app {
             let _ = std::fs::create_dir_all(profile);
             if std::process::Command::new(&program).args(&args).spawn().is_ok() { return format!("Preview opened in {} as an app window", b.name); }
-        } else if open_normally(url).is_ok() {
-            return format!("Preview opened in {}", b.name);
+        } else if choice.is_empty() && b.family == Family::Other {
+            // The default browser, with no special window to ask for: the system opens it as it would any address.
+            if open_normally(url).is_ok() { return format!("Preview opened in {}", b.name); }
+        } else {
+            let (program, args) = normal_command(b, url);
+            if std::process::Command::new(&program).args(&args).spawn().is_ok() { return format!("Preview opened in {}", b.name); }
         }
     }
     match open_normally(url) {
@@ -201,6 +277,8 @@ pub struct Server {
     seen: Arc<AtomicU64>,
     /// How many times the lesson's page has been asked for (a reload is one more).
     loads: Arc<AtomicU64>,
+    /// The browser and window kind it was opened with: a different choice needs a window of its own.
+    launch: Mutex<(String, bool)>,
 }
 
 fn mime(path: &Path) -> &'static str {
@@ -298,7 +376,7 @@ impl Server {
                 std::thread::spawn(move || { let now = d.lock().unwrap_or_else(|e| e.into_inner()).clone(); handle(rq, &now, &t, &v, &s, &l) });
             }
         });
-        Ok(Server { server, dir, token, port, version, seen, loads })
+        Ok(Server { server, dir, token, port, version, seen, loads, launch: Mutex::new((String::new(), true)) })
     }
 
     pub fn url(&self) -> String { format!("http://127.0.0.1:{}/{}/index.html", self.port, self.token) }
@@ -382,9 +460,15 @@ pub fn update(dir: &Path) -> bool {
     }
 }
 
-/// Shows the lesson now in `dir`: updates the window that is open, or opens a new one. Says what it did.
-pub fn show(dir: &Path, size: (u32, u32)) -> String {
-    if update(dir) { return "Preview updated".into(); }
+/// The same, but only when the window that is open was opened the way `choice` and `app_window` ask for now.
+fn update_same_window(dir: &Path, choice: &str, app_window: bool) -> bool {
+    let same = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| *s.launch.lock().unwrap_or_else(|e| e.into_inner()) == (choice.to_string(), app_window));
+    same && update(dir)
+}
+
+/// Shows the lesson now in `dir`: updates the window that is open, or opens a new one in the browser chosen. Says what it did.
+pub fn show(dir: &Path, size: (u32, u32), choice: &str, app_window: bool) -> String {
+    if update_same_window(dir, choice, app_window) { return "Preview updated".into(); }
     let mut cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     // A window to open: a server of its own, so that what the page saved last time (its place, its answers) is not there.
     if let Some(old) = cur.take() { old.stop(); }
@@ -392,7 +476,8 @@ pub fn show(dir: &Path, size: (u32, u32)) -> String {
         Ok(s) => s,
         Err(e) => return format!("Preview could not start: {e}"),
     };
-    let msg = open_window(&server.url(), size, &std::env::temp_dir().join("brainbend-preview-profile"));
+    *server.launch.lock().unwrap_or_else(|e| e.into_inner()) = (choice.to_string(), app_window);
+    let msg = open_window(&server.url(), size, &std::env::temp_dir().join("brainbend-preview-profile"), choice, app_window);
     *cur = Some(server);
     msg
 }
@@ -512,7 +597,7 @@ mod tests {
         p.sanitize();
         brainbend_publish_html::export(&p, &dir).unwrap();
         eprintln!("default browser: {:?}", default_browser());
-        let said = show(&dir, (1280, 760));
+        let said = show(&dir, (1280, 760), "", true);
         eprintln!("{said}");
         let mut opened = false;
         for _ in 0..60 {
@@ -527,7 +612,7 @@ mod tests {
         p2.name = "Preview check, edited".into();
         let dir2 = next_dir();
         brainbend_publish_html::export(&p2, &dir2).unwrap();
-        assert_eq!(show(&dir2, (1280, 760)), "Preview updated");
+        assert_eq!(show(&dir2, (1280, 760), "", true), "Preview updated");
         let mut reloaded = false;
         for _ in 0..40 { if loads() > before { reloaded = true; break; } std::thread::sleep(std::time::Duration::from_millis(250)); }
         assert!(reloaded, "the open window did not reload after the update");
@@ -569,5 +654,50 @@ mod tests {
         assert!(!first.exists(), "an old one is removed");
         assert!(last.exists());
         let _ = std::fs::remove_dir_all(last.parent().unwrap());
+    }
+
+    #[test]
+    fn the_installed_browsers_are_those_whose_places_exist_and_a_choice_falls_back_to_the_default() {
+        assert!(installed_with(&|_| false).is_empty());
+        let all = installed_with(&|_| true);
+        assert!(all.iter().any(|b| b.family == Family::Chromium) && all.iter().any(|b| b.family == Family::Other));
+        assert!(all.windows(2).all(|w| w[0].name != w[1].name), "each once");
+        // Only Firefox's place exists: only Firefox is found.
+        let only_firefox = installed_with(&|p| p.to_string_lossy().to_lowercase().contains("firefox"));
+        assert_eq!(only_firefox.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["Firefox"]);
+        let chrome = Browser { name: "Google Chrome".into(), family: Family::Chromium, program: "Google Chrome".into() };
+        let firefox = Browser { name: "Firefox".into(), family: Family::Other, program: "Firefox".into() };
+        let installed = vec![chrome.clone(), firefox.clone()];
+        assert_eq!(choose_browser("", &installed, Some(firefox.clone())), Some(firefox.clone()), "no choice: the default");
+        assert_eq!(choose_browser("Google Chrome", &installed, Some(firefox.clone())), Some(chrome), "the one chosen");
+        assert_eq!(choose_browser("Brave", &installed, Some(firefox.clone())), Some(firefox), "one that is gone: the default");
+        let (program, args) = normal_command(&Browser { name: "Safari".into(), family: Family::Other, program: "Safari".into() }, "http://x/");
+        if cfg!(target_os = "macos") { assert_eq!((program.as_str(), args), ("open", vec!["-a".to_string(), "Safari".into(), "http://x/".into()])); } else { assert_eq!(args, ["http://x/"]); }
+    }
+
+    /// Lists the browsers found here, and opens a window in two of them by name (app windows, closed again afterwards).
+    #[test]
+    #[ignore = "opens browser windows"]
+    fn real_browsers_are_found_and_each_opens_when_chosen() {
+        let names: Vec<&str> = installed_browsers().iter().map(|b| b.name.as_str()).collect();
+        eprintln!("installed: {names:?}");
+        assert!(!names.is_empty());
+        for choice in ["Google Chrome", "Microsoft Edge"] {
+            if !names.contains(&choice) { continue; }
+            let dir = next_dir();
+            let mut p = brainbend_doc::Project::new("Choice check");
+            p.sanitize();
+            brainbend_publish_html::export(&p, &dir).unwrap();
+            let said = show(&dir, (1100, 700), choice, true);
+            eprintln!("{choice}: {said}");
+            assert!(said.contains(choice), "{said}");
+            let mut opened = false;
+            for _ in 0..60 { if window_open() { opened = true; break; } std::thread::sleep(std::time::Duration::from_millis(500)); }
+            assert!(opened, "{choice}: the page never asked the server for its version");
+            if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
+            let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            *CURRENT.lock().unwrap() = None;
+        }
     }
 }
