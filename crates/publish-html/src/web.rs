@@ -237,5 +237,31 @@ mod tests {
         let html = String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap();
         assert!(html.contains("Make this red please"), "the words are there");
         assert!(html.contains("\"color\":[200,30,30,255]"), "and the color of the chosen word, for the page to draw");
+
+    #[test]
+    fn headings_statements_quotes_and_captions_publish_their_formatting_and_old_plain_strings_stay_plain() {
+        use brainbend_doc::lesson::BlockKind;
+        use brainbend_doc::{Attr, Rgba, Rich};
+        let mut p = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
+        let mut words = Rich::plain("Make this red please");
+        words.format_range(5, 9, &Attr::Color(Rgba(200, 30, 30, 255)));
+        let blocks = &mut p.lesson.as_mut().unwrap().sections[0].blocks;
+        blocks[0].kind = BlockKind::Heading { text: words.clone(), level: 1 };
+        blocks[1].kind = BlockKind::Statement { text: words.clone() };
+        let mut more = vec![
+            BlockKind::Quote { text: words.clone(), by: "Someone".into() },
+            BlockKind::Image { asset: None, alt: String::new(), caption: words, width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None },
+        ];
+        for (i, k) in more.drain(..).enumerate() { blocks.push(brainbend_doc::lesson::Block { id: format!("m{i}"), kind: k }); }
+        p.sanitize();
+        let files = crate::build(&p, Lms::None).unwrap();
+        let html = String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap();
+        assert_eq!(html.matches("\"color\":[200,30,30,255]").count(), 4, "each of the four carries its colored word");
+        // A lesson saved before holds these as plain strings, which are the words as they are (no Markdown).
+        let old: BlockKind = serde_json::from_str(r#"{"Heading":{"text":"2*3*4 and **x**","level":1}}"#).unwrap();
+        match old { BlockKind::Heading { text, .. } => assert_eq!((text.text.as_str(), text.runs.is_none()), ("2*3*4 and **x**", true)), _ => unreachable!() }
+        let old: BlockKind = serde_json::from_str(r#"{"Image":{"asset":null,"alt":"","caption":"A *star*","width":"Full","decorative":false}}"#).unwrap();
+        match old { BlockKind::Image { caption, .. } => assert_eq!(caption.text, "A *star*"), _ => unreachable!() }
+    }
     }
 }

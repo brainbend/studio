@@ -12267,7 +12267,7 @@ mod tests {
         image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(400, 200, |x, _| if x < 200 { image::Rgba([200, 30, 30, 255]) } else { image::Rgba([30, 30, 200, 255]) }))
             .write_to(&mut png, image::ImageFormat::Png).unwrap();
         h.state_mut().project.as_mut().unwrap().assets.insert("pic".into(), Asset { name: "wide.png".into(), mime: "image/png".into(), bytes: png.into_inner(), file: None });
-        h.state_mut().add_block(BlockKind::Image { asset: Some("pic".into()), alt: "A wide picture".into(), caption: String::new(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None });
+        h.state_mut().add_block(BlockKind::Image { asset: Some("pic".into()), alt: "A wide picture".into(), caption: Default::default(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None });
         h.run_steps(2);
         let last = h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks.len() - 1;
         // The Outline's Large mode would show the picture too; this test counts the colors of the preview alone.
@@ -12291,7 +12291,7 @@ mod tests {
         let blue = |img: &image::RgbaImage| img.pixels().filter(|p| p[2] > 180 && p[0] < 60 && p[1] < 60).count();
         assert!(red(&whole) > 1000 && blue(&whole) > 1000, "both halves show before cropping");
         // Keeping from the far left leaves only the red half; the preview follows.
-        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[last].kind = BlockKind::Image { asset: Some("pic".into()), alt: "A wide picture".into(), caption: String::new(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: crop_for_ratio(400.0, 200.0, 1.0, 0.0, 0.5) };
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[last].kind = BlockKind::Image { asset: Some("pic".into()), alt: "A wide picture".into(), caption: Default::default(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: crop_for_ratio(400.0, 200.0, 1.0, 0.0, 0.5) };
         h.run_steps(3);
         let left = h.render().expect("renderer");
         assert!(blue(&left) < 100 && red(&left) > 1000, "only the red half is left: {} red, {} blue", red(&left), blue(&left));
@@ -12412,6 +12412,58 @@ mod tests {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-text-sel"), Some((field, 8usize, 12usize))));
             h.run_steps(3);
             h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("web-text-format.png")).unwrap();
+        }
+    }
+
+    #[test]
+    fn gui_web_lesson_headings_statements_quotes_and_captions_format_chosen_words_too() {
+        use brainbend_doc::lesson::BlockKind as K;
+        use brainbend_doc::Attr;
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        let bid = h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].id.clone();
+        let ctx = h.ctx.clone();
+        let words = || Rich::plain("Make this stand out");
+        let cases: Vec<(&str, K, &str)> = vec![
+            ("heading", K::Heading { text: words(), level: 1 }, "t"),
+            ("statement", K::Statement { text: words() }, "t"),
+            ("quote", K::Quote { text: words(), by: "Someone".into() }, "t"),
+            ("image caption", K::Image { asset: None, alt: String::new(), caption: words(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None }, "c"),
+            ("video caption", K::Video { asset: None, captions: None, caption: words() }, "c"),
+            ("audio caption", K::Audio { asset: None, caption: words() }, "c"),
+        ];
+        for (name, kind, part) in cases {
+            h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = kind;
+            h.state_mut().blk = Some(1);
+            h.run_steps(4);
+            let field = egui::Id::new(("lesson-rich", egui::Id::new(("lp", &bid, part.to_string(), 0usize))));
+            let text = |h: &egui_kittest::Harness<'static, App>| match &h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].kind {
+                K::Heading { text, .. } | K::Statement { text } | K::Quote { text, .. } => text.clone(),
+                K::Image { caption, .. } | K::Video { caption, .. } | K::Audio { caption, .. } => caption.clone(),
+                _ => unreachable!(),
+            };
+            // Choose "stand" (5..10 is "this "; 10..15 is "stand") and underline and color it from the panel.
+            ctx.data_mut(|d| { d.insert_temp(egui::Id::new("lesson-text-focus"), (field, bid.clone())); d.insert_temp(egui::Id::new("lesson-text-sel"), Some((field, 10usize, 15usize))); });
+            h.run_steps(2);
+            crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::ToggleUnderline));
+            h.run_steps(3);
+            crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::Color(Rgba(200, 30, 30, 255))));
+            h.run_steps(3);
+            let r = text(&h);
+            assert_eq!(r.text, "Make this stand out", "{name}: the words are unchanged");
+            let runs = &r.runs.as_ref().unwrap_or_else(|| panic!("{name}: nothing was formatted")).first().unwrap().runs;
+            assert_eq!(runs.iter().map(|x| (x.text.as_str(), x.underline, x.color.is_some())).collect::<Vec<_>>(), [("Make this ", None, false), ("stand", Some(true), true), (" out", None, false)], "{name}: only the chosen word");
+            // A heading or statement is already bold, so bold is shown as on, and turning it off for a word is kept.
+            if name == "heading" || name == "statement" {
+                let st = crate::lesson_view::text_state(&ctx, &bid).expect("state");
+                assert!(st.bold && !st.lists, "{name}: its own style is bold and it is not a list");
+                crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::ToggleBold));
+                h.run_steps(3);
+                let runs = text(&h).runs.unwrap()[0].runs.clone();
+                assert_eq!(runs.iter().find(|x| x.text == "stand").unwrap().bold, Some(false), "{name}: the word is plain inside a bold line");
+            }
+            if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
+                h.render().expect("renderer").save(std::path::PathBuf::from(dir).join(format!("web-format-{}.png", name.replace(' ', "-")))).unwrap();
+            }
         }
     }
 
@@ -13965,7 +14017,7 @@ mod tests {
         h.run_steps(2);
         h.event(egui::Event::Text(" Twice.".into()));
         h.run_steps(3);
-        let last = |h: &egui_kittest::Harness<'_, App>| match &h.state().lesson_ref().sections[0].blocks.last().unwrap().kind { brainbend_doc::lesson::BlockKind::Statement { text } => text.clone(), _ => String::new() };
+        let last = |h: &egui_kittest::Harness<'_, App>| match &h.state().lesson_ref().sections[0].blocks.last().unwrap().kind { brainbend_doc::lesson::BlockKind::Statement { text } => text.text.clone(), _ => String::new() };
         assert!(last(&h).contains("Twice."), "typing on the page changes the lesson: {}", last(&h));
         assert!(h.state().dirty);
         // Properties has no box for the same words.

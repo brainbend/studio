@@ -110,6 +110,10 @@ impl Rich {
     pub fn char_fmts(&self) -> Vec<(char, Fmt)> { self.buf().char_fmts() }
     /// Apply an attribute to characters `start..end`.
     pub fn format_range(&mut self, start: usize, end: usize, attr: &Attr) { self.with_buf(|b| b.format_range(start, end, attr)) }
+    /// The same, for words whose own style is already bold or italic (a heading), so that turning bold off is a change that is kept.
+    pub fn format_range_on(&mut self, start: usize, end: usize, attr: &Attr, bold: bool, italic: bool) {
+        self.with_buf(|b| { b.style.bold = bold; b.style.italic = italic; b.format_range(start, end, attr) })
+    }
     pub fn change_case(&mut self, start: usize, end: usize, case: richtext::Case) { self.with_buf(|b| b.change_case(start, end, case)) }
     /// Replace the words, keeping the formatting of the characters that stay; new ones take the format before them.
     pub fn edit_text(&mut self, new: &str) { self.with_buf(|b| b.edit_text(new)) }
@@ -150,6 +154,25 @@ impl<'de> Deserialize<'de> for Rich {
             Either::Rich { text, runs } => Rich { text, runs },
         })
     }
+}
+
+impl std::fmt::Display for Rich {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.text) }
+}
+
+/// For a heading, quote, statement or caption: a string is the words as they are (these were never Markdown, so a `*` in one stays a `*`),
+/// and an object is the words and their runs.
+pub fn plain_or_rich<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Rich, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Plain(String),
+        Rich { text: String, #[serde(default)] runs: Option<Vec<Paragraph>> },
+    }
+    Ok(match Either::deserialize(d)? {
+        Either::Plain(s) => Rich::plain(s),
+        Either::Rich { text, runs } => Rich { text, runs },
+    })
 }
 
 #[cfg(feature = "schema")]

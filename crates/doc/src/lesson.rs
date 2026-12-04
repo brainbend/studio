@@ -92,21 +92,21 @@ pub enum ImageWidth {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BlockKind {
     /// 1, 2 or 3: published as H2, H3 or H4 under the section's title, which is the H1.
-    Heading { text: String, level: u8 },
+    Heading { #[serde(deserialize_with = "crate::rich::plain_or_rich")] text: Rich, level: u8 },
     /// Paragraphs, bullets and numbers in the Markdown subset.
     Text { text: Rich },
-    Image { asset: Option<String>, alt: String, caption: String, width: ImageWidth, decorative: bool, #[serde(default)] crop: Option<[f32; 4]> },
+    Image { asset: Option<String>, alt: String, #[serde(deserialize_with = "crate::rich::plain_or_rich")] caption: Rich, width: ImageWidth, decorative: bool, #[serde(default)] crop: Option<[f32; 4]> },
     /// A picture beside text; on narrow screens they stack.
     ImageText { asset: Option<String>, alt: String, text: Rich, image_right: bool, #[serde(default)] crop: Option<[f32; 4]> },
-    Video { asset: Option<String>, captions: Option<String>, caption: String },
-    Audio { asset: Option<String>, caption: String },
+    Video { asset: Option<String>, captions: Option<String>, #[serde(deserialize_with = "crate::rich::plain_or_rich")] caption: Rich },
+    Audio { asset: Option<String>, #[serde(deserialize_with = "crate::rich::plain_or_rich")] caption: Rich },
     /// A button that opens a web or mail address.
     Button { label: String, url: String },
     Divider,
     Spacer,
-    Quote { text: String, by: String },
+    Quote { #[serde(deserialize_with = "crate::rich::plain_or_rich")] text: Rich, by: String },
     /// A large callout sentence.
-    Statement { text: String },
+    Statement { #[serde(deserialize_with = "crate::rich::plain_or_rich")] text: Rich },
     Items { style: ItemsStyle, items: Vec<Item> },
     /// A graded or survey question (any style the slide player supports).
     KnowledgeCheck(Question),
@@ -154,10 +154,10 @@ impl BlockKind {
                 BlockKind::Statement { text: "The one thing to remember.".into() },
             ]),
             ("Media", vec![
-                BlockKind::Image { asset: None, alt: String::new(), caption: String::new(), width: ImageWidth::Full, decorative: false, crop: None },
+                BlockKind::Image { asset: None, alt: String::new(), caption: Rich::default(), width: ImageWidth::Full, decorative: false, crop: None },
                 BlockKind::ImageText { asset: None, alt: String::new(), text: "Describe the picture here.".into(), image_right: false, crop: None },
-                BlockKind::Video { asset: None, captions: None, caption: String::new() },
-                BlockKind::Audio { asset: None, caption: String::new() },
+                BlockKind::Video { asset: None, captions: None, caption: Rich::default() },
+                BlockKind::Audio { asset: None, caption: Rich::default() },
             ]),
             ("Interactive", vec![
                 items(ItemsStyle::Accordion, "First topic", "Second topic"),
@@ -180,13 +180,13 @@ impl BlockKind {
     pub fn texts_mut(&mut self) -> Vec<TextMut<'_>> {
         use TextMut::{Plain as P, Rich as R};
         match self {
-            BlockKind::Heading { text, .. } | BlockKind::Statement { text } => vec![P(text)],
+            BlockKind::Heading { text, .. } | BlockKind::Statement { text } => vec![R(text)],
             BlockKind::Text { text } => vec![R(text)],
-            BlockKind::Image { alt, caption, .. } => vec![P(alt), P(caption)],
+            BlockKind::Image { alt, caption, .. } => vec![P(alt), R(caption)],
             BlockKind::ImageText { alt, text, .. } => vec![P(alt), R(text)],
-            BlockKind::Video { caption, .. } | BlockKind::Audio { caption, .. } => vec![P(caption)],
+            BlockKind::Video { caption, .. } | BlockKind::Audio { caption, .. } => vec![R(caption)],
             BlockKind::Button { label, .. } | BlockKind::Continue { label } => vec![P(label)],
-            BlockKind::Quote { text, by } => vec![P(text), P(by)],
+            BlockKind::Quote { text, by } => vec![R(text), P(by)],
             BlockKind::Items { items, .. } => items.iter_mut().flat_map(|i| [P(&mut i.title), R(&mut i.body)]).collect(),
             BlockKind::KnowledgeCheck(q) => {
                 let mut v: Vec<TextMut<'_>> = vec![P(&mut q.prompt), P(&mut q.feedback_correct), P(&mut q.feedback_incorrect)];

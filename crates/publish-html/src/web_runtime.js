@@ -78,6 +78,8 @@
     if (r.highlight) st.push('background-color:' + rgba(r.highlight));
     if (r.font_family && /^[\w \-]+$/.test(r.font_family)) st.push('font-family:"' + r.font_family + '",sans-serif');
     if (r.spacing) st.push('letter-spacing:' + r.spacing + 'px');
+    if (r.bold === false) st.push('font-weight:400');
+    if (r.italic === false) st.push('font-style:normal');
     var deco = [];
     if (r.underline === true && !r.link) deco.push('underline');
     if (r.underline === false) st.push('text-decoration:none');
@@ -121,11 +123,23 @@
     return frag;
   }
 
+  // One line of formatted words (a heading, a statement, a quotation, a caption): the runs inside the element, paragraphs on <br>. A string is plain words.
+  function plain(v) { return !v ? '' : typeof v === 'string' ? v : String(v.text || ''); }
+  function fill(node, v) {
+    if (!v || typeof v === 'string' || !v.runs) { node.textContent = plain(v); return node; }
+    v.runs.forEach(function (p, i) {
+      if (i) node.appendChild(el('br'));
+      p.runs.forEach(function (r) { if (r.text !== '') node.appendChild(runNode(r)); });
+    });
+    return node;
+  }
+  function wrapped(tag, cls, v) { return fill(el(tag, cls), v); }
+
   // ---- blocks -----------------------------------------------------------------------------------
   function figure(img, caption, width) {
     var f = el('figure', 'wl-figure' + (width === 'Medium' ? ' wl-w-medium' : width === 'Small' ? ' wl-w-small' : ''));
     f.appendChild(img);
-    if (caption) f.appendChild(el('figcaption', null, caption));
+    if (plain(caption)) f.appendChild(wrapped('figcaption', null, caption));
     return f;
   }
   function picture(d, decorative) {
@@ -210,7 +224,7 @@
         // The level asked for sets how big it looks; the tag never skips a level (a screen reader's outline).
         var want = Math.min(4, Math.max(2, (d.level || 2) + 1)), real = Math.min(want, lastHeading + 1);
         lastHeading = real;
-        return el('h' + real, 'wl-heading wl-hl-' + want, d.text);
+        return wrapped('h' + real, 'wl-heading wl-hl-' + want, d.text);
       case 'Text': n = el('div', 'wl-text'); n.appendChild(md(d.text)); return n;
       case 'Image': return d.asset ? figure(picture(d, d.decorative), d.caption, d.width) : el('div');
       case 'ImageText':
@@ -222,7 +236,7 @@
         if (d.captions && url(d.captions)) { var tr = el('track'); tr.kind = 'captions'; tr.src = url(d.captions); tr.label = 'Captions'; tr.srclang = 'en'; tr.default = true; v.appendChild(tr); }
         return figure(v, d.caption);
       case 'Audio':
-        var a = el('audio'); a.controls = true; a.preload = 'metadata'; a.src = url(d.asset); a.setAttribute('aria-label', d.caption || 'Audio clip');
+        var a = el('audio'); a.controls = true; a.preload = 'metadata'; a.src = url(d.asset); a.setAttribute('aria-label', plain(d.caption) || 'Audio clip');
         return figure(a, d.caption);
       case 'Button':
         n = el('div', 'wl-buttonrow'); var link = el('a', 'wl-btn', d.label);
@@ -231,9 +245,9 @@
       case 'Divider': return el('hr', 'wl-divider');
       case 'Spacer': n = el('div', 'wl-spacer'); n.setAttribute('aria-hidden', 'true'); return n;
       case 'Quote':
-        n = el('blockquote', 'wl-quote'); n.appendChild(el('p', null, d.text));
+        n = el('blockquote', 'wl-quote'); n.appendChild(wrapped('p', null, d.text));
         if (d.by) n.appendChild(el('footer', null, d.by)); return n;
-      case 'Statement': return el('p', 'wl-statement', d.text);
+      case 'Statement': return wrapped('p', 'wl-statement', d.text);
       case 'Items': return itemsBlock(d);
       case 'KnowledgeCheck':
         n = el('div', 'wl-q');

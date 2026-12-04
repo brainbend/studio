@@ -23,18 +23,22 @@ add_video and add_audio take a web address or a file you saved, or no source at 
 set_banner_picture sets the picture on the title page. Do not use pictures, video or audio you have no right to use.";
 
 /// A block's JSON as the AI reads it: formatted text (the words and their runs) is shown as the Markdown the AI writes it in.
-fn markdown_for_ai(v: &mut Value) {
+fn markdown_for_ai(v: &mut Value) { markdown_in(v, false) }
+
+/// `plain` is for a heading, statement, quotation or caption, which are words and not Markdown: the AI reads and writes their words alone.
+fn markdown_in(v: &mut Value, plain: bool) {
     match v {
         Value::Object(m) => {
-            for (_, x) in m.iter_mut() {
+            for (k, x) in m.iter_mut() {
+                let words = matches!(k.as_str(), "Heading" | "Statement" | "Quote" | "caption") || plain && k == "text";
                 let is_rich = matches!(x, Value::Object(o) if o.get("text").is_some_and(Value::is_string) && o.keys().all(|k| k == "text" || k == "runs"));
                 if is_rich {
-                    if let Ok(r) = serde_json::from_value::<Rich>(x.clone()) { *x = Value::String(r.to_markdown()); continue; }
+                    if let Ok(r) = serde_json::from_value::<Rich>(x.clone()) { *x = Value::String(if plain || k == "caption" { r.text } else { r.to_markdown() }); continue; }
                 }
-                markdown_for_ai(x);
+                markdown_in(x, words);
             }
         }
-        Value::Array(a) => a.iter_mut().for_each(markdown_for_ai),
+        Value::Array(a) => a.iter_mut().for_each(|x| markdown_in(x, plain)),
         _ => {}
     }
 }
@@ -388,7 +392,7 @@ impl App {
         let n = match existing {
             Some(n) => {
                 match &mut l.sections[i].blocks[n].kind {
-                    BlockKind::Image { asset, alt: a2, decorative: d2, caption: c2, .. } => { *asset = Some(key); if let Some(t) = alt { *a2 = t; } *d2 = decorative; if let Some(c) = &credit_line { *c2 = if c2.is_empty() { c.clone() } else { format!("{c2} {c}") }; } }
+                    BlockKind::Image { asset, alt: a2, decorative: d2, caption: c2, .. } => { *asset = Some(key); if let Some(t) = alt { *a2 = t; } *d2 = decorative; if let Some(c) = &credit_line { *c2 = if c2.is_empty() { c.clone().into() } else { format!("{c2} {c}").into() }; } }
                     BlockKind::ImageText { asset, alt: a2, .. } => { *asset = Some(key); if let Some(t) = alt { *a2 = t; } }
                     _ => return Err("That block is not a picture block. Leave out `block` to add a new one.".into()),
                 }
@@ -398,7 +402,7 @@ impl App {
                 let caption = match (&credit_line, caption.is_empty()) { (Some(c), true) => c.clone(), (Some(c), false) => format!("{caption} {c}"), (None, _) => caption };
                 let kind = match text {
                     Some(t) => BlockKind::ImageText { asset: Some(key), alt: alt.unwrap_or_default(), text: Rich::from_markdown(&match &credit_line { Some(c) => format!("{t}\n\n*{c}*"), None => t }), image_right, crop: None },
-                    None => BlockKind::Image { asset: Some(key), alt: alt.unwrap_or_default(), caption, width, decorative, crop: None },
+                    None => BlockKind::Image { asset: Some(key), alt: alt.unwrap_or_default(), caption: caption.into(), width, decorative, crop: None },
                 };
                 l.sections[i].blocks.insert(at, Block { id, kind });
                 at
@@ -448,13 +452,13 @@ impl App {
         let n = match existing {
             Some(n) => {
                 match (&mut l.sections[i].blocks[n].kind, video) {
-                    (BlockKind::Video { asset: a2, caption: c2, .. }, true) | (BlockKind::Audio { asset: a2, caption: c2 }, false) => { if asset.is_some() { *a2 = asset; } if !caption.is_empty() { *c2 = caption; } }
+                    (BlockKind::Video { asset: a2, caption: c2, .. }, true) | (BlockKind::Audio { asset: a2, caption: c2 }, false) => { if asset.is_some() { *a2 = asset; } if !caption.is_empty() { *c2 = caption.into(); } }
                     _ => return Err(format!("That block is not a {} block. Leave out `block` to add a new one.", if video { "video" } else { "audio" })),
                 }
                 n
             }
             None => {
-                let kind = if video { BlockKind::Video { asset, captions: None, caption } } else { BlockKind::Audio { asset, caption } };
+                let kind = if video { BlockKind::Video { asset, captions: None, caption: caption.clone().into() } } else { BlockKind::Audio { asset, caption: caption.into() } };
                 l.sections[i].blocks.insert(at, Block { id, kind });
                 at
             }

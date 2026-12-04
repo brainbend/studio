@@ -1101,32 +1101,32 @@ impl App {
         match &mut block.kind {
             BlockKind::Heading { text, level } => {
                 let size = match *level { 1 => 36.0, 2 => 28.0, _ => 21.0 };
-                styled_edit(ui, fid("t", 0), text, size, lk.text, true, false, "Heading", lk.muted, false, false);
+                rich_edit(ui, ctx, fid("t", 0), text, "Heading", lk, TextLook { size, color: lk.text, bold: true, ..TextLook::line(lk) });
             }
-            BlockKind::Text { text } => { rich_edit(ui, ctx, fid("t", 0), text, 18.0, "Write your text here", lk, false); }
+            BlockKind::Text { text } => { rich_edit(ui, ctx, fid("t", 0), text, "Write your text here", lk, TextLook::body(lk)); }
             BlockKind::Image { asset, caption, width, crop, .. } => {
                 let max = match width { ImageWidth::Full => w, ImageWidth::Medium => 620.0_f32.min(w), ImageWidth::Small => 380.0_f32.min(w) };
                 let crop = *crop;
                 ui.vertical_centered(|ui| {
                     self.picture(ui, ctx, asset.as_deref(), crop, "No picture chosen. Choose one in Properties.", max, lk);
                 });
-                styled_edit(ui, fid("c", 0), caption, 15.0, lk.muted, false, false, "Add a caption", lk.muted, false, false);
+                rich_edit(ui, ctx, fid("c", 0), caption, "Add a caption", lk, TextLook { size: 15.0, color: lk.muted, ..TextLook::line(lk) });
             }
             BlockKind::ImageText { asset, text, image_right, crop, .. } => {
                 let (asset, image_right, crop) = (asset.clone(), *image_right, *crop);
                 ui.columns(2, |cols| {
                     let (pic, txt) = picture_text_columns(image_right);
                     cols[pic].vertical(|ui| self.picture(ui, ctx, asset.as_deref(), crop, "No picture chosen. Choose one in Properties.", w / 2.0, lk));
-                    rich_edit(&mut cols[txt], ctx, fid("t", 0), text, 18.0, "Describe the picture here", lk, false);
+                    rich_edit(&mut cols[txt], ctx, fid("t", 0), text, "Describe the picture here", lk, TextLook::body(lk));
                 });
             }
             BlockKind::Video { asset, caption, .. } => {
                 stand_in(ui, (w * 9.0 / 16.0).min(420.0), &format!("▶  Video: {}", self.asset_name(asset.as_deref())));
-                styled_edit(ui, fid("c", 0), caption, 15.0, lk.muted, false, false, "Add a caption", lk.muted, false, false);
+                rich_edit(ui, ctx, fid("c", 0), caption, "Add a caption", lk, TextLook { size: 15.0, color: lk.muted, ..TextLook::line(lk) });
             }
             BlockKind::Audio { asset, caption } => {
                 stand_in(ui, 56.0, &format!("♪  Audio: {}", self.asset_name(asset.as_deref())));
-                styled_edit(ui, fid("c", 0), caption, 15.0, lk.muted, false, false, "Add a caption", lk.muted, false, false);
+                rich_edit(ui, ctx, fid("c", 0), caption, "Add a caption", lk, TextLook { size: 15.0, color: lk.muted, ..TextLook::line(lk) });
             }
             BlockKind::Button { label, .. } => { pill(ui, fid("t", 0), label, lk); }
             BlockKind::Continue { label } => {
@@ -1143,7 +1143,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.add_space(34.0);
                     ui.vertical(|ui| {
-                        styled_edit(ui, fid("t", 0), text, 24.0, lk.text, false, true, "A quotation", lk.muted, false, true);
+                        rich_edit(ui, ctx, fid("t", 0), text, "A quotation", lk, TextLook { size: 24.0, italic: true, single: false, ..TextLook::line(lk) });
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("—").color(lk.muted).size(16.0));
                             styled_edit(ui, fid("by", 0), by, 16.0, lk.muted, false, false, "Said by", lk.muted, false, false);
@@ -1162,7 +1162,7 @@ impl App {
                     ui.add_space(((w - 800.0) / 2.0).max(24.0));
                     ui.vertical(|ui| {
                         ui.set_width((w - 48.0).min(800.0));
-                        styled_edit(ui, fid("t", 0), text, 30.0, lk.on_accent, true, false, "The one thing to remember", lk.on_accent.gamma_multiply(0.6), true, true);
+                        rich_edit(ui, ctx, fid("t", 0), text, "The one thing to remember", lk, TextLook { size: 30.0, color: lk.on_accent, hint: lk.on_accent.gamma_multiply(0.6), bold: true, center: true, single: false, ..TextLook::line(lk) });
                     });
                 });
                 ui.add_space(48.0);
@@ -1195,7 +1195,7 @@ impl App {
                         let line = ui.cursor().top();
                         ui.painter().line_segment([egui::pos2(ui.min_rect().left(), line), egui::pos2(ui.min_rect().left() + w, line)], egui::Stroke::new(2.0, lk.line));
                         ui.add_space(14.0);
-                        if let Some(it) = items.get_mut(active) { rich_edit(ui, ctx, fid("ib", active), &mut it.body, 18.0, "Add the details here", lk, false); }
+                        if let Some(it) = items.get_mut(active) { rich_edit(ui, ctx, fid("ib", active), &mut it.body, "Add the details here", lk, TextLook::body(lk)); }
                     }
                     ItemsStyle::Flashcards => {
                         let cols = if w > 700.0 { 3 } else { 2 };
@@ -1209,7 +1209,7 @@ impl App {
                                         ui.set_width(ui.available_width());
                                         styled_edit(ui, fid("it", i), &mut it.title, 18.0, lk.text, true, false, "Front of card", lk.muted, true, true);
                                         ui.add_space(6.0);
-                                        rich_edit(ui, ctx, fid("ib", i), &mut it.body, 15.0, "Back of card", lk, true);
+                                        rich_edit(ui, ctx, fid("ib", i), &mut it.body, "Back of card", lk, TextLook { size: 15.0, center: true, ..TextLook::body(lk) });
                                     });
                                 }
                             });
@@ -1223,7 +1223,7 @@ impl App {
                             let card = matches!(style, ItemsStyle::Accordion);
                             let body = |ui: &mut egui::Ui, it: &mut Item| {
                                 styled_edit(ui, fid("it", i), &mut it.title, 19.0, if timeline { lk.accent_text } else { lk.text }, true, false, if timeline { "Date or label" } else { "Title" }, lk.muted, false, false);
-                                rich_edit(ui, ctx, fid("ib", i), &mut it.body, 17.0, "Add the details here", lk, false);
+                                rich_edit(ui, ctx, fid("ib", i), &mut it.body, "Add the details here", lk, TextLook { size: 17.0, ..TextLook::body(lk) });
                             };
                             if card {
                                 egui::Frame::new().fill(lk.soft).stroke(egui::Stroke::new(1.0, lk.line)).corner_radius(14).inner_margin(egui::Margin::symmetric(20, 14)).show(ui, |ui| { ui.set_width(ui.available_width()); body(ui, it); });
@@ -1388,6 +1388,23 @@ pub(crate) struct TextState {
     pub fmts: Vec<brainbend_doc::Fmt>,
     pub whole: bool,
     pub list: brainbend_doc::ListStyle,
+    /// The style of the text itself (a heading is bold, a quotation italic), which a word is unless the author says otherwise.
+    pub bold: bool,
+    pub italic: bool,
+    pub size: f32,
+    /// Whether the text can be a list (a heading or caption is one line).
+    pub lists: bool,
+}
+
+/// How a piece of text on the page looks before the author formats any of it, and whether it is one line.
+#[derive(Clone, Copy)]
+struct TextLook { size: f32, color: egui::Color32, hint: egui::Color32, bold: bool, italic: bool, single: bool, center: bool, lists: bool }
+
+impl TextLook {
+    /// Paragraphs of the page's text.
+    fn body(lk: &Look) -> Self { TextLook { size: 18.0, color: lk.text, hint: lk.muted, bold: false, italic: false, single: false, center: false, lists: true } }
+    /// One line (a heading, a caption), which the caller sets the size and color of.
+    fn line(lk: &Look) -> Self { TextLook { single: true, lists: false, ..Self::body(lk) } }
 }
 
 const TEXT_ACTION: &str = "lesson-text-action";
@@ -1408,7 +1425,8 @@ pub(crate) fn text_state(ctx: &egui::Context, block: &str) -> Option<TextState> 
 fn color32(c: Rgba) -> egui::Color32 { egui::Color32::from_rgba_unmultiplied(c.0, c.1, c.2, c.3) }
 
 /// The words laid out with each character's own formatting.
-fn rich_job(ctx: &egui::Context, rich: &Rich, size: f32, lk: &Look, wrap: f32) -> egui::text::LayoutJob {
+fn rich_job(ctx: &egui::Context, rich: &Rich, t: &TextLook, lk: &Look, wrap: f32) -> egui::text::LayoutJob {
+    let size = t.size;
     let mut job = egui::text::LayoutJob::default();
     let fmts = rich.char_fmts();
     let mut i = 0;
@@ -1417,13 +1435,13 @@ fn rich_job(ctx: &egui::Context, rich: &Rich, size: f32, lk: &Look, wrap: f32) -
         while j < fmts.len() && fmts[j].1 == fmts[i].1 { j += 1; }
         let f = &fmts[i].1;
         let text: String = fmts[i..j].iter().map(|c| c.0).collect();
-        let bold = f.bold.unwrap_or(false);
-        let col = f.color.map(color32).unwrap_or(if f.link.is_some() { lk.accent_text } else { lk.text });
+        let bold = f.bold.unwrap_or(t.bold);
+        let col = f.color.map(color32).unwrap_or(if f.link.is_some() && t.color == lk.text { lk.accent_text } else { t.color });
         let underline = f.underline.unwrap_or(f.link.is_some());
         job.append(&text, 0.0, egui::text::TextFormat {
             font_id: page_font(ctx, false, bold, f.size.unwrap_or(size)),
             color: col,
-            italics: f.italic.unwrap_or(false),
+            italics: f.italic.unwrap_or(t.italic),
             underline: if underline { egui::Stroke::new(1.0, col) } else { egui::Stroke::NONE },
             strikethrough: if f.strike.unwrap_or(false) { egui::Stroke::new(1.0, col) } else { egui::Stroke::NONE },
             background: f.highlight.map(color32).unwrap_or(egui::Color32::TRANSPARENT),
@@ -1440,7 +1458,7 @@ fn rich_job(ctx: &egui::Context, rich: &Rich, size: f32, lk: &Look, wrap: f32) -
 /// Text that is edited where it stands, with each word as formatted as the author made it. The Properties panel (and ⌘B, ⌘I, ⌘U) change
 /// the chosen words alone, or all of it when none are chosen. It is the same text model, and the same editing code, as a slide's text box.
 #[allow(clippy::too_many_arguments)]
-fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, rich: &mut Rich, size: f32, hint: &str, lk: &Look, center: bool) {
+fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, rich: &mut Rich, hint: &str, lk: &Look, t: TextLook) {
     use brainbend_doc::Attr;
     let field = egui::Id::new(("lesson-rich", id));
     let block: String = ctx.data(|d| d.get_temp(egui::Id::new("lesson-cur-block"))).unwrap_or_default();
@@ -1473,26 +1491,27 @@ fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, rich: &mut Ri
         let n = chars(rich);
         let (x, y) = chosen(ctx, n).unwrap_or((0, n));
         match a {
-            TextAction::Attr(attr) => rich.format_range(x, y, &attr),
-            TextAction::List(l) => rich.set_list(l),
+            TextAction::Attr(attr) => rich.format_range_on(x, y, &attr, t.bold, t.italic),
+            TextAction::List(l) => if t.lists { rich.set_list(l) },
             TextAction::Case(c) => rich.change_case(x, y, c),
         }
     }
     let mut buf = rich.text.clone();
     let before = rich.clone();
     let mut layouter = |ui: &egui::Ui, b: &dyn egui::TextBuffer, wrap: f32| {
-        let job = if b.as_str() == before.text { rich_job(ui.ctx(), &before, size, lk, wrap) } else { let mut t = before.clone(); t.edit_text(b.as_str()); rich_job(ui.ctx(), &t, size, lk, wrap) };
+        let job = if b.as_str() == before.text { rich_job(ui.ctx(), &before, &t, lk, wrap) } else { let mut r = before.clone(); r.edit_text(b.as_str()); rich_job(ui.ctx(), &r, &t, lk, wrap) };
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    let hint = egui::RichText::new(hint).size(size).color(lk.muted);
-    let mut edit = egui::TextEdit::multiline(&mut buf).id(field).frame(egui::Frame::NONE).layouter(&mut layouter).hint_text(hint).desired_rows(1).desired_width(f32::INFINITY).text_color(lk.text);
-    if center { edit = edit.horizontal_align(egui::Align::Center); }
+    let hint = egui::RichText::new(hint).size(t.size).color(t.hint);
+    let edit = if t.single { egui::TextEdit::singleline(&mut buf) } else { egui::TextEdit::multiline(&mut buf).desired_rows(1) };
+    let mut edit = edit.id(field).frame(egui::Frame::NONE).layouter(&mut layouter).hint_text(hint).desired_width(f32::INFINITY).text_color(t.color);
+    if t.center { edit = edit.horizontal_align(egui::Align::Center); }
     let out = edit.show(ui);
     spell_marks(ui, &out.galley, out.galley_pos);
     if buf != rich.text { rich.edit_text(&buf); }
     let r = out.response.response;
-    let mut t = rich.text.clone();
-    if spell_menu(&r, &mut t) { rich.edit_text(&t); }
+    let mut spelled = rich.text.clone();
+    if spell_menu(&r, &mut spelled) { rich.edit_text(&spelled); }
     if r.has_focus() || r.clicked() { ctx.data_mut(|d| d.insert_temp(egui::Id::new(TEXT_FOCUS), (field, block.clone()))); }
     if r.has_focus() {
         match chosen(ctx, chars(rich)) {
@@ -1507,7 +1526,7 @@ fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, rich: &mut Ri
         let sel = chosen(ctx, n);
         let (x, y) = sel.unwrap_or((0, n));
         let fmts: Vec<brainbend_doc::Fmt> = rich.char_fmts().into_iter().enumerate().filter(|(i, _)| *i >= x && *i < y).map(|(_, (_, f))| f).collect();
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new(TEXT_STATE), TextState { block: block.clone(), fmts, whole: sel.is_none(), list: rich.list_style() }));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(TEXT_STATE), TextState { block: block.clone(), fmts, whole: sel.is_none(), list: rich.list_style(), bold: t.bold, italic: t.italic, size: t.size, lists: t.lists }));
     }
 }
 
@@ -1541,11 +1560,12 @@ fn text_format_panel(ui: &mut egui::Ui, block: &str) {
         let st = text_state(&ctx, block);
         if st.is_none() { panel::note(ui, "Click in the text on the page and choose words to format just those. With none chosen, a change covers all of that text."); }
         let fmts = st.as_ref().map(|s| s.fmts.clone()).unwrap_or_default();
+        let (base_bold, base_italic, lists, base_size) = st.as_ref().map(|s| (s.bold, s.italic, s.lists, s.size)).unwrap_or((false, false, true, 18.0));
         let all = |f: &dyn Fn(&brainbend_doc::Fmt) -> bool| !fmts.is_empty() && fmts.iter().all(f);
         ui.add_enabled_ui(st.is_some(), |ui| {
             panel::row(ui, "Emphasis", "", |ui, _| {
-                if ribbon::icon_button(ui, ribbon::BOLD, all(&|f| f.bold == Some(true)), "Bold (⌘B)").clicked() { post(TextAction::Attr(Attr::ToggleBold)); }
-                if ribbon::icon_button(ui, ribbon::ITALIC, all(&|f| f.italic == Some(true)), "Italic (⌘I)").clicked() { post(TextAction::Attr(Attr::ToggleItalic)); }
+                if ribbon::icon_button(ui, ribbon::BOLD, all(&|f| f.bold.unwrap_or(base_bold)), "Bold (⌘B)").clicked() { post(TextAction::Attr(Attr::ToggleBold)); }
+                if ribbon::icon_button(ui, ribbon::ITALIC, all(&|f| f.italic.unwrap_or(base_italic)), "Italic (⌘I)").clicked() { post(TextAction::Attr(Attr::ToggleItalic)); }
                 if ribbon::icon_button(ui, ribbon::UNDERLINE, all(&|f| f.underline.unwrap_or(f.link.is_some())), "Underline (⌘U)").clicked() { post(TextAction::Attr(Attr::ToggleUnderline)); }
                 if ribbon::icon_button(ui, ribbon::STRIKE, all(&|f| f.strike == Some(true)), "Strikethrough").clicked() { post(TextAction::Attr(Attr::ToggleStrike)); }
             });
@@ -1557,7 +1577,7 @@ fn text_format_panel(ui: &mut egui::Ui, block: &str) {
             });
             if color_set { if let Some(c) = color { post(TextAction::Attr(Attr::Color(c))); } }
             if hl_set { post(TextAction::Attr(Attr::Highlight(hl))); }
-            let mut size = fmts.first().and_then(|f| f.size).unwrap_or(18.0);
+            let mut size = fmts.first().and_then(|f| f.size).unwrap_or(base_size);
             panel::row(ui, "Size", "", |ui, cw| {
                 if ui.add_sized([cw.min(96.0), panel::ROW_H], egui::DragValue::new(&mut size).range(8.0..=96.0).suffix(" px")).changed() { post(TextAction::Attr(Attr::Size(size))); }
             });
@@ -1581,7 +1601,8 @@ fn text_format_panel(ui: &mut egui::Ui, block: &str) {
             let list = st.as_ref().map(|s| s.list).unwrap_or(ListStyle::None);
             let case_opts = [(0u8, "Sentence case."), (1, "lowercase"), (2, "UPPERCASE"), (3, "Capitalize Each Word"), (4, "tOGGLE cASE")];
             let mut case_pick = None;
-            panel::pair(ui, ("List", ""), ("Case", ""), |ui, w, i| {
+            panel::pair(ui, (if lists { "List" } else { "" }, ""), ("Case", ""), |ui, w, i| {
+                if i == 0 && !lists { return; }
                 if i == 0 {
                     ui.horizontal(|ui| {
                         if ribbon::icon_button(ui, ribbon::LIST_BULLETS, list == ListStyle::Bullet, "Bullets").clicked() { post(TextAction::List(if list == ListStyle::Bullet { ListStyle::None } else { ListStyle::Bullet })); }
@@ -1681,6 +1702,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
     match kind {
         BlockKind::Heading { text, level } => {
             let _ = &text;
+            text_format_panel(ui, id);
             sec(ui, "appearance", "Appearance", true, |ui| {
                 let (a1, a2, a3) = (
                     |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::heading_level(p, r, c, 1),
@@ -1706,7 +1728,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
                 if asset_row(ui, "Picture", asset.as_deref(), names, want, LessonAsset::Image, "Choose Picture…", true) { *asset = None; changed = true; }
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);
             });
-            let _ = &caption;
+            text_format_panel(ui, id);
             sec(ui, "appearance", "Appearance", false, |ui| {
                 let (a1, a2, a3) = (
                     |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::image_width(p, r, c, 1.0),
@@ -1749,14 +1771,14 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
         }
         BlockKind::Video { asset, captions, caption } => {
             sec(ui, "picture", "Video", true, |ui| { if asset_row(ui, "Video", asset.as_deref(), names, want, LessonAsset::Video, "Choose Video…", true) { *asset = None; changed = true; } });
-            let _ = &caption;
+            text_format_panel(ui, id);
             sec(ui, "access", "Accessibility", false, |ui| {
                 if asset_row(ui, "Captions", captions.as_deref(), names, want, LessonAsset::Captions, "Choose Captions (.vtt)…", true) { *captions = None; changed = true; }
             });
         }
         BlockKind::Audio { asset, caption } => {
             sec(ui, "picture", "Audio", true, |ui| { if asset_row(ui, "Audio", asset.as_deref(), names, want, LessonAsset::Audio, "Choose Audio…", true) { *asset = None; changed = true; } });
-            let _ = &caption;
+            text_format_panel(ui, id);
         }
         BlockKind::Button { label, url } => {
             let _ = &label;
@@ -1771,10 +1793,12 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
         }
         BlockKind::Quote { text, by } => {
             let _ = (&text, &by);
+            text_format_panel(ui, id);
             ui.weak("Write the quotation, and who said it, on the page.");
         }
         BlockKind::Statement { text } => {
             let _ = &text;
+            text_format_panel(ui, id);
             ui.weak("Write the statement on the page.");
         }
         BlockKind::Items { style, items } => {
