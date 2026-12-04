@@ -6969,8 +6969,12 @@ impl App {
             if let (true, Some(k), true) = (o.text.is_empty(), o.placeholder, scale > 0.25) {
                 // An empty placeholder: outline and prompt while editing (never published).
                 painter.rect_stroke(r, 0.0, egui::Stroke::new(1.0, egui::Color32::from_gray(170)), egui::StrokeKind::Inside);
-                let at = r.left_top() + egui::vec2(o.margins[0], o.margins[1]) * scale;
-                painter.with_clip_rect(r).text(at, egui::Align2::LEFT_TOP, k.prompt(), egui::FontId::new((o.style.size * scale).max(8.0), font_family(&o.style.font_family)), color(o.style.color).gamma_multiply(0.5));
+                // The prompt is for an empty placeholder. The one being edited has its text cleared here only so it is not drawn twice
+                // (the edit box shows it), so it must not show its prompt behind what is typed.
+                if self.view.editing != Some((li, oi)) {
+                    let at = r.left_top() + egui::vec2(o.margins[0], o.margins[1]) * scale;
+                    painter.with_clip_rect(r).text(at, egui::Align2::LEFT_TOP, k.prompt(), egui::FontId::new((o.style.size * scale).max(8.0), font_family(&o.style.font_family)), color(o.style.color).gamma_multiply(0.5));
+                }
             }
             if let (Some(b), false) = (o.table_borders, boxless) {
                 // A table cell with its own border on each side.
@@ -17270,6 +17274,45 @@ mod tests {
         open_bars(&h, 0, &["Hotspot"]);
         h.run_steps(8);
         assert!(h.query_all_by_label("Outline").count() > 0, "the outline tool is in the hotspot's tab");
+    }
+
+    #[test]
+    fn gui_editing_an_empty_placeholder_does_not_show_its_prompt_behind_the_typing() {
+        use brainbend_doc::PlaceholderKind;
+        for (kind, name) in [(PlaceholderKind::Heading2, "heading"), (PlaceholderKind::Text, "text"), (PlaceholderKind::Title, "title")] {
+            let mut a = app();
+            let theme = a.project.as_ref().unwrap().theme.clone();
+            let mut o = brainbend_doc::master::placeholder_object("ph", kind, &theme, 200.0, 300.0, 1200.0, 200.0);
+            o.text.clear();
+            o.rich = None;
+            a.insert(o);
+            let (li, oi) = a.view.selected.unwrap();
+            let mut h = harness(a);
+            h.run_steps(4);
+            let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
+            let o = h.state().project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
+            // The inside of the object, clear of its outline, its frame and the edit cursor at its left edge.
+            let inner = egui::Rect::from_min_size(origin + egui::vec2(o.x + 40.0, o.y + 20.0) * scale, egui::vec2(o.w - 80.0, o.h - 40.0) * scale);
+            let marks = |img: &image::RgbaImage| {
+                let mut n = 0;
+                for y in inner.top() as u32..inner.bottom() as u32 { for x in inner.left() as u32..inner.right() as u32 {
+                    let p = img.get_pixel(x, y).0;
+                    if p[0] < 235 || p[1] < 235 || p[2] < 235 { n += 1; }
+                } }
+                n
+            };
+            h.state_mut().view.selected = None;
+            h.run_steps(3);
+            let prompt_marks = marks(&h.render().expect("renderer"));
+            assert!(prompt_marks > 150, "{name}: an empty placeholder shows its prompt ({prompt_marks})");
+            h.state_mut().view.editing = Some((li, oi));
+            h.state_mut().view.editing_old = String::new();
+            h.run_steps(4);
+            let shot = h.render().expect("renderer");
+            if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { shot.save(std::path::PathBuf::from(dir).join(format!("placeholder-editing-{name}.png"))).unwrap(); }
+            let editing_marks = marks(&shot);
+            assert!(editing_marks < 20, "{name}: while it is edited nothing is drawn behind the typing ({editing_marks} marks; {prompt_marks} with the prompt)");
+        }
     }
 
     #[test]
