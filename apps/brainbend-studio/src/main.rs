@@ -10084,10 +10084,17 @@ mod tests {
         assert!(h.state().assistant.setup_open);
         assert!(h.query_by_label("Use an API key").is_some() && h.query_by_label("Use a subscription").is_some(), "two ways to set up");
         assert!(h.query_by_label("Save Key").is_some(), "the key comes first");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-key.png")).unwrap(); }
         assert!(h.query_by_label_contains("goes to Anthropic and is billed to your key").is_some(), "it says where the lesson's content goes");
         h.state_mut().assistant.settings.keys[0] = "sk-ant-test".into();
         h.run_steps(3);
         assert!(h.query_by_label_contains("✓ Key saved").is_some() && h.query_by_label("Save Key").is_none());
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-saved.png")).unwrap(); }
+        h.get_by_label("Use a subscription").click();
+        h.run_steps(3);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-subscription.png")).unwrap(); }
+        h.get_by_label("Use an API key").click();
+        h.run_steps(3);
         h.get_by_label("Done").click();
         h.run_steps(3);
         assert!(!h.state().assistant.setup_open);

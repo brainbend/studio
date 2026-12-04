@@ -404,9 +404,9 @@ impl App {
     /// A box for a model id that is not in the list.
     pub(super) fn other_model_ui(&mut self, ui: &mut egui::Ui) {
         let busy = self.assistant.busy();
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.assistant.model_input).hint_text("Another model id").desired_width(160.0));
-            if ui.add_enabled(!busy && !self.assistant.model_input.trim().is_empty(), egui::Button::new("Use")).on_hover_text("Used as typed; a wrong id is refused with an error").clicked() {
+        panel::row(ui, "Other Model", "", |ui, cw| {
+            ui.add_sized([(cw - 52.0).max(60.0), panel::ROW_H], egui::TextEdit::singleline(&mut self.assistant.model_input).hint_text("Another model id"));
+            if ui.add_enabled(!busy && !self.assistant.model_input.trim().is_empty(), egui::Button::new("Use").min_size(egui::vec2(40.0, panel::ROW_H))).on_hover_text("Used as typed; a wrong id is refused with an error").clicked() {
                 let typed = self.assistant.model_input.trim().to_string();
                 self.assistant.settings.set_model(&typed);
                 self.assistant.model_input.clear();

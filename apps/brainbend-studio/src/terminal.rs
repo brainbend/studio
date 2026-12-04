@@ -484,15 +484,17 @@ impl App {
     pub(super) fn terminal_ui(&mut self, ui: &mut egui::Ui) {
         let mut restart = false;
         let mut close = false;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(self.assistant.terminal.as_ref().map(|t| t.name.as_str()).unwrap_or("")).strong());
-            if ui.small_button("Restart").on_hover_text("Start it again").clicked() { restart = true; }
-            if ui.small_button("Close").on_hover_text("Stop it and close the terminal").clicked() { close = true; }
-            if ui.small_button("Settings").clicked() { self.assistant.setup_open = true; }
-        });
-        if let Some(e) = &self.assistant.terminal_error { ui.colored_label(egui::Color32::from_rgb(220, 70, 70), e); }
+        ui.add_space(4.0);
+        egui::Sides::new().height(crate::panel::ROW_H).shrink_left().truncate().show(ui,
+            |ui| { ui.add(egui::Label::new(egui::RichText::new(self.assistant.terminal.as_ref().map(|t| t.name.as_str()).unwrap_or("")).strong()).truncate()); },
+            |ui| {
+                if ui.button("Settings").clicked() { self.assistant.setup_open = true; }
+                if ui.button("Close").on_hover_text("Stop it and close the terminal").clicked() { close = true; }
+                if ui.button("Restart").on_hover_text("Start it again").clicked() { restart = true; }
+            });
+        if let Some(e) = &self.assistant.terminal_error { crate::mcp::error_card(ui, e); }
         // The tool chooses its own colors when it starts, so a change of mode after that reaches only the plain text.
-        if self.assistant.terminal.as_ref().is_some_and(|t| t.spawned_dark != ui.visuals().dark_mode) { ui.weak("The theme changed. Restart the tool so its colors match."); }
+        if self.assistant.terminal.as_ref().is_some_and(|t| t.spawned_dark != ui.visuals().dark_mode) { crate::panel::note(ui, "The theme changed. Restart the tool so its colors match."); }
         if let Some(t) = self.assistant.terminal.as_mut() { t.ui(ui); }
         if restart { let ctx = ui.ctx().clone(); let tool = self.assistant.term_tool; self.start_terminal(tool, &ctx); }
         if close { self.assistant.terminal = None; self.assistant.view_terminal = false; }

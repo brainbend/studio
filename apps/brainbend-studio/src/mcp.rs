@@ -179,6 +179,19 @@ impl Mcp {
     }
 }
 
+/// A soft card tinted with `color`, as wide as the panel.
+fn status_card(ui: &mut egui::Ui, color: egui::Color32, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(color.gamma_multiply(0.15)).stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.6))).corner_radius(6.0).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        body(ui);
+    });
+}
+
+/// A red card with what went wrong.
+pub(super) fn error_card(ui: &mut egui::Ui, text: &str) {
+    status_card(ui, egui::Color32::from_rgb(220, 70, 70), |ui| { ui.add(egui::Label::new(text).wrap()); });
+}
+
 /// How long ago, in a few words.
 fn ago(then: Instant) -> String {
     let s = then.elapsed().as_secs();
@@ -225,32 +238,29 @@ impl App {
             return;
         }
         if has_key && has_terminal {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.assistant.view_terminal, false, "Chat");
-                ui.selectable_value(&mut self.assistant.view_terminal, true, "Terminal");
-            });
+            if let Some(i) = crate::panel::choice(ui, &["Chat", "Terminal"], self.assistant.view_terminal as usize) { self.assistant.view_terminal = i == 1; }
         }
         if self.assistant.shows_terminal() {
             self.terminal_ui(ui);
         } else if has_key {
             self.chat_ui(ui);
-            if connected { ui.weak(self.mcp.status_line()); }
+            if connected { crate::panel::note(ui, &self.mcp.status_line()); }
         } else {
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(self.mcp.status_line()).strong());
-            ui.weak("What it does is listed here. Undo takes it back.");
+            crate::panel::subhead(ui, &self.mcp.status_line());
+            crate::panel::note(ui, "What it does is listed here. Undo takes it back.");
             egui::ScrollArea::vertical().id_salt("ai-activity").auto_shrink([false, true]).max_height((ui.available_height() - 50.0).max(100.0)).show(ui, |ui| self.activity_ui(ui));
-            if ui.small_button("Settings").clicked() { self.assistant.setup_open = true; }
+            if crate::panel::button(ui, "Settings", "").clicked() { self.assistant.setup_open = true; }
         }
         if connected || self.assistant.busy() { ui.ctx().request_repaint_after(Duration::from_secs(1)); }
     }
 
     /// What the chat and any connected AI tool have done lately.
     fn activity_ui(&self, ui: &mut egui::Ui) {
-        ui.weak(match self.mcp.last_call { Some(t) => format!("Last request {}", ago(t)), None => "No requests yet".into() });
+        crate::panel::note(ui, &match self.mcp.last_call { Some(t) => format!("Last request {}", ago(t)), None => "No requests yet".into() });
         for l in self.mcp.log.iter().take(30) {
             let text = format!("{}  {}", ago(l.at), l.text);
-            if l.ok { ui.label(text); } else { ui.colored_label(egui::Color32::from_rgb(220, 70, 70), text); }
+            if l.ok { ui.add(egui::Label::new(text).wrap()); } else { error_card(ui, &text); }
         }
     }
 
@@ -259,27 +269,23 @@ impl App {
         if !self.assistant.setup_open { return; }
         let mut open = true;
         egui::Window::new("Set Up AI").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).default_width(400.0).show(ctx, |ui| {
-            ui.set_max_width(400.0);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.assistant.setup_mode, 0, "Use an API key");
-                ui.selectable_value(&mut self.assistant.setup_mode, 1, "Use a subscription");
-            });
-            ui.separator();
+            ui.set_width(380.0);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if let Some(i) = crate::panel::choice(ui, &["Use an API key", "Use a subscription"], self.assistant.setup_mode) { self.assistant.setup_mode = i; }
             if self.assistant.setup_mode == 0 { self.setup_key_ui(ui); } else { self.setup_connect_ui(ui, ctx); }
-            ui.add_space(6.0);
+            ui.add_space(4.0);
+            crate::panel::subhead(ui, "What AI may do");
             let mut changed = false;
-            egui::CollapsingHeader::new("What AI may do").show(ui, |ui| {
-                changed |= crate::panel::toggle(ui, &mut self.mcp.settings.allow_edit, "Change the Open Project", "Add, change and delete slides and objects. Undo takes it back.");
-                changed |= ui.add_enabled(false, egui::Checkbox::new(&mut self.mcp.settings.allow_files, "Open, save and publish files (coming soon)")).changed();
-                changed |= crate::panel::toggle(ui, &mut self.mcp.settings.on_launch, "Let AI Tools Connect When BrainBend Studio Opens", "");
-            });
+            changed |= crate::panel::toggle(ui, &mut self.mcp.settings.allow_edit, "Change the Open Project", "Add, change and delete slides and objects. Undo takes it back.");
+            ui.add_enabled_ui(false, |ui| { let mut off = self.mcp.settings.allow_files; crate::panel::toggle(ui, &mut off, "Open, save and publish files (coming soon)", ""); });
+            changed |= crate::panel::toggle(ui, &mut self.mcp.settings.on_launch, "Let AI Tools Connect When BrainBend Studio Opens", "");
             if changed { self.mcp.settings.save(); }
             egui::CollapsingHeader::new("Activity").show(ui, |ui| {
-                if self.mcp.log.is_empty() { ui.weak("Nothing yet."); }
+                if self.mcp.log.is_empty() { crate::panel::note(ui, "Nothing yet."); }
                 self.activity_ui(ui);
             });
-            ui.add_space(6.0);
-            if ui.button("Done").clicked() { self.assistant.setup_open = false; }
+            ui.add_space(4.0);
+            if crate::panel::button(ui, "Done", "").clicked() { self.assistant.setup_open = false; }
         });
         if !open { self.assistant.setup_open = false; }
         if self.mcp.running() || self.assistant.busy() { ctx.request_repaint_after(Duration::from_secs(1)); }
@@ -288,57 +294,50 @@ impl App {
 
     /// Setting up with an API key: who, which model, and the key.
     fn setup_key_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Provider");
-            self.provider_picker(ui);
-        });
         let provider = self.assistant.settings.provider;
         let idx = provider.index();
         let saved = !self.assistant.settings.keys[idx].trim().is_empty();
+        crate::panel::row(ui, "Provider", "", |ui, cw| self.provider_picker_w(ui, Some(cw)));
         if self.assistant.settings.key().is_some() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(if saved { "✓ Key saved on this computer" } else { "✓ Using the key in your environment" });
-                if saved && ui.small_button("Remove Key").clicked() && !self.assistant.busy() { self.assistant.settings.keys[idx].clear(); self.assistant.settings.save(); }
+            let mut remove = false;
+            status_card(ui, egui::Color32::from_rgb(90, 180, 120), |ui| {
+                egui::Sides::new().height(crate::panel::ROW_H).shrink_left().truncate().show(ui,
+                    |ui| { ui.add(egui::Label::new(if saved { "✓ Key saved on this computer" } else { "✓ Using the key in your environment" }).truncate()); },
+                    |ui| { if saved && ui.small_button("Remove Key").clicked() { remove = true; } });
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Model");
-                self.model_picker(ui);
-            });
+            if remove && !self.assistant.busy() { self.assistant.settings.keys[idx].clear(); self.assistant.settings.save(); }
+            crate::panel::row(ui, "Model", "", |ui, cw| self.model_picker_w(ui, Some(cw)));
             self.other_model_ui(ui);
-            ui.add_space(4.0);
-            ui.weak("Done. The chat is in the AI tab.");
+            crate::panel::note(ui, "Done. The chat is in the AI tab.");
         } else {
-            ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.assistant.key_input).password(true).hint_text(provider.key_hint()).desired_width(200.0));
-                let ready = !self.assistant.key_input.trim().is_empty();
-                if ui.add_enabled(ready, egui::Button::new("Save Key")).clicked() {
-                    self.assistant.settings.keys[idx] = self.assistant.key_input.trim().to_string();
-                    self.assistant.key_input.clear();
-                    self.assistant.settings.save();
-                }
-            });
+            crate::panel::row(ui, "Key", "", |ui, cw| { ui.add_sized([cw, crate::panel::ROW_H], egui::TextEdit::singleline(&mut self.assistant.key_input).password(true).hint_text(provider.key_hint())); });
+            let ready = !self.assistant.key_input.trim().is_empty();
+            if ui.add_enabled_ui(ready, |ui| crate::panel::button(ui, "Save Key", "")).inner.clicked() {
+                self.assistant.settings.keys[idx] = self.assistant.key_input.trim().to_string();
+                self.assistant.key_input.clear();
+                self.assistant.settings.save();
+            }
             if ui.link(format!("Get a key at {}", provider.billing_site())).clicked() { update::open_in_browser(provider.key_url()); }
         }
-        ui.add_space(4.0);
-        ui.weak(format!("Your lesson's content that {} reads goes to {} and is billed to your key.", provider.name(), provider.company()));
+        crate::panel::note(ui, &format!("Your lesson's content that {} reads goes to {} and is billed to your key.", provider.name(), provider.company()));
     }
 
     /// Setting up with a subscription: it cannot sign in here, but the company's own tool can connect.
     fn setup_connect_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.weak("A subscription works in the company's own tool, not through this app. Run that tool in the AI tab, already connected to your lesson.");
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("terminal-tool").selected_text(crate::terminal::TOOLS[self.assistant.term_tool.min(3)].name).show_ui(ui, |ui| {
+        crate::panel::note(ui, "A subscription works in the company's own tool, not through this app. Run that tool in the AI tab, already connected to your lesson.");
+        let shown = crate::terminal::TOOLS[self.assistant.term_tool.min(3)].name;
+        crate::panel::row(ui, "Tool", "", |ui, cw| {
+            crate::ribbon::format_panel::fit_combo(ui, "terminal-tool", cw, shown, |ui| {
                 for (i, t) in crate::terminal::TOOLS.iter().enumerate() { ui.selectable_value(&mut self.assistant.term_tool, i, t.name); }
             });
-            if ui.button("Open in the AI Tab").clicked() {
-                let tool = self.assistant.term_tool;
-                self.start_terminal(tool, ctx);
-                if self.assistant.terminal.is_some() { self.assistant.setup_open = false; self.right_tab = crate::AI_TAB; }
-            }
         });
-        ui.weak(crate::terminal::TOOLS[self.assistant.term_tool.min(3)].note);
-        if let Some(e) = &self.assistant.terminal_error { ui.colored_label(egui::Color32::from_rgb(220, 70, 70), e); }
-        ui.add_space(4.0);
+        crate::panel::note(ui, crate::terminal::TOOLS[self.assistant.term_tool.min(3)].note);
+        if crate::panel::button(ui, "Open in the AI Tab", "").clicked() {
+            let tool = self.assistant.term_tool;
+            self.start_terminal(tool, ctx);
+            if self.assistant.terminal.is_some() { self.assistant.setup_open = false; self.right_tab = crate::AI_TAB; }
+        }
+        if let Some(e) = &self.assistant.terminal_error { error_card(ui, e); }
         egui::CollapsingHeader::new("From your own terminal").show(ui, |ui| self.setup_own_terminal_ui(ui, ctx));
     }
 
@@ -350,20 +349,18 @@ impl App {
         let mut copy: Option<String> = None;
         let mut on = self.mcp.running();
         if crate::panel::toggle(ui, &mut on, "Let AI Tools Connect", "") { if on { start = true; } else { stop = true; } }
-        if let Some(e) = &self.mcp.error { ui.colored_label(egui::Color32::from_rgb(220, 70, 70), e); }
+        if let Some(e) = &self.mcp.error { error_card(ui, e); }
         if let Some(url) = self.mcp.url() {
             let token = self.mcp.settings.token.clone();
             ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Connect:");
-                for (i, tool) in CONNECT_TOOLS.iter().enumerate() { ui.selectable_value(&mut self.assistant.connect_tool, i, tool.name); }
-            });
+            let names: Vec<&str> = CONNECT_TOOLS.iter().map(|t| t.name).collect();
+            if let Some(i) = crate::panel::choice(ui, &names, self.assistant.connect_tool.min(CONNECT_TOOLS.len() - 1)) { self.assistant.connect_tool = i; }
             let tool = &CONNECT_TOOLS[self.assistant.connect_tool.min(CONNECT_TOOLS.len() - 1)];
             ui.label(format!("Run {} in a terminal:", if tool.steps > 1 { "these" } else { "this" }));
             // Shown wrapped, so all of it can be read; the token stays hidden here until Show is pressed, but Copy takes the real one.
             let shown = connect_command(tool, &url, if self.mcp.show_token { token.as_str() } else { "<token>" });
-            ui.add(egui::Label::new(egui::RichText::new(shown).monospace()).wrap().selectable(true));
-            if ui.button("Copy Command").on_hover_text("Copies the whole command, with the token").clicked() { copy = Some(connect_command(tool, &url, &token)); }
+            status_card(ui, ui.visuals().widgets.noninteractive.bg_stroke.color, |ui| { ui.add(egui::Label::new(egui::RichText::new(shown).monospace().size(12.0)).wrap().selectable(true)); });
+            if crate::panel::button(ui, "Copy Command", "Copies the whole command, with the token").clicked() { copy = Some(connect_command(tool, &url, &token)); }
             egui::CollapsingHeader::new("Address and token").show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.add(egui::Label::new(egui::RichText::new(&url).monospace()).selectable(true));
@@ -379,9 +376,9 @@ impl App {
             });
             ui.label(egui::RichText::new(self.mcp.status_line()).strong());
             if self.mcp.last_call.is_none() {
-                ui.weak("Run the command, then start the tool in any folder and ask it about your lesson. Keep this window in view, for example beside the terminal: it cannot act while hidden or covered.");
+                crate::panel::note(ui, "Run the command, then start the tool in any folder and ask it about your lesson. Keep this window in view, for example beside the terminal: it cannot act while hidden or covered.");
             }
-            ui.weak("Only this computer can reach it, and only with the token.");
+            crate::panel::note(ui, "Only this computer can reach it, and only with the token.");
         }
         if let Some(text) = copy { ctx.copy_text(text); }
         if start { self.mcp.start(ctx); }
