@@ -255,6 +255,87 @@ pub fn open_window(url: &str, size: (u32, u32), profile: &Path, choice: &str, ap
     }
 }
 
+// ---- device sizes ------------------------------------------------------------------------------------------------
+
+/// The sizes a lesson can be looked at in: the key kept in the settings, the name, and the width and height of the screen.
+pub const DEVICES: [(&str, &str, (u32, u32)); 4] = [("phone", "Phone", (390, 844)), ("tablet", "Tablet", (820, 1180)), ("laptop", "Laptop", (1366, 768)), ("desktop", "Desktop", (1920, 1080))];
+
+/// The size of a device by its key, or `None` for the whole window (an empty or unknown key).
+pub fn device_size(key: &str) -> Option<(u32, u32)> { DEVICES.iter().find(|d| d.0 == key).map(|d| d.2) }
+
+/// The size of the browser window to open: the screen of the device with the bar and the window's own edges around it, kept to what a screen
+/// holds (the frame then scales to fit), or `whole` (with the bar added on top) when there is no device.
+pub fn window_size(whole: (u32, u32), device: &str) -> (u32, u32) {
+    match device_size(device) {
+        Some((w, h)) => ((w + 56).clamp(520, 1500), (h + 44 + 28 + 40).clamp(480, 1000)),
+        None => (whole.0, whole.1 + 44),
+    }
+}
+
+/// The page that holds the lesson in a frame of a device's size, with a bar to change the device, turn it and fit it to the window. It is
+/// the browser's own page with nothing of the lesson in it: the lesson is the frame, so it is the same lesson, and what a narrow window does
+/// to its layout is what a narrow frame does.
+const SHELL: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Preview</title>
+<style>
+:root{color-scheme:dark}
+html,body{height:100%;margin:0;background:#1d2026;color:#e7e9ee;font:13px system-ui,-apple-system,"Segoe UI",sans-serif}
+body{display:flex;flex-direction:column}
+#bar{flex:none;height:44px;box-sizing:border-box;display:flex;align-items:center;gap:12px;padding:0 12px;background:#14171c;border-bottom:1px solid #2b3038}
+#bar label{display:flex;align-items:center;gap:6px;color:#aab1bd}
+select,button{font:inherit;color:#e7e9ee;background:#262b33;border:1px solid #3a414c;border-radius:6px;padding:5px 9px}
+select:hover,button:hover:not(:disabled){background:#2f3540}
+select:disabled,button:disabled{opacity:.45}
+select:focus-visible,button:focus-visible{outline:2px solid #4c9bff;outline-offset:1px}
+#size{margin-left:auto;font-variant-numeric:tabular-nums;color:#aab1bd}
+#stage{flex:1;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
+#holder{flex:none;position:relative}
+#frame{display:block;border:0;background:#fff;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.45);transform-origin:top left}
+body.full #stage{display:block;padding:0;overflow:hidden}
+body.full #holder{width:100%;height:100%}
+body.full #frame{width:100%;height:100%;border-radius:0;box-shadow:none;transform:none}
+</style></head><body>
+<div id="bar" role="toolbar" aria-label="Device size">
+<label>Device <select id="dev"><option value="full">Full Window</option><option value="phone">Phone</option><option value="tablet">Tablet</option><option value="laptop">Laptop</option><option value="desktop">Desktop</option></select></label>
+<button id="rot" type="button" title="Swap the width and the height">Rotate</button>
+<label>Zoom <select id="fit"><option value="fit">Fit</option><option value="100">100%</option></select></label>
+<span id="size" aria-live="polite"></span>
+</div>
+<div id="stage"><div id="holder"><iframe id="frame" src="index.html" title="The lesson" allow="fullscreen; autoplay" allowfullscreen></iframe></div></div>
+<script>
+(function(){
+var D=%DEVICES%;
+var q=new URLSearchParams(location.search);
+var st={dev:D[q.get('device')]?q.get('device'):'full',rot:q.get('rot')==='1',fit:q.get('fit')==='100'?'100':'fit'};
+var $=function(i){return document.getElementById(i)};
+function apply(){
+  var full=st.dev==='full',f=$('frame'),h=$('holder'),s=$('stage');
+  document.body.classList.toggle('full',full);
+  $('dev').value=st.dev;$('fit').value=st.fit;$('rot').disabled=full;$('fit').disabled=full;
+  if(full){$('size').textContent='';f.style.cssText='';h.style.cssText='';}
+  else{
+    var d=D[st.dev],w=st.rot?d[1]:d[0],t=st.rot?d[0]:d[1];
+    var k=st.fit==='fit'?Math.min(1,(s.clientWidth-32)/w,(s.clientHeight-32)/t):1;
+    if(!(k>0))k=1;
+    f.style.width=w+'px';f.style.height=t+'px';f.style.transform='scale('+k+')';
+    h.style.width=Math.round(w*k)+'px';h.style.height=Math.round(t*k)+'px';
+    $('size').textContent=w+' × '+t+(k<1?'  ·  '+Math.round(k*100)+'%':'');
+  }
+  try{history.replaceState(null,'','?device='+st.dev+(st.rot?'&rot=1':'')+(st.fit==='100'?'&fit=100':''))}catch(e){}
+}
+$('dev').addEventListener('change',function(){st.dev=this.value;apply()});
+$('fit').addEventListener('change',function(){st.fit=this.value;apply()});
+$('rot').addEventListener('click',function(){st.rot=!st.rot;apply()});
+addEventListener('resize',apply);
+apply();
+})();
+</script></body></html>"#;
+
+/// The shell with the devices filled in.
+fn shell_html() -> String {
+    let devices = DEVICES.iter().map(|(k, _, (w, h))| format!("\"{k}\":[{w},{h}]")).collect::<Vec<_>>().join(",");
+    SHELL.replace("%DEVICES%", &format!("{{{devices}}}"))
+}
+
 // ---- the server ----------------------------------------------------------------------------------------------
 
 fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
@@ -278,7 +359,7 @@ pub struct Server {
     /// How many times the lesson's page has been asked for (a reload is one more).
     loads: Arc<AtomicU64>,
     /// The browser and window kind it was opened with: a different choice needs a window of its own.
-    launch: Mutex<(String, bool)>,
+    launch: Mutex<(String, bool, String)>,
 }
 
 fn mime(path: &Path) -> &'static str {
@@ -376,10 +457,16 @@ impl Server {
                 std::thread::spawn(move || { let now = d.lock().unwrap_or_else(|e| e.into_inner()).clone(); handle(rq, &now, &t, &v, &s, &l) });
             }
         });
-        Ok(Server { server, dir, token, port, version, seen, loads, launch: Mutex::new((String::new(), true)) })
+        Ok(Server { server, dir, token, port, version, seen, loads, launch: Mutex::new((String::new(), true, String::new())) })
     }
 
     pub fn url(&self) -> String { format!("http://127.0.0.1:{}/{}/index.html", self.port, self.token) }
+
+    /// The address to open: the page with the device bar, holding the lesson in a frame of the device's size (or filling the window for no device).
+    pub fn url_for(&self, device: &str) -> String {
+        let device = if device_size(device).is_some() { device } else { "full" };
+        format!("http://127.0.0.1:{}/{}/shell.html?device={device}", self.port, self.token)
+    }
 
     /// The lesson in the folder has changed: a page that is open reloads.
     pub fn changed(&self) { self.version.fetch_add(1, Ordering::SeqCst); }
@@ -408,6 +495,7 @@ fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, 
         seen.store(now_ms(), Ordering::SeqCst);
         return respond(rq, 200, vec![no_store, ("Content-Type", "text/plain".into())], version.load(Ordering::SeqCst).to_string().into_bytes());
     }
+    if path_part == "shell.html" { return respond(rq, 200, vec![no_store, ("Content-Type", "text/html; charset=utf-8".into())], shell_html().into_bytes()); }
     let rel = if path_part.is_empty() { "index.html" } else { path_part };
     let Some(file) = file_in(dir, rel) else { return respond(rq, 404, vec![no_store], b"Not found".to_vec()) };
     let Ok(mut f) = std::fs::File::open(&file) else { return respond(rq, 404, vec![no_store], b"Not found".to_vec()) };
@@ -461,14 +549,14 @@ pub fn update(dir: &Path) -> bool {
 }
 
 /// The same, but only when the window that is open was opened the way `choice` and `app_window` ask for now.
-fn update_same_window(dir: &Path, choice: &str, app_window: bool) -> bool {
-    let same = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| *s.launch.lock().unwrap_or_else(|e| e.into_inner()) == (choice.to_string(), app_window));
+fn update_same_window(dir: &Path, choice: &str, app_window: bool, device: &str) -> bool {
+    let same = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| *s.launch.lock().unwrap_or_else(|e| e.into_inner()) == (choice.to_string(), app_window, device.to_string()));
     same && update(dir)
 }
 
 /// Shows the lesson now in `dir`: updates the window that is open, or opens a new one in the browser chosen. Says what it did.
-pub fn show(dir: &Path, size: (u32, u32), choice: &str, app_window: bool) -> String {
-    if update_same_window(dir, choice, app_window) { return "Preview updated".into(); }
+pub fn show(dir: &Path, size: (u32, u32), choice: &str, app_window: bool, device: &str) -> String {
+    if update_same_window(dir, choice, app_window, device) { return "Preview updated".into(); }
     let mut cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     // A window to open: a server of its own, so that what the page saved last time (its place, its answers) is not there.
     if let Some(old) = cur.take() { old.stop(); }
@@ -476,8 +564,8 @@ pub fn show(dir: &Path, size: (u32, u32), choice: &str, app_window: bool) -> Str
         Ok(s) => s,
         Err(e) => return format!("Preview could not start: {e}"),
     };
-    *server.launch.lock().unwrap_or_else(|e| e.into_inner()) = (choice.to_string(), app_window);
-    let msg = open_window(&server.url(), size, &std::env::temp_dir().join("brainbend-preview-profile"), choice, app_window);
+    *server.launch.lock().unwrap_or_else(|e| e.into_inner()) = (choice.to_string(), app_window, device.to_string());
+    let msg = open_window(&server.url_for(device), window_size(size, device), &std::env::temp_dir().join("brainbend-preview-profile"), choice, app_window);
     *cur = Some(server);
     msg
 }
@@ -485,6 +573,9 @@ pub fn show(dir: &Path, size: (u32, u32), choice: &str, app_window: bool) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tests that open real windows share the one server and one profile, so they take turns.
+    static ONE_WINDOW_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     #[test]
     fn the_chrome_family_gets_an_app_window_and_the_rest_do_not() {
@@ -592,12 +683,13 @@ mod tests {
     #[test]
     #[ignore = "opens a browser window"]
     fn a_real_window_opens_and_its_page_runs() {
+        let _turn = ONE_WINDOW_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("bb-preview-real-{}", std::process::id()));
         let mut p = brainbend_doc::Project::new("Preview check");
         p.sanitize();
         brainbend_publish_html::export(&p, &dir).unwrap();
         eprintln!("default browser: {:?}", default_browser());
-        let said = show(&dir, (1280, 760), "", true);
+        let said = show(&dir, (1280, 760), "", true, "");
         eprintln!("{said}");
         let mut opened = false;
         for _ in 0..60 {
@@ -612,7 +704,7 @@ mod tests {
         p2.name = "Preview check, edited".into();
         let dir2 = next_dir();
         brainbend_publish_html::export(&p2, &dir2).unwrap();
-        assert_eq!(show(&dir2, (1280, 760), "", true), "Preview updated");
+        assert_eq!(show(&dir2, (1280, 760), "", true, ""), "Preview updated");
         let mut reloaded = false;
         for _ in 0..40 { if loads() > before { reloaded = true; break; } std::thread::sleep(std::time::Duration::from_millis(250)); }
         assert!(reloaded, "the open window did not reload after the update");
@@ -679,6 +771,7 @@ mod tests {
     #[test]
     #[ignore = "opens browser windows"]
     fn real_browsers_are_found_and_each_opens_when_chosen() {
+        let _turn = ONE_WINDOW_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let names: Vec<&str> = installed_browsers().iter().map(|b| b.name.as_str()).collect();
         eprintln!("installed: {names:?}");
         assert!(!names.is_empty());
@@ -688,7 +781,7 @@ mod tests {
             let mut p = brainbend_doc::Project::new("Choice check");
             p.sanitize();
             brainbend_publish_html::export(&p, &dir).unwrap();
-            let said = show(&dir, (1100, 700), choice, true);
+            let said = show(&dir, (1100, 700), choice, true, "");
             eprintln!("{choice}: {said}");
             assert!(said.contains(choice), "{said}");
             let mut opened = false;
@@ -699,5 +792,93 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_secs(2));
             *CURRENT.lock().unwrap() = None;
         }
+    }
+
+    #[test]
+    fn the_server_gives_a_page_that_holds_the_lesson_in_a_frame_of_the_devices_size() {
+        let dir = std::env::temp_dir().join(format!("bb-preview-shell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<html><body>lesson</body></html>").unwrap();
+        let s = Server::start(&dir).unwrap();
+        assert!(s.url_for("").ends_with("/shell.html?device=full") && s.url_for("nonsense").ends_with("/shell.html?device=full"), "no device: the whole window, still with the bar");
+        let phone = s.url_for("phone");
+        assert!(phone.contains("/shell.html?device=phone"));
+        let base = phone.split("/shell.html").next().unwrap().to_string();
+        let page = ureq::get(&format!("{base}/shell.html")).call().unwrap().body_mut().read_to_string().unwrap();
+        assert!(page.contains("<iframe id=\"frame\" src=\"index.html\""), "the lesson is the frame");
+        for (key, label, (w, h)) in DEVICES { assert!(page.contains(&format!("\"{key}\":[{w},{h}]")) && page.contains(label), "{label}"); }
+        assert!(page.contains("Full Window") && page.contains("Rotate") && page.contains("Zoom") && !page.contains("%DEVICES%"));
+        // The page is the bar and nothing of the lesson: the lesson (with its reload script) is its own page.
+        assert!(!page.contains("lesson</body>"));
+        s.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_device_sets_the_window_size_with_room_for_the_bar_and_a_whole_window_keeps_its_own() {
+        assert_eq!(device_size("phone"), Some((390, 844)));
+        assert_eq!((device_size("tablet"), device_size("laptop"), device_size("desktop")), (Some((820, 1180)), Some((1366, 768)), Some((1920, 1080))));
+        assert_eq!((device_size(""), device_size("watch")), (None, None));
+        assert_eq!(window_size((1280, 760), ""), (1280, 804), "a whole window, with the bar added");
+        let (w, h) = window_size((1280, 760), "phone");
+        assert!((520..=700).contains(&w) && h > 844 && h <= 1000, "{w} x {h}");
+        let (w, h) = window_size((1280, 760), "desktop");
+        assert_eq!((w, h), (1500, 1000), "a big screen is kept to what a computer screen holds, and the frame scales to fit");
+    }
+
+    /// Takes pictures of the device page in headless Chrome (into BRAINBEND_SHOT_DIR), to look at how each device is framed.
+    #[test]
+    #[ignore = "runs headless Chrome"]
+    fn pictures_of_each_device_in_chrome() {
+        let Some(out) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let chrome = installed_browsers().iter().find(|b| b.name == "Google Chrome").expect("Chrome is installed");
+        let program = if cfg!(target_os = "macos") { format!("/Applications/{}.app/Contents/MacOS/{}", chrome.program, chrome.program) } else { chrome.program.clone() };
+        let dir = std::env::temp_dir().join(format!("bb-preview-pic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut p = brainbend_doc::Project::new_web_lesson("Device check", brainbend_doc::ProjectKind::WebLesson);
+        p.sanitize();
+        brainbend_publish_html::export(&p, &dir).unwrap();
+        let s = Server::start(&dir).unwrap();
+        let profile = std::env::temp_dir().join(format!("bb-preview-pic-profile-{}", std::process::id()));
+        for (name, query, window) in [("full", "device=full", "1100,760"), ("phone", "device=phone", "560,1000"), ("tablet-landscape", "device=tablet&rot=1", "1200,800"), ("desktop-fit", "device=desktop", "1100,760")] {
+            let url = format!("{}?{query}", s.url_for("phone").split('?').next().unwrap());
+            let file = std::path::Path::new(&out).join(format!("preview-device-{name}.png"));
+            let status = std::process::Command::new(&program).args(["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", &format!("--user-data-dir={}", profile.display()), &format!("--window-size={window}"), "--virtual-time-budget=4000", &format!("--screenshot={}", file.display()), &url]).output().unwrap();
+            assert!(file.exists(), "{name}: no picture ({:?})", String::from_utf8_lossy(&status.stderr));
+        }
+        s.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&profile);
+    }
+
+    /// A real window opened at a device's size: the lesson in its frame loads and runs, and an update reloads the frame (not the page).
+    #[test]
+    #[ignore = "opens a browser window"]
+    fn a_real_device_window_runs_the_lesson_in_its_frame_and_updates_it() {
+        let _turn = ONE_WINDOW_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("bb-preview-real-dev-{}", std::process::id()));
+        let mut p = brainbend_doc::Project::new("Device window check");
+        p.sanitize();
+        brainbend_publish_html::export(&p, &dir).unwrap();
+        let said = show(&dir, (1280, 760), "", true, "phone");
+        eprintln!("{said}");
+        let mut opened = false;
+        for _ in 0..60 { if window_open() { opened = true; break; } std::thread::sleep(std::time::Duration::from_millis(500)); }
+        assert!(opened, "the lesson in the frame never asked for its version: {said}");
+        let loads = || CURRENT.lock().unwrap().as_ref().map(|s| s.page_loads()).unwrap_or(0);
+        let before = loads();
+        let dir2 = next_dir();
+        let mut p2 = p.clone();
+        p2.name = "Device window check, edited".into();
+        brainbend_publish_html::export(&p2, &dir2).unwrap();
+        assert_eq!(show(&dir2, (1280, 760), "", true, "phone"), "Preview updated", "the same device keeps the same window");
+        for _ in 0..40 { if loads() > before { break; } std::thread::sleep(std::time::Duration::from_millis(250)); }
+        assert!(loads() > before, "the frame did not reload");
+        // A different device is a window of its own.
+        assert_ne!(show(&dir2, (1280, 760), "", true, "tablet"), "Preview updated");
+        if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
+        let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
