@@ -6030,33 +6030,76 @@ impl App {
         let var_meta_before = Meta::of(self.project.as_ref().unwrap());
         egui::ScrollArea::vertical().id_salt("vars").show(ui, |ui| {
             let proj = self.project.as_mut().unwrap();
+            // A table: one row for each variable, with its kind, its name, what it starts as, whether a trigger uses it, and the way to delete it.
+            let shown = proj.variables.iter().filter(|v| !v.built_in && variable_shown(v, &in_triggers, &query, kind, usage)).count();
+            const BADGE: f32 = 28.0;
+            const DOT: f32 = 14.0;
+            const DEL: f32 = 40.0;
+            const GAPX: f32 = 6.0;
+            // The widths of the name and value columns from the width of a row's inside.
+            // A cell of exactly `w` across, so the columns line up from row to row.
+            fn cell<R>(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(w, panel::ROW_H), egui::Sense::hover());
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                add(&mut child)
+            }
+            let columns = |inner: f32| { let rest = (inner - BADGE - DOT - DEL - GAPX * 4.0 - 4.0).max(100.0); (rest * 0.42, rest * 0.58) };
+            if shown > 0 {
+                let weak = ui.visuals().weak_text_color();
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(7, 0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let (nw, vw) = columns(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAPX;
+                        ui.add_space(DOT + GAPX + BADGE + GAPX);
+                        cell(ui, nw, |ui| { ui.label(egui::RichText::new("Name").small().color(weak)); });
+                        cell(ui, vw, |ui| { ui.label(egui::RichText::new("Starts As").small().color(weak)); });
+                    });
+                });
+            }
             for v in proj.variables.iter_mut().filter(|v| !v.built_in && variable_shown(v, &in_triggers, &query, kind, usage)) {
-                // One card for each variable: its name and what kind it is, the way to delete it, and what it starts as.
                 let used = in_triggers.contains(&v.id);
-                let row = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| { ui.style_mut().interaction.selectable_labels = false; trigger_card(ui, |ui| {
-                    let kind_name = { let l = brainbend_doc::variables::type_of(&v.initial).label(); let mut c = l.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() };
-                    egui::Sides::new().height(panel::ROW_H).shrink_left().truncate().show(ui,
-                        |ui| {
-                            var_type_badge(ui, brainbend_doc::variables::type_of(&v.initial));
-                            let renaming = self.var_rename.as_ref().is_some_and(|(id, ..)| *id == v.id);
-                            if renaming {
-                                if let Some((_, buf, fresh)) = self.var_rename.as_mut() {
-                                    let r = ui.add_sized([ui.available_width(), panel::ROW_H], egui::TextEdit::singleline(buf));
-                                    if *fresh { r.request_focus(); *fresh = false; }
-                                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) { cancel_rename = true; }
-                                    else if r.lost_focus() { commit_rename = Some((v.id.clone(), buf.clone())); }
-                                }
-                            } else if ui.add(egui::Label::new(egui::RichText::new(&v.name).strong()).truncate().sense(egui::Sense::click())).on_hover_text("Double-click to rename").double_clicked() {
-                                start_rename = Some((v.id.clone(), v.name.clone()));
+                let row = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+                    ui.style_mut().interaction.selectable_labels = false;
+                    let fill = ui.visuals().faint_bg_color;
+                    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+                    egui::Frame::new().fill(fill).stroke(stroke).corner_radius(6.0).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let (nw, vw) = columns(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = GAPX;
+                            // Whether a trigger uses it: a green dot when one does, a grey ring with a slash through it when none does.
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(DOT, panel::ROW_H), egui::Sense::hover());
+                            let c = r.center();
+                            if used { ui.painter().circle_filled(c, 5.0, egui::Color32::from_rgb(70, 180, 110)); }
+                            else {
+                                let grey = egui::Stroke::new(1.3, ui.visuals().weak_text_color().gamma_multiply(0.8));
+                                ui.painter().circle_stroke(c, 5.0, grey);
+                                ui.painter().line_segment([c + egui::vec2(-3.5, 3.5), c + egui::vec2(3.5, -3.5)], grey);
                             }
-                        },
-                        |ui| {
+                            resp.on_hover_text(if used { "Used" } else { "Unused" });
+                            var_type_badge(ui, brainbend_doc::variables::type_of(&v.initial));
+                            cell(ui, nw, |ui| {
+                                let renaming = self.var_rename.as_ref().is_some_and(|(id, ..)| *id == v.id);
+                                if renaming {
+                                    if let Some((_, buf, fresh)) = self.var_rename.as_mut() {
+                                        let r = ui.add_sized([nw, panel::ROW_H], egui::TextEdit::singleline(buf));
+                                        if *fresh { r.request_focus(); *fresh = false; }
+                                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) { cancel_rename = true; }
+                                        else if r.lost_focus() { commit_rename = Some((v.id.clone(), buf.clone())); }
+                                    }
+                                } else if ui.add(egui::Label::new(egui::RichText::new(&v.name).strong()).truncate().sense(egui::Sense::click())).on_hover_text("Double-click to rename").double_clicked() {
+                                    start_rename = Some((v.id.clone(), v.name.clone()));
+                                }
+                            });
+                            cell(ui, vw, |ui| {
+                                if value_editor_fill(ui, &mut v.initial) { var_edited = true; }
+                            });
                             if panel::tool_button(ui, '\u{e4f6}', "Delete variable and the triggers that use it", true).clicked() { remove_var = Some(v.id.clone()); }
                         });
-                    panel::note(ui, &format!("{kind_name}  ·  {}", if used { "used in a trigger" } else { "in no trigger" }));
-                    panel::row(ui, "Starts As", "", |ui, cw| { ui.scope(|ui| { ui.set_max_width(cw); if value_editor_fill(ui, &mut v.initial) { var_edited = true; } }); });
-                }) });
-                ui.add_space(4.0);
+                    });
+                });
+                ui.add_space(3.0);
                 row.response.context_menu(|ui| {
                     if ui.button("Copy Name").clicked() { ui.ctx().copy_text(v.name.clone()); ui.close(); }
                     if ui.button("Duplicate").clicked() { dup_var = Some(v.id.clone()); ui.close(); }
