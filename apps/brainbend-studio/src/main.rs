@@ -6037,6 +6037,7 @@ impl App {
                     let kind_name = { let l = brainbend_doc::variables::type_of(&v.initial).label(); let mut c = l.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() };
                     egui::Sides::new().height(panel::ROW_H).shrink_left().truncate().show(ui,
                         |ui| {
+                            var_type_badge(ui, brainbend_doc::variables::type_of(&v.initial));
                             let renaming = self.var_rename.as_ref().is_some_and(|(id, ..)| *id == v.id);
                             if renaming {
                                 if let Some((_, buf, fresh)) = self.var_rename.as_mut() {
@@ -7446,6 +7447,32 @@ fn pano_pin_ui(ui: &mut egui::Ui, salt: (usize, &str), o: &mut String, pin: &mut
     if pin.is_empty() { if let Some((id, _)) = pins.first() { *pin = id.clone(); changed = true; } }
     changed |= pick(ui, (salt.0, salt.1, "p"), pin, pins);
     changed
+}
+
+/// A small tinted tile that shows what kind a variable is: a switch for true/false, a hash for a number, "Aa" for text.
+fn var_type_badge(ui: &mut egui::Ui, t: brainbend_doc::variables::VarType) {
+    use brainbend_doc::variables::VarType;
+    let (color, tip) = match t {
+        VarType::Bool => (egui::Color32::from_rgb(70, 170, 110), "True/False"),
+        VarType::Num => (egui::Color32::from_rgb(80, 140, 220), "Number"),
+        VarType::Text => (egui::Color32::from_rgb(220, 150, 60), "Text"),
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, panel::ROW_H), egui::Sense::hover());
+    let tile = egui::Rect::from_center_size(rect.center(), egui::vec2(28.0, 20.0));
+    let p = ui.painter();
+    p.rect_filled(tile, 5.0, color.gamma_multiply(0.22));
+    p.rect_stroke(tile, 5.0, egui::Stroke::new(1.0, color.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+    let c = tile.center();
+    match t {
+        VarType::Bool => {
+            let track = egui::Rect::from_center_size(c, egui::vec2(16.0, 8.0));
+            p.rect_filled(track, 4.0, color);
+            p.circle_filled(egui::pos2(track.right() - 4.0, c.y), 3.0, egui::Color32::WHITE);
+        }
+        VarType::Num => { p.text(c, egui::Align2::CENTER_CENTER, "#", egui::FontId::proportional(14.0), color); }
+        VarType::Text => { p.text(c, egui::Align2::CENTER_CENTER, "Aa", egui::FontId::proportional(12.0), color); }
+    }
+    resp.on_hover_text(tip);
 }
 
 /// The frame of one trigger: a soft panel of its own, as wide as the list.
