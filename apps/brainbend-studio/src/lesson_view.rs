@@ -1146,7 +1146,7 @@ impl App {
                         rich_edit(ui, ctx, fid("t", 0), text, "A quotation", lk, TextLook { size: 24.0, italic: true, single: false, ..TextLook::line(lk) });
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("—").color(lk.muted).size(16.0));
-                            styled_edit(ui, fid("by", 0), by, 16.0, lk.muted, false, false, "Said by", lk.muted, false, false);
+                            rich_edit(ui, ctx, fid("by", 0), by, "Said by", lk, TextLook { size: 16.0, color: lk.muted, ..TextLook::line(lk) });
                         });
                     });
                 });
@@ -1435,10 +1435,12 @@ fn rich_job(ctx: &egui::Context, rich: &Rich, t: &TextLook, lk: &Look, wrap: f32
         while j < fmts.len() && fmts[j].1 == fmts[i].1 { j += 1; }
         let f = &fmts[i].1;
         let text: String = fmts[i..j].iter().map(|c| c.0).collect();
+        // A paragraph's indent is room before its first word (the page indents all of its lines).
+        let lead = if i == 0 || fmts[i - 1].0 == '\n' { f.indent as f32 * 24.0 } else { 0.0 };
         let bold = f.bold.unwrap_or(t.bold);
         let col = f.color.map(color32).unwrap_or(if f.link.is_some() && t.color == lk.text { lk.accent_text } else { t.color });
         let underline = f.underline.unwrap_or(f.link.is_some());
-        job.append(&text, 0.0, egui::text::TextFormat {
+        job.append(&text, lead, egui::text::TextFormat {
             font_id: page_font(ctx, false, bold, f.size.unwrap_or(size)),
             color: col,
             italics: f.italic.unwrap_or(t.italic),
@@ -1607,6 +1609,8 @@ fn text_format_panel(ui: &mut egui::Ui, block: &str) {
                     ui.horizontal(|ui| {
                         if ribbon::icon_button(ui, ribbon::LIST_BULLETS, list == ListStyle::Bullet, "Bullets").clicked() { post(TextAction::List(if list == ListStyle::Bullet { ListStyle::None } else { ListStyle::Bullet })); }
                         if ribbon::icon_button(ui, ribbon::LIST_NUM, list == ListStyle::Number, "Numbering").clicked() { post(TextAction::List(if list == ListStyle::Number { ListStyle::None } else { ListStyle::Number })); }
+                        if ribbon::icon_button(ui, ribbon::INDENT_OUT, false, "Indent Less").clicked() { post(TextAction::Attr(Attr::Indent(-1))); }
+                        if ribbon::icon_button(ui, ribbon::INDENT_IN, false, "Indent More").clicked() { post(TextAction::Attr(Attr::Indent(1))); }
                     });
                 } else { case_pick = crate::ribbon::format_panel::pick(ui, "lesson-case", w, "Change", &case_opts, None); }
             });

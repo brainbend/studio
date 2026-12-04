@@ -246,7 +246,7 @@
       case 'Spacer': n = el('div', 'wl-spacer'); n.setAttribute('aria-hidden', 'true'); return n;
       case 'Quote':
         n = el('blockquote', 'wl-quote'); n.appendChild(wrapped('p', null, d.text));
-        if (d.by) n.appendChild(el('footer', null, d.by)); return n;
+        if (plain(d.by)) n.appendChild(wrapped('footer', null, d.by)); return n;
       case 'Statement': return wrapped('p', 'wl-statement', d.text);
       case 'Items': return itemsBlock(d);
       case 'KnowledgeCheck':

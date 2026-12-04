@@ -30,10 +30,10 @@ fn markdown_in(v: &mut Value, plain: bool) {
     match v {
         Value::Object(m) => {
             for (k, x) in m.iter_mut() {
-                let words = matches!(k.as_str(), "Heading" | "Statement" | "Quote" | "caption") || plain && k == "text";
+                let words = matches!(k.as_str(), "Heading" | "Statement" | "Quote" | "caption" | "by") || plain && k == "text";
                 let is_rich = matches!(x, Value::Object(o) if o.get("text").is_some_and(Value::is_string) && o.keys().all(|k| k == "text" || k == "runs"));
                 if is_rich {
-                    if let Ok(r) = serde_json::from_value::<Rich>(x.clone()) { *x = Value::String(if plain || k == "caption" { r.text } else { r.to_markdown() }); continue; }
+                    if let Ok(r) = serde_json::from_value::<Rich>(x.clone()) { *x = Value::String(if plain || k == "caption" || k == "by" { r.text } else { r.to_markdown() }); continue; }
                 }
                 markdown_in(x, words);
             }

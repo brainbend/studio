@@ -12468,6 +12468,42 @@ mod tests {
     }
 
     #[test]
+    fn gui_web_lesson_text_indents_and_the_quote_credit_formats() {
+        use brainbend_doc::lesson::BlockKind as K;
+        use brainbend_doc::Attr;
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        let bid = h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].id.clone();
+        let ctx = h.ctx.clone();
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = K::Text { text: Rich::plain("First line\nSecond line\nThird line") };
+        h.state_mut().blk = Some(1);
+        h.run_steps(4);
+        let field = egui::Id::new(("lesson-rich", egui::Id::new(("lp", &bid, "t".to_string(), 0usize))));
+        // Choose a word in the second line and indent more: that whole line moves in, the others stay.
+        ctx.data_mut(|d| { d.insert_temp(egui::Id::new("lesson-text-focus"), (field, bid.clone())); d.insert_temp(egui::Id::new("lesson-text-sel"), Some((field, 13usize, 19usize))); });
+        h.run_steps(2);
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::Indent(1)));
+        h.run_steps(3);
+        let indents = |h: &egui_kittest::Harness<'static, App>| match &h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].kind { K::Text { text } => text.runs.as_ref().map(|p| p.iter().map(|p| p.indent).collect::<Vec<_>>()), _ => unreachable!() };
+        assert_eq!(indents(&h), Some(vec![0, 1, 0]));
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::Indent(-1)));
+        h.run_steps(3);
+        assert!(indents(&h).is_none_or(|v| v.iter().all(|i| *i == 0)), "indent less takes it back");
+        // The quote's credit takes formatting like the quotation.
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = K::Quote { text: "Words".into(), by: "Ada Lovelace".into() };
+        h.run_steps(4);
+        let by = egui::Id::new(("lesson-rich", egui::Id::new(("lp", &bid, "by".to_string(), 0usize))));
+        ctx.data_mut(|d| { d.insert_temp(egui::Id::new("lesson-text-focus"), (by, bid.clone())); d.insert_temp(egui::Id::new("lesson-text-sel"), Some((by, 4usize, 12usize))); });
+        h.run_steps(2);
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::ToggleItalic));
+        h.run_steps(3);
+        match &h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].kind {
+            K::Quote { by, .. } => assert_eq!(by.runs.as_ref().unwrap()[0].runs.iter().map(|r| (r.text.as_str(), r.italic)).collect::<Vec<_>>(), [("Ada ", None), ("Lovelace", Some(true))]),
+            _ => unreachable!(),
+        }
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("web-quote-credit.png")).unwrap(); }
+    }
+
+    #[test]
     fn gui_web_lesson_text_underlines_misspelled_words() {
         let mut h = lesson_app(ProjectKind::WebLesson);
         h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = brainbend_doc::lesson::BlockKind::Text { text: "Safty first.".into() };

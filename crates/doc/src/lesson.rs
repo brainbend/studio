@@ -104,7 +104,7 @@ pub enum BlockKind {
     Button { label: String, url: String },
     Divider,
     Spacer,
-    Quote { #[serde(deserialize_with = "crate::rich::plain_or_rich")] text: Rich, by: String },
+    Quote { #[serde(deserialize_with = "crate::rich::plain_or_rich")] text: Rich, #[serde(deserialize_with = "crate::rich::plain_or_rich")] by: Rich },
     /// A large callout sentence.
     Statement { #[serde(deserialize_with = "crate::rich::plain_or_rich")] text: Rich },
     Items { style: ItemsStyle, items: Vec<Item> },
@@ -186,7 +186,7 @@ impl BlockKind {
             BlockKind::ImageText { alt, text, .. } => vec![P(alt), R(text)],
             BlockKind::Video { caption, .. } | BlockKind::Audio { caption, .. } => vec![R(caption)],
             BlockKind::Button { label, .. } | BlockKind::Continue { label } => vec![P(label)],
-            BlockKind::Quote { text, by } => vec![R(text), P(by)],
+            BlockKind::Quote { text, by } => vec![R(text), R(by)],
             BlockKind::Items { items, .. } => items.iter_mut().flat_map(|i| [P(&mut i.title), R(&mut i.body)]).collect(),
             BlockKind::KnowledgeCheck(q) => {
                 let mut v: Vec<TextMut<'_>> = vec![P(&mut q.prompt), P(&mut q.feedback_correct), P(&mut q.feedback_incorrect)];
