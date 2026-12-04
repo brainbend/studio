@@ -185,7 +185,9 @@ struct App {
     /// Whether the readout of the variables is open while trying.
     try_vars: bool,
     /// How each animated object is drawn this frame while trying: how much of it shows, and the part of its box that does.
-    try_looks: HashMap<String, (f32, Option<[f32; 4]>)>,
+    try_looks: HashMap<String, (f32, Option<Vec<[f32; 4]>>)>,
+    /// Where the slide area is on the screen while trying; everything outside it is dimmed.
+    try_area: Option<egui::Rect>,
     /// The slider or dial being dragged while trying (object id).
     try_drag: Option<String>,
     /// The entry fields on the slide while trying, with where each is on the screen, for the text boxes laid over them.
@@ -576,7 +578,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_run: None, try_hover: None, try_vars: false, try_looks: HashMap::new(), try_drag: None, try_inputs: vec![], try_media: vec![], try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_run: None, try_hover: None, try_vars: false, try_looks: HashMap::new(), try_area: None, try_drag: None, try_inputs: vec![], try_media: vec![], try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
@@ -3427,6 +3429,24 @@ impl App {
     fn scene_open(&mut self, i: usize) {
         if self.scene_tabs.as_ref().is_some_and(|t| t.len() > 1) { self.scene_to_slide = true; } else { self.new_tab_request = true; }
         self.open_slide(i);
+    }
+
+    /// While Try It is on, everything but the slide and its bar is dimmed, and does not answer clicks.
+    fn try_scrim(&mut self, ctx: &egui::Context) {
+        let (true, Some(area)) = (self.try_mode, self.try_area) else { return };
+        let screen = ctx.content_rect();
+        let parts = [
+            egui::Rect::from_min_max(screen.min, egui::pos2(screen.max.x, area.top())),
+            egui::Rect::from_min_max(egui::pos2(screen.min.x, area.bottom()), screen.max),
+            egui::Rect::from_min_max(egui::pos2(screen.min.x, area.top()), egui::pos2(area.left(), area.bottom())),
+            egui::Rect::from_min_max(egui::pos2(area.right(), area.top()), egui::pos2(screen.max.x, area.bottom())),
+        ];
+        for (i, r) in parts.into_iter().enumerate().filter(|(_, r)| r.width() > 0.5 && r.height() > 0.5) {
+            egui::Area::new(egui::Id::new(("try-scrim", i))).order(egui::Order::Foreground).fixed_pos(r.min).interactable(true).show(ctx, |ui| {
+                let (rect, _) = ui.allocate_exact_size(r.size(), egui::Sense::click_and_drag());
+                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_black_alpha(125));
+            });
+        }
     }
 
     /// After something happened in Try It: follow the run to another slide, and say what it was asked to do that Try It does not run.
@@ -6706,10 +6726,21 @@ impl App {
         for (oi, o) in objects.iter().enumerate() {
             let r = to_screen(o.x, o.y, o.w, o.h);
             // While trying, an object that is coming in, going out or being emphasised may be part way faded, or only partly uncovered.
+            // An object cut in two (a closing split) is drawn once for each part that shows.
+            if let Some((alpha, Some(parts))) = self.try_looks.get(&o.id).cloned() {
+                if parts.len() != 1 {
+                    for part in &parts {
+                        self.try_looks.insert(o.id.clone(), (alpha, Some(vec![*part])));
+                        self.paint_objects(ctx, painter, origin, scale, std::slice::from_ref(o), li, None);
+                    }
+                    self.try_looks.insert(o.id.clone(), (alpha, Some(parts)));
+                    continue;
+                }
+            }
             let animated;
-            let painter: &egui::Painter = match self.try_looks.get(&o.id).copied() {
+            let painter: &egui::Painter = match self.try_looks.get(&o.id).cloned() {
                 Some((alpha, clip)) => {
-                    let mut p = match clip { Some(c) => painter.with_clip_rect(painter.clip_rect().intersect(egui::Rect::from_min_max(r.min + egui::vec2(c[0] * r.width(), c[1] * r.height()), r.min + egui::vec2(c[2] * r.width(), c[3] * r.height())))), None => painter.clone() };
+                    let mut p = match clip.as_ref().and_then(|c| c.first()) { Some(c) => painter.with_clip_rect(painter.clip_rect().intersect(egui::Rect::from_min_max(r.min + egui::vec2(c[0] * r.width(), c[1] * r.height()), r.min + egui::vec2(c[2] * r.width(), c[3] * r.height())))), None => painter.clone() };
                     p.multiply_opacity(alpha.clamp(0.0, 1.0));
                     animated = p;
                     &animated
@@ -8091,6 +8122,7 @@ impl eframe::App for App {
         sync_app_icon(root.ctx());
         // A window the person pops out of the app is a real operating-system window (eframe turns that on); nothing else is.
         self.show(root);
+        self.try_scrim(root.ctx());
     }
 }
 
@@ -8642,7 +8674,7 @@ impl App {
         // Esc closes the unsupported-action dialog first; a second Esc stops Try It.
         if try_on && ctx.input(|i| i.key_pressed(egui::Key::Escape)) { if self.try_note.is_some() { self.try_note = None; } else { self.try_mode = false; } }
         let try_on = self.try_mode;
-        if !try_on { self.try_run = None; self.try_note = None; self.try_hover = None; self.try_looks.clear(); self.try_drag = None; self.try_inputs.clear(); self.try_media.clear(); }
+        if !try_on { self.try_run = None; self.try_note = None; self.try_hover = None; self.try_looks.clear(); self.try_area = None; self.try_drag = None; self.try_inputs.clear(); self.try_media.clear(); }
         let (slide, shown) = if try_on {
             let proj = self.project.as_ref().unwrap();
             // A run begins with Try It; arriving at another slide by other means (the slide list) enters it with the variables as they are.
@@ -8666,7 +8698,7 @@ impl App {
             tslide.layers[0].objects.retain(|o| !hidden.contains(&o.id));
             // What is on the screen now, and where its animations have taken it (so a press lands on it where it is).
             let run = self.try_run.clone().unwrap_or_default();
-            let mut looks: HashMap<String, (f32, Option<[f32; 4]>)> = HashMap::new();
+            let mut looks: HashMap<String, (f32, Option<Vec<[f32; 4]>>)> = HashMap::new();
             let mut inputs: Vec<(String, egui::Rect)> = vec![];
             for l in tslide.layers.iter_mut() {
                 for o in l.objects.iter_mut() {
@@ -8688,6 +8720,12 @@ impl App {
                     o.w = w;
                     o.h = h;
                     o.rotation += lk.rotate;
+                    // Words grow and shrink with the box.
+                    if (lk.scale - 1.0).abs() > 0.001 {
+                        o.style.size *= lk.scale;
+                        for m in o.margins.iter_mut() { *m *= lk.scale; }
+                        if let Some(paras) = o.rich.as_mut() { for pa in paras.iter_mut() { for ru in pa.runs.iter_mut() { if let Some(sz) = ru.size.as_mut() { *sz *= lk.scale; } } } }
+                    }
                     if lk.alpha < 0.999 || lk.clip.is_some() { looks.insert(o.id.clone(), (lk.alpha, lk.clip)); }
                 }
             }
@@ -8907,8 +8945,8 @@ impl App {
             let strip = egui::Rect::from_min_size(area.left_top(), egui::vec2(area.width(), 40.0));
             painter.rect_filled(strip, 0.0, egui::Color32::from_rgb(11, 110, 105).gamma_multiply(0.92));
             let font = egui::FontId::proportional(12.5);
-            painter.text(strip.center_top() + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Try It is On. Press buttons and use the lesson as a learner would: variables, conditions, jumps, layers, states, timelines and animations all run.", font.clone(), egui::Color32::WHITE);
-            painter.text(strip.center_top() + egui::vec2(0.0, 29.0), egui::Align2::CENTER_CENTER, "Video and audio keep time (no sound or picture). Scripts run without the page (no document or window). Use Preview for all functionality.", font, egui::Color32::from_white_alpha(215));
+            painter.text(strip.center_top() + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Testing this lesson. Your project isn't changed.", font.clone(), egui::Color32::WHITE);
+            painter.text(strip.center_top() + egui::vec2(0.0, 29.0), egui::Align2::CENTER_CENTER, "Sound and video pictures aren't played here. Preview plays everything.", font, egui::Color32::from_white_alpha(215));
             // Each video and audio clip: a play mark, how far along it is and how long it is. No sound or picture is made; the clock is what triggers use.
             let clips = self.try_media.clone();
             let mmss = |ms: f64| { let t = (ms / 1000.0).floor() as u64; format!("{}:{:02}", t / 60, t % 60) };
@@ -8960,6 +8998,7 @@ impl App {
                 }
             }
             if typed { self.after_try_event(ctx); }
+            self.try_area = Some(area);
             // The bar along the bottom: the player's Previous and Next buttons, a restart, and the variables as they are now.
             let bar = egui::Rect::from_min_size(egui::pos2(area.left(), area.bottom() - 38.0), egui::vec2(area.width(), 38.0));
             painter.rect_filled(bar, 0.0, egui::Color32::from_rgb(11, 110, 105).gamma_multiply(0.92));
@@ -8969,6 +9008,11 @@ impl App {
             if bar_ui.add_enabled(can_prev, egui::Button::new("Previous")).on_hover_text("The player's Previous button").clicked() { pressed_bar = Some(0); }
             if bar_ui.add_enabled(can_next, egui::Button::new("Next")).on_hover_text("The player's Next button").clicked() { pressed_bar = Some(1); }
             if bar_ui.button("Restart").on_hover_text("Start over: variables back to their starting values, at the first slide").clicked() { pressed_bar = Some(2); }
+            // The rest of the app is dimmed and does not answer, so stopping is here (Esc does it too).
+            let mut stop = false;
+            let stop_rect = egui::Rect::from_min_max(egui::pos2(bar.right() - 90.0, bar.top() + 5.0), egui::pos2(bar.right() - 10.0, bar.bottom() - 5.0));
+            { let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(stop_rect).layout(egui::Layout::right_to_left(egui::Align::Center))); if sui.button("Stop").on_hover_text("Stop Try It (Esc)").clicked() { stop = true; } }
+            if stop { self.try_mode = false; }
             let n_vars = self.project.as_ref().map_or(0, |p| p.variables.iter().filter(|v| !v.built_in).count());
             if let (Some(p), Some(r)) = (self.project.as_ref(), self.try_run.as_ref()) {
                 let base_t = p.slides.get(r.slide).and_then(|s| s.layers.first()).and_then(|l| r.clock.get(&l.id)).copied().unwrap_or(0.0);
@@ -17525,6 +17569,53 @@ mod tests {
         let note = h.state().try_note.clone().expect("a failed script says so");
         assert!(note.contains("script") && note.contains("document") && note.contains("Preview"), "{note}");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-script.png")).unwrap(); }
+    }
+
+    #[test]
+    fn while_try_it_is_on_the_rest_of_the_app_is_dimmed_and_does_not_answer_and_stop_ends_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.insert_rect();
+        a.view.selected = None;
+        a.try_mode = true;
+        let mut h = harness(a);
+        h.run_steps(5);
+        let area = h.state().try_area.expect("the slide area is known while trying");
+        // Pressing a panel outside the slide area does nothing: the right-hand panel's tab stays as it was.
+        let tab_before = h.state().right_tab;
+        let outside = egui::pos2(area.right() + 40.0, area.center().y);
+        click_at(&mut h, outside);
+        assert_eq!(h.state().right_tab, tab_before);
+        assert!(h.state().try_mode, "a press on the dimmed part does not stop Try It either");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-dimmed.png")).unwrap(); }
+        // Stop ends it, and the dimming goes.
+        h.get_by_label("Stop").click();
+        h.run_steps(4);
+        assert!(!h.state().try_mode && h.state().try_area.is_none() && h.state().try_run.is_none());
+    }
+
+    #[test]
+    fn text_grows_with_its_box_in_a_zoom_and_a_closing_split_is_drawn_in_two_parts() {
+        use brainbend_doc::{EffectKind, Entrance};
+        let mut a = app();
+        a.insert_text();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = {
+            let o = &mut a.project.as_mut().unwrap().slides[0].layers[li].objects[oi];
+            o.text = "Hello".into();
+            o.entrance = Some(Entrance { kind: EffectKind::SplitVerticalIn, delay_ms: 0, duration_ms: 1000 });
+            o.id.clone()
+        };
+        let base = a.project.as_ref().unwrap().slides[0].layers[0].id.clone();
+        a.view.selected = None;
+        a.try_mode = true;
+        let mut h = harness(a);
+        h.run_steps(3);
+        h.state_mut().try_run.as_mut().unwrap().clock.insert(base, 400.0);
+        h.run_steps(2);
+        let clip = h.state().try_looks.get(&id).and_then(|l| l.1.clone());
+        assert_eq!(clip.map(|c| c.len()), Some(2), "cut in two part way through a closing split");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-split.png")).unwrap(); }
     }
 
     /// A button on the base layer, a layer over it that is showing, and Try It on with that layer already shown.

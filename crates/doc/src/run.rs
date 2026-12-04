@@ -59,6 +59,11 @@ pub struct Run {
     pub replayed: HashMap<String, f64>,
     /// The clips that have been played, paused or sought.
     pub media: HashMap<String, Clip>,
+    /// The order the slides play in, as slide numbers: question banks show only the questions drawn from them. Empty (a run built by
+    /// hand) means every slide in order.
+    pub seq: Vec<usize>,
+    /// Where each slide is in `seq`, or -1 when it was left out of the draw.
+    pub pos_of: Vec<i64>,
     /// Runs the lesson's scripts, when the editor gave this run one.
     pub scripts: Option<ScriptRunner>,
     /// What scripts have printed, most recent last.
@@ -105,7 +110,7 @@ fn compare(a: &Value, op: Cmp, b: &Value) -> bool {
 }
 
 /// How an object looks at one moment of its animations: see `Run::look`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Look {
     /// 0 (not there) to 1 (fully there).
     pub alpha: f32,
@@ -116,8 +121,8 @@ pub struct Look {
     pub scale: f32,
     /// How far it has turned clockwise from its own rotation, in degrees.
     pub rotate: f32,
-    /// The part of it that shows, as left, top, right and bottom in 0..1 of its box.
-    pub clip: Option<[f32; 4]>,
+    /// The parts of it that show, each as left, top, right and bottom in 0..1 of its box (more than one when it is cut in two).
+    pub clip: Option<Vec<[f32; 4]>>,
 }
 
 impl Default for Look {
@@ -134,8 +139,9 @@ impl Look {
         self.dy += o.dy;
         self.scale *= o.scale;
         self.rotate += o.rotate;
-        self.clip = match (self.clip, o.clip) {
-            (Some(a), Some(b)) => Some([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]),
+        self.clip = match (self.clip.take(), o.clip) {
+            // What shows through both is where each part of the one meets each part of the other.
+            (Some(a), Some(b)) => Some(a.iter().flat_map(|x| b.iter().map(move |y| [x[0].max(y[0]), x[1].max(y[1]), x[2].min(y[2]), x[3].min(y[3])])).filter(|r| r[0] < r[2] && r[1] < r[3]).collect()),
             (a, None) => a,
             (None, b) => b,
         };
@@ -147,24 +153,27 @@ fn ease_in(t: f32) -> f32 { t * t }
 fn ease_in_out(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
 fn unit(t: f64) -> f32 { t.clamp(0.0, 1.0) as f32 }
 
-/// How an entrance effect looks `q` of the way in (0: not there, 1: there). An exit is the same run backwards. The wheel and the
-/// closing splits (which are masks in the player) are drawn as fades.
+/// How an entrance effect looks `q` of the way in (0: not there, 1: there). An exit is the same run backwards. The wheel (a mask in the
+/// player) is drawn as a fade.
 fn effect(kind: EffectKind, q: f32) -> Look {
     let mut l = Look::default();
     match kind {
-        EffectKind::Fade | EffectKind::Wheel | EffectKind::SplitVerticalIn | EffectKind::SplitHorizontalIn => l.alpha = q,
+        EffectKind::Fade | EffectKind::Wheel => l.alpha = q,
         EffectKind::SlideLeft => { l.alpha = q; l.dx = -80.0 * (1.0 - q); }
         EffectKind::SlideRight => { l.alpha = q; l.dx = 80.0 * (1.0 - q); }
         EffectKind::SlideUp => { l.alpha = q; l.dy = -60.0 * (1.0 - q); }
         EffectKind::SlideDown => { l.alpha = q; l.dy = 60.0 * (1.0 - q); }
         EffectKind::Zoom => { l.alpha = q; l.scale = 0.6 + 0.4 * q; }
-        EffectKind::Wipe => l.clip = Some([0.0, 0.0, q, 1.0]),
+        EffectKind::Wipe => l.clip = Some(vec![[0.0, 0.0, q, 1.0]]),
         EffectKind::SpinQuarter | EffectKind::SpinHalf | EffectKind::SpinFull => {
             let deg = match kind { EffectKind::SpinQuarter => 90.0, EffectKind::SpinHalf => 180.0, _ => 360.0 };
             l.alpha = q; l.scale = 0.1 + 0.9 * q; l.rotate = -deg * (1.0 - q);
         }
-        EffectKind::SplitVerticalOut => l.clip = Some([0.5 - 0.5 * q, 0.0, 0.5 + 0.5 * q, 1.0]),
-        EffectKind::SplitHorizontalOut => l.clip = Some([0.0, 0.5 - 0.5 * q, 1.0, 0.5 + 0.5 * q]),
+        EffectKind::SplitVerticalOut => l.clip = Some(vec![[0.5 - 0.5 * q, 0.0, 0.5 + 0.5 * q, 1.0]]),
+        EffectKind::SplitHorizontalOut => l.clip = Some(vec![[0.0, 0.5 - 0.5 * q, 1.0, 0.5 + 0.5 * q]]),
+        // Closing in: the two edges grow toward the middle until none of it is left uncovered.
+        EffectKind::SplitVerticalIn => l.clip = Some(vec![[0.0, 0.0, 0.5 * q, 1.0], [1.0 - 0.5 * q, 0.0, 1.0, 1.0]]),
+        EffectKind::SplitHorizontalIn => l.clip = Some(vec![[0.0, 0.0, 1.0, 0.5 * q], [0.0, 1.0 - 0.5 * q, 1.0, 1.0]]),
     }
     l
 }
@@ -193,10 +202,45 @@ fn path_points(m: &MotionPath) -> Vec<(f32, f32)> {
     out
 }
 
+/// The order the slides play in: each question bank shows `draw` of its questions (all when 0), in their order or shuffled, in the places
+/// its questions have among the slides. The same rules as the player's, with its own random draw.
+fn play_order(p: &Project, seed: u64) -> (Vec<usize>, Vec<i64>) {
+    let mut state = seed | 1;
+    let mut next = move || { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state };
+    let is_question = |s: &Slide| matches!(s.kind, SlideKind::Question(_));
+    let mut chosen: HashMap<&str, (Vec<usize>, usize)> = HashMap::new();
+    for sc in p.scenes.iter().filter(|sc| sc.bank.is_some()) {
+        let bank = sc.bank.as_ref().unwrap();
+        let mut pool: Vec<usize> = p.slides.iter().enumerate().filter(|(_, s)| s.scene == sc.id && is_question(s)).map(|(i, _)| i).collect();
+        let n = if bank.draw > 0 && (bank.draw as usize) < pool.len() { bank.draw as usize } else { pool.len() };
+        for k in (1..pool.len()).rev() { let j = (next() % (k as u64 + 1)) as usize; pool.swap(k, j); }
+        pool.truncate(n);
+        if !bank.shuffle { pool.sort_unstable(); }
+        chosen.insert(sc.id.as_str(), (pool, 0));
+    }
+    let mut seq = vec![];
+    for (i, s) in p.slides.iter().enumerate() {
+        if let Some((pick, k)) = chosen.get_mut(s.scene.as_str()) {
+            if is_question(s) { if *k < pick.len() { seq.push(pick[*k]); *k += 1; } continue; }
+        }
+        seq.push(i);
+    }
+    let mut pos_of = vec![-1i64; p.slides.len()];
+    for (pos, i) in seq.iter().enumerate() { pos_of[*i] = pos as i64; }
+    (seq, pos_of)
+}
+
 impl Run {
     /// Starts a run at `slide`: every variable at its starting value, and the slide as it shows when the learner arrives.
     pub fn start(p: &Project, slide: usize) -> Run {
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+        Run::start_with_seed(p, slide, seed)
+    }
+
+    /// The same, with the random draws of question banks fixed by `seed`.
+    pub fn start_with_seed(p: &Project, slide: usize, seed: u64) -> Run {
         let mut r = Run { vars: p.variables.iter().map(|v| (v.id.clone(), v.initial.clone())).collect(), ..Run::default() };
+        (r.seq, r.pos_of) = play_order(p, seed);
         r.enter(p, slide);
         r
     }
@@ -327,9 +371,16 @@ impl Run {
     }
 
     /// Whether there is a slide after (or before) this one.
-    pub fn can_step(&self, p: &Project, by: i32) -> bool {
-        let to = self.slide as i32 + by;
-        to >= 0 && (to as usize) < p.slides.len()
+    pub fn can_step(&self, p: &Project, by: i32) -> bool { self.step_to(p, by).is_some() }
+
+    /// The slide `by` places on in the play order, if there is one.
+    fn step_to(&self, p: &Project, by: i32) -> Option<usize> {
+        if self.seq.is_empty() {
+            let to = self.slide as i32 + by;
+            return (to >= 0 && (to as usize) < p.slides.len()).then_some(to as usize);
+        }
+        let at = self.pos_of.get(self.slide).copied().unwrap_or(-1) + by as i64;
+        (at >= 0 && (at as usize) < self.seq.len()).then(|| self.seq[at as usize])
     }
 
     /// Whether the player's Next (or Previous) button would do something here: a slide to move to, or a trigger on the button.
@@ -339,7 +390,7 @@ impl Run {
     }
 
     fn step(&mut self, p: &Project, by: i32) {
-        if self.can_step(p, by) { self.enter(p, (self.slide as i32 + by) as usize); }
+        if let Some(to) = self.step_to(p, by) { self.enter(p, to); }
     }
 
     // ---- media: video and audio clocks (no sound or picture) ---------------------------------------------------
@@ -617,7 +668,9 @@ impl Run {
             }
         }
         // A clip that shows all of it is no clip.
-        if look.clip.is_some_and(|c| c[0] <= 0.0 && c[1] <= 0.0 && c[2] >= 1.0 && c[3] >= 1.0) { look.clip = None; }
+        if look.clip.as_ref().is_some_and(|c| c.iter().any(|c| c[0] <= 0.0 && c[1] <= 0.0 && c[2] >= 1.0 && c[3] >= 1.0)) { look.clip = None; }
+        // Two strips that have met in the middle are all of it.
+        if let Some(c) = &look.clip { if c.len() == 2 && c.iter().map(|r| (r[2] - r[0]) * (r[3] - r[1])).sum::<f32>() >= 0.999 { look.clip = None; } }
         look
     }
 
@@ -782,7 +835,8 @@ impl Run {
             Action::SetObjectState { object, state } => self.set_state(p, object, state),
             Action::ShowObject(o) => { self.visible.insert(o.clone(), true); }
             Action::HideObject(o) => { self.visible.insert(o.clone(), false); }
-            Action::JumpToSlide(id) => { if let Some(i) = p.slides.iter().position(|s| s.id == *id) { if i != self.slide { self.enter(p, i); } } }
+            // A slide left out of a question bank's draw cannot be gone to (the player says the same).
+            Action::JumpToSlide(id) => { if let Some(i) = p.slides.iter().position(|s| s.id == *id) { if i != self.slide && (self.seq.is_empty() || self.pos_of.get(i).is_some_and(|n| *n >= 0)) { self.enter(p, i); } } }
             Action::NextSlide => self.step(p, 1),
             Action::PreviousSlide => self.step(p, -1),
             Action::RestartCourse => { let scripts = self.scripts; *self = Run::start(p, 0); self.scripts = scripts; }
@@ -1236,7 +1290,7 @@ mod tests {
         r.run_step(&p);
         r.advance(&p, 500.0);
         let l = r.look(&p, &o);
-        assert!(r.is_visible(&p, &o) && l.clip.is_some_and(|c| c[2] > 0.5 && c[2] < 1.0), "wiping in from the left: {l:?}");
+        assert!(r.is_visible(&p, &o) && l.clip.as_ref().is_some_and(|c| c[0][2] > 0.5 && c[0][2] < 1.0), "wiping in from the left: {l:?}");
         r.advance(&p, 600.0);
         assert!(r.look(&p, &o).is_plain());
     }
@@ -1493,5 +1547,60 @@ mod tests {
         let mut r = Run::start(&p, 0);
         r.click(&p, "b");
         assert_eq!(r.take_left_out(), ["runs JavaScript"]);
+    }
+
+    #[test]
+    fn a_closing_split_shows_two_strips_that_grow_toward_each_other_until_they_meet() {
+        let mut p = lesson();
+        p.slides[0].layers[0].objects[0].entrance = Some(Entrance { kind: EffectKind::SplitVerticalIn, delay_ms: 0, duration_ms: 1000 });
+        let o = p.slides[0].layers[0].objects[0].clone();
+        let mut r = Run::start(&p, 0);
+        r.advance(&p, 500.0);
+        let c = r.look(&p, &o).clip.expect("cut in two part way through");
+        assert_eq!(c.len(), 2);
+        assert!(c[0][0] == 0.0 && c[0][2] > 0.1 && c[0][2] < 0.5, "the left strip grows from the left edge: {c:?}");
+        assert!(c[1][2] == 1.0 && c[1][0] > 0.5 && c[1][0] < 0.9, "the right strip grows from the right edge: {c:?}");
+        r.advance(&p, 600.0);
+        assert!(r.look(&p, &o).is_plain(), "and when they meet there is no cut");
+    }
+
+    #[test]
+    fn question_banks_show_only_the_questions_drawn_in_the_places_of_their_questions() {
+        let mut p = Project::new("t");
+        p.slides.clear();
+        p.scenes = vec![Scene { id: "intro".into(), name: "Intro".into(), bank: None }, Scene { id: "bank".into(), name: "Bank".into(), bank: Some(Bank { draw: 2, shuffle: false }) }];
+        let mut mk = |id: &str, scene: &str, q: bool| { let mut s = Slide::new(id, id, 1920.0, 1080.0); s.scene = scene.into(); if q { s.kind = SlideKind::Question(Question::new_single()); } p.slides.push(s); };
+        mk("welcome", "intro", false);
+        for q in ["q1", "q2", "q3", "q4"] { mk(q, "bank", true); }
+        mk("end", "bank", false);
+        for seed in [1u64, 2, 3, 7, 99] {
+            let r = Run::start_with_seed(&p, 0, seed);
+            assert_eq!(r.seq.len(), 4, "welcome, two questions of the four, and the end");
+            let ids: Vec<&str> = r.seq.iter().map(|i| p.slides[*i].id.as_str()).collect();
+            assert_eq!((ids[0], ids[3]), ("welcome", "end"));
+            let (a, b) = (r.seq[1], r.seq[2]);
+            assert!(a < b && (1..=4).contains(&a) && (1..=4).contains(&b), "two of the questions, in their own order: {ids:?}");
+            // The questions left out cannot be stepped to or jumped to.
+            let left_out: Vec<usize> = (1..=4).filter(|i| r.pos_of[*i] < 0).collect();
+            assert_eq!(left_out.len(), 2);
+        }
+        // Stepping follows the draw, not the slide list.
+        let mut r = Run::start_with_seed(&p, 0, 5);
+        let want: Vec<usize> = r.seq.clone();
+        for w in &want[1..] { r.next_button(&p); assert_eq!(r.slide, *w); }
+        assert!(!r.can_step(&p, 1));
+        r.previous_button(&p);
+        assert_eq!(r.slide, want[want.len() - 2]);
+        // A jump to a question that was not drawn goes nowhere.
+        let gone = (1..=4).find(|i| r.pos_of[*i] < 0).unwrap();
+        p.slides[0].triggers = vec![trig("j", Owner::Slide, Event::SlideStart, Action::JumpToSlide(p.slides[gone].id.clone()))];
+        let r2 = Run::start_with_seed(&p, 0, 5);
+        assert_eq!(r2.slide, 0, "it stays where it is");
+        // Shuffled, all of them: every question once.
+        p.scenes[1].bank = Some(Bank { draw: 0, shuffle: true });
+        let r3 = Run::start_with_seed(&p, 0, 11);
+        let mut qs: Vec<usize> = r3.seq.iter().copied().filter(|i| (1..=4).contains(i)).collect();
+        qs.sort_unstable();
+        assert_eq!(qs, [1, 2, 3, 4]);
     }
 }
