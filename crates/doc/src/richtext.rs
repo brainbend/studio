@@ -22,6 +22,41 @@ pub struct Fmt {
     pub indent: u8,
 }
 
+/// The parts of a text that character editing needs: the plain words, the runs, and the base style the runs differ from.
+/// An object's text and a web lesson's text both edit through this, so they behave the same.
+#[derive(Clone, Debug)]
+pub struct RichBuf {
+    pub text: String,
+    pub rich: Option<Vec<Paragraph>>,
+    pub style: TextStyle,
+}
+
+impl Object {
+    fn with_buf<R>(&mut self, f: impl FnOnce(&mut RichBuf) -> R) -> R {
+        let mut b = RichBuf { text: std::mem::take(&mut self.text), rich: self.rich.take(), style: self.style.clone() };
+        let r = f(&mut b);
+        self.text = b.text;
+        self.rich = b.rich;
+        r
+    }
+    fn buf(&self) -> RichBuf { RichBuf { text: self.text.clone(), rich: self.rich.clone(), style: self.style.clone() } }
+
+    /// One entry per character of `text` (paragraph breaks are `'\n'` characters).
+    pub fn char_fmts(&self) -> Vec<(char, Fmt)> { self.buf().char_fmts() }
+    pub(crate) fn set_chars(&mut self, chars: Vec<(char, Fmt)>) { self.with_buf(|b| b.set_chars(chars)) }
+    /// Apply `attr` to characters `start..end` (character indices). Toggles turn the attribute off
+    /// if every selected character already has it, otherwise on for all.
+    pub fn format_range(&mut self, start: usize, end: usize, attr: &Attr) { self.with_buf(|b| b.format_range(start, end, attr)) }
+    /// Rewrite the letters of characters `start..end` in the given case, keeping every character's formatting.
+    pub fn change_case(&mut self, start: usize, end: usize, case: Case) { self.with_buf(|b| b.change_case(start, end, case)) }
+    /// Replace the text with `new`, keeping the formatting of untouched characters.
+    pub fn edit_text(&mut self, new: &str) { self.with_buf(|b| b.edit_text(new)) }
+    /// The list style of the first paragraph that has text.
+    pub fn list_style(&self) -> ListStyle { self.buf().list_style() }
+    /// Give every paragraph with text the bullet or number (or remove it). Formatting of the words is kept.
+    pub fn set_list(&mut self, style: ListStyle) { self.with_buf(|b| b.set_list(style)) }
+}
+
 /// A text attribute a toolbar or shortcut can toggle or set.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Attr {
@@ -53,7 +88,7 @@ pub enum Case {
     Toggle,
 }
 
-impl Object {
+impl RichBuf {
     /// One entry per character of `text` (paragraph breaks are `'\n'` characters).
     pub fn char_fmts(&self) -> Vec<(char, Fmt)> {
         let Some(paras) = &self.rich else {
@@ -345,7 +380,7 @@ pub fn marker_len(s: &str) -> usize {
     0
 }
 
-impl Object {
+impl RichBuf {
     fn paragraph_texts(&self) -> Vec<String> {
         match &self.rich {
             Some(p) => p.iter().map(|p| p.runs.iter().map(|r| r.text.as_str()).collect()).collect(),

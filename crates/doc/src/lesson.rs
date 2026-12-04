@@ -63,7 +63,19 @@ impl ItemsStyle {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub title: String,
-    pub body: String,
+    pub body: Rich,
+}
+
+/// One piece of text of a block, plain or with formatting, to be read and replaced alike.
+pub enum TextMut<'a> {
+    Plain(&'a mut String),
+    Rich(&'a mut Rich),
+}
+
+impl TextMut<'_> {
+    pub fn get(&self) -> &str { match self { TextMut::Plain(s) => s, TextMut::Rich(r) => &r.text } }
+    /// Replace the words; formatted text keeps the formatting of the characters that stay.
+    pub fn set(&mut self, new: &str) { match self { TextMut::Plain(s) => **s = new.to_string(), TextMut::Rich(r) => r.edit_text(new) } }
 }
 
 /// How wide an image block is drawn.
@@ -82,10 +94,10 @@ pub enum BlockKind {
     /// 1, 2 or 3: published as H2, H3 or H4 under the section's title, which is the H1.
     Heading { text: String, level: u8 },
     /// Paragraphs, bullets and numbers in the Markdown subset.
-    Text { text: String },
+    Text { text: Rich },
     Image { asset: Option<String>, alt: String, caption: String, width: ImageWidth, decorative: bool, #[serde(default)] crop: Option<[f32; 4]> },
     /// A picture beside text; on narrow screens they stack.
-    ImageText { asset: Option<String>, alt: String, text: String, image_right: bool, #[serde(default)] crop: Option<[f32; 4]> },
+    ImageText { asset: Option<String>, alt: String, text: Rich, image_right: bool, #[serde(default)] crop: Option<[f32; 4]> },
     Video { asset: Option<String>, captions: Option<String>, caption: String },
     Audio { asset: Option<String>, caption: String },
     /// A button that opens a web or mail address.
@@ -137,7 +149,7 @@ impl BlockKind {
         vec![
             ("Text", vec![
                 BlockKind::Heading { text: "Heading".into(), level: 1 },
-                BlockKind::Text { text: "Write your text here. Use **bold**, *italic*, [links](https://example.com), and lines starting with - for bullets.".into() },
+                BlockKind::Text { text: Rich::from_markdown("Write your text here. Use **bold**, *italic*, [links](https://example.com), and lines starting with - for bullets.") },
                 BlockKind::Quote { text: "A quotation worth remembering.".into(), by: "Someone".into() },
                 BlockKind::Statement { text: "The one thing to remember.".into() },
             ]),
@@ -165,18 +177,20 @@ impl BlockKind {
     }
 
     /// Every piece of author-written text in the block (for find, replace and spelling).
-    pub fn texts_mut(&mut self) -> Vec<&mut String> {
+    pub fn texts_mut(&mut self) -> Vec<TextMut<'_>> {
+        use TextMut::{Plain as P, Rich as R};
         match self {
-            BlockKind::Heading { text, .. } | BlockKind::Text { text } | BlockKind::Statement { text } => vec![text],
-            BlockKind::Image { alt, caption, .. } => vec![alt, caption],
-            BlockKind::ImageText { alt, text, .. } => vec![alt, text],
-            BlockKind::Video { caption, .. } | BlockKind::Audio { caption, .. } => vec![caption],
-            BlockKind::Button { label, .. } | BlockKind::Continue { label } => vec![label],
-            BlockKind::Quote { text, by } => vec![text, by],
-            BlockKind::Items { items, .. } => items.iter_mut().flat_map(|i| [&mut i.title, &mut i.body]).collect(),
+            BlockKind::Heading { text, .. } | BlockKind::Statement { text } => vec![P(text)],
+            BlockKind::Text { text } => vec![R(text)],
+            BlockKind::Image { alt, caption, .. } => vec![P(alt), P(caption)],
+            BlockKind::ImageText { alt, text, .. } => vec![P(alt), R(text)],
+            BlockKind::Video { caption, .. } | BlockKind::Audio { caption, .. } => vec![P(caption)],
+            BlockKind::Button { label, .. } | BlockKind::Continue { label } => vec![P(label)],
+            BlockKind::Quote { text, by } => vec![P(text), P(by)],
+            BlockKind::Items { items, .. } => items.iter_mut().flat_map(|i| [P(&mut i.title), R(&mut i.body)]).collect(),
             BlockKind::KnowledgeCheck(q) => {
-                let mut v: Vec<&mut String> = vec![&mut q.prompt, &mut q.feedback_correct, &mut q.feedback_incorrect];
-                v.extend(q.choices.iter_mut().map(|c| &mut c.text));
+                let mut v: Vec<TextMut<'_>> = vec![P(&mut q.prompt), P(&mut q.feedback_correct), P(&mut q.feedback_incorrect)];
+                v.extend(q.choices.iter_mut().map(|c| P(&mut c.text)));
                 v
             }
             BlockKind::Divider | BlockKind::Spacer => vec![],
@@ -184,7 +198,7 @@ impl BlockKind {
     }
 
     pub fn texts(&self) -> Vec<String> {
-        self.clone().texts_mut().into_iter().map(|t| t.clone()).collect()
+        self.clone().texts_mut().into_iter().map(|t| t.get().to_string()).collect()
     }
 
     /// The media this block uses.
@@ -492,7 +506,8 @@ impl Project {
                     last = want.min(last + 1);
                 }
                 match &b.kind {
-                    BlockKind::Heading { text, .. } | BlockKind::Text { text } | BlockKind::Statement { text } | BlockKind::Quote { text, .. } if text.trim().is_empty() => out.push(here(Severity::Warning, "has no text.")),
+                    BlockKind::Heading { text, .. } | BlockKind::Statement { text } | BlockKind::Quote { text, .. } if text.trim().is_empty() => out.push(here(Severity::Warning, "has no text.")),
+                    BlockKind::Text { text } if text.trim().is_empty() => out.push(here(Severity::Warning, "has no text.")),
                     BlockKind::Image { asset, alt, decorative, .. } => {
                         if !asset.as_ref().is_some_and(|a| self.assets.contains_key(a)) { out.push(here(Severity::Error, "has no picture.")); }
                         else if alt.trim().is_empty() && !decorative { out.push(here(Severity::Warning, "has no alt text (describe it, or mark it decorative).")); }
@@ -749,7 +764,7 @@ mod tests {
     #[test]
     fn block_text_is_reachable_for_search() {
         let mut k = BlockKind::Items { style: ItemsStyle::Tabs, items: vec![Item { title: "A".into(), body: "b".into() }] };
-        for t in k.texts_mut() { t.push('!'); }
+        for mut t in k.texts_mut() { let n = format!("{}!", t.get()); t.set(&n); }
         assert_eq!(k.texts(), vec!["A!".to_string(), "b!".to_string()]);
     }
 

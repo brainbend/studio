@@ -17,29 +17,6 @@ enum LessonAsset {
     QuestionAudio,
 }
 
-/// Wrap characters `sel` of `text` in `pre`/`post` (or insert both at the cursor when nothing is selected).
-pub(crate) fn wrap_selection(text: &str, sel: Option<(usize, usize)>, pre: &str, post: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let (a, b) = sel.map(|(a, b)| (a.min(chars.len()), b.min(chars.len()))).unwrap_or((chars.len(), chars.len()));
-    let mid: String = chars[a..b].iter().collect();
-    format!("{}{pre}{mid}{post}{}", chars[..a].iter().collect::<String>(), chars[b..].iter().collect::<String>())
-}
-
-/// Start every line touched by `sel` with `- `; with no selection, add a new bullet line at the end.
-pub(crate) fn bulletize(text: &str, sel: Option<(usize, usize)>) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let Some((a, b)) = sel.filter(|(a, b)| a != b) else {
-        return format!("{}{}- ", text, if text.is_empty() || text.ends_with('\n') { "" } else { "\n" });
-    };
-    let (a, b) = (a.min(chars.len()), b.min(chars.len()));
-    let line_start = chars[..a].iter().rposition(|c| *c == '\n').map(|p| p + 1).unwrap_or(0);
-    let mut out: String = chars[..line_start].iter().collect();
-    let region: String = chars[line_start..b].iter().collect();
-    out.push_str(&region.split('\n').map(|l| if l.trim().is_empty() || l.trim_start().starts_with("- ") { l.to_string() } else { format!("- {l}") }).collect::<Vec<_>>().join("\n"));
-    out.push_str(&chars[b..].iter().collect::<String>());
-    out
-}
-
 /// Words the lesson's spelling marks accept without comment: the project's own and the ignored ones, set by the app each frame.
 fn spell_known(ctx: &egui::Context) -> std::sync::Arc<std::collections::HashSet<String>> {
     ctx.data(|d| d.get_temp::<std::sync::Arc<std::collections::HashSet<String>>>(egui::Id::new("lesson-spell-known"))).unwrap_or_default()
@@ -95,45 +72,6 @@ fn spell_menu(resp: &egui::Response, text: &mut String) -> bool {
         if ui.button("Add to Dictionary").clicked() { ui.data_mut(|d| d.insert_temp(egui::Id::new("lesson-spell-action"), (true, w.to_lowercase()))); ui.close(); }
     });
     changed
-}
-
-/// Draw one line of spans as wrapped text.
-fn spans_label(ui: &mut egui::Ui, spans: &[Span], size: f32, prefix: &str) {
-    let color = ui.visuals().text_color();
-    let accent = ui.visuals().hyperlink_color;
-    let mut job = egui::text::LayoutJob::default();
-    let fmt = |bold: bool, italic: bool, col: egui::Color32, link: bool| egui::text::TextFormat {
-        font_id: page_font(ui.ctx(), false, bold, size),
-        color: col,
-        italics: italic,
-        underline: if link { egui::Stroke::new(1.0, col) } else { egui::Stroke::NONE },
-        coords: egui::epaint::text::VariationCoords::new([(b"wght", if bold { 700.0 } else { 400.0 })]),
-        ..Default::default()
-    };
-    if !prefix.is_empty() { job.append(prefix, 0.0, fmt(false, false, color, false)); }
-    for s in spans {
-        match s {
-            Span::Text(t) => job.append(t, 0.0, fmt(false, false, color, false)),
-            Span::Bold(t) => job.append(t, 0.0, fmt(true, false, color, false)),
-            Span::Italic(t) => job.append(t, 0.0, fmt(false, true, color, false)),
-            Span::Link(t, _) => job.append(t, 0.0, fmt(false, false, accent, true)),
-        }
-    }
-    job.wrap.max_width = ui.available_width();
-    let galley = ui.fonts_mut(|f| f.layout_job(job.clone()));
-    let r = ui.label(job);
-    spell_marks(ui, &galley, r.rect.min);
-}
-
-fn show_markdown(ui: &mut egui::Ui, text: &str, size: f32) {
-    for blk in parse_markdown(text) {
-        match blk {
-            MdBlock::Paragraph(lines) => { for l in &lines { spans_label(ui, l, size, ""); } }
-            MdBlock::Bullets(items) => { for i in &items { spans_label(ui, i, size, "•  "); } }
-            MdBlock::Numbers(items) => { for (n, i) in items.iter().enumerate() { spans_label(ui, i, size, &format!("{}.  ", n + 1)); } }
-        }
-        ui.add_space(4.0);
-    }
 }
 
 /// What a block's row says about it: its layout, if it has one, and then the first of its words.
@@ -1151,6 +1089,7 @@ impl App {
     /// One block as the published page shows it, its words editable in place.
     fn block_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, block: &mut Block, lk: &Look, w: f32) {
         let bid = block.id.clone();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-cur-block"), bid.clone()));
         let fid = |part: &str, i: usize| egui::Id::new(("lp", &bid, part.to_string(), i));
         let note = |ui: &mut egui::Ui, s: &str| { ui.label(egui::RichText::new(s).color(lk.muted).italics().size(14.0)); };
         // A grey stand-in for a video or audio file, which only the player can show.
@@ -1164,7 +1103,7 @@ impl App {
                 let size = match *level { 1 => 36.0, 2 => 28.0, _ => 21.0 };
                 styled_edit(ui, fid("t", 0), text, size, lk.text, true, false, "Heading", lk.muted, false, false);
             }
-            BlockKind::Text { text } => { rich_edit(ui, ctx, fid("t", 0), text, 18.0, "Write your text here", lk); }
+            BlockKind::Text { text } => { rich_edit(ui, ctx, fid("t", 0), text, 18.0, "Write your text here", lk, false); }
             BlockKind::Image { asset, caption, width, crop, .. } => {
                 let max = match width { ImageWidth::Full => w, ImageWidth::Medium => 620.0_f32.min(w), ImageWidth::Small => 380.0_f32.min(w) };
                 let crop = *crop;
@@ -1178,7 +1117,7 @@ impl App {
                 ui.columns(2, |cols| {
                     let (pic, txt) = picture_text_columns(image_right);
                     cols[pic].vertical(|ui| self.picture(ui, ctx, asset.as_deref(), crop, "No picture chosen. Choose one in Properties.", w / 2.0, lk));
-                    rich_edit(&mut cols[txt], ctx, fid("t", 0), text, 18.0, "Describe the picture here", lk);
+                    rich_edit(&mut cols[txt], ctx, fid("t", 0), text, 18.0, "Describe the picture here", lk, false);
                 });
             }
             BlockKind::Video { asset, caption, .. } => {
@@ -1256,7 +1195,7 @@ impl App {
                         let line = ui.cursor().top();
                         ui.painter().line_segment([egui::pos2(ui.min_rect().left(), line), egui::pos2(ui.min_rect().left() + w, line)], egui::Stroke::new(2.0, lk.line));
                         ui.add_space(14.0);
-                        if let Some(it) = items.get_mut(active) { rich_edit(ui, ctx, fid("ib", active), &mut it.body, 18.0, "Add the details here", lk); }
+                        if let Some(it) = items.get_mut(active) { rich_edit(ui, ctx, fid("ib", active), &mut it.body, 18.0, "Add the details here", lk, false); }
                     }
                     ItemsStyle::Flashcards => {
                         let cols = if w > 700.0 { 3 } else { 2 };
@@ -1270,7 +1209,7 @@ impl App {
                                         ui.set_width(ui.available_width());
                                         styled_edit(ui, fid("it", i), &mut it.title, 18.0, lk.text, true, false, "Front of card", lk.muted, true, true);
                                         ui.add_space(6.0);
-                                        styled_edit(ui, fid("ib", i), &mut it.body, 15.0, lk.muted, false, false, "Back of card", lk.muted, true, true);
+                                        rich_edit(ui, ctx, fid("ib", i), &mut it.body, 15.0, "Back of card", lk, true);
                                     });
                                 }
                             });
@@ -1284,7 +1223,7 @@ impl App {
                             let card = matches!(style, ItemsStyle::Accordion);
                             let body = |ui: &mut egui::Ui, it: &mut Item| {
                                 styled_edit(ui, fid("it", i), &mut it.title, 19.0, if timeline { lk.accent_text } else { lk.text }, true, false, if timeline { "Date or label" } else { "Title" }, lk.muted, false, false);
-                                rich_edit(ui, ctx, fid("ib", i), &mut it.body, 17.0, "Add the details here", lk);
+                                rich_edit(ui, ctx, fid("ib", i), &mut it.body, 17.0, "Add the details here", lk, false);
                             };
                             if card {
                                 egui::Frame::new().fill(lk.soft).stroke(egui::Stroke::new(1.0, lk.line)).corner_radius(14).inner_margin(egui::Margin::symmetric(20, 14)).show(ui, |ui| { ui.set_width(ui.available_width()); body(ui, it); });
@@ -1433,27 +1372,143 @@ fn styled_edit(ui: &mut egui::Ui, id: egui::Id, text: &mut String, size: f32, co
     r
 }
 
-/// Text in the Markdown subset: shown as the page shows it, and a click turns it into the box where the marks are typed (with the Bold, Italic,
-/// Link and List buttons) until the pointer is pressed somewhere else.
-fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, text: &mut String, size: f32, hint: &str, lk: &Look) {
-    let state = id.with("editing");
-    let editing: bool = ctx.data(|d| d.get_temp(state)).unwrap_or(false);
-    if editing {
-        let field = egui::Id::new(("lesson-md", id));
-        let fresh: bool = ctx.data(|d| d.get_temp(state.with("fresh"))).unwrap_or(false);
-        if fresh { ctx.memory_mut(|m| m.request_focus(field)); ctx.data_mut(|d| d.insert_temp(state.with("fresh"), false)); }
-        let r = ui.scope(|ui| { md_edit(ui, id, text, 3); });
-        let pressed_outside = ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_interact_pos().is_some_and(|p| !r.response.rect.expand(2.0).contains(p));
-        if pressed_outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) { ctx.data_mut(|d| d.insert_temp(state, false)); }
-        return;
+/// What the Properties panel asks of the text being edited on the page.
+#[derive(Clone)]
+pub(crate) enum TextAction {
+    Attr(brainbend_doc::Attr),
+    List(brainbend_doc::ListStyle),
+    Case(brainbend_doc::richtext::Case),
+}
+
+/// The formatting of the words last chosen on the page, for the panel to show: which block, and how the chosen characters (or all of them, when
+/// none are chosen) differ from the page's style.
+#[derive(Clone)]
+pub(crate) struct TextState {
+    pub block: String,
+    pub fmts: Vec<brainbend_doc::Fmt>,
+    pub whole: bool,
+    pub list: brainbend_doc::ListStyle,
+}
+
+const TEXT_ACTION: &str = "lesson-text-action";
+const TEXT_FOCUS: &str = "lesson-text-focus";
+const TEXT_STATE: &str = "lesson-text-state";
+
+/// Ask for a change to the text being edited (the panel's buttons call this).
+pub(crate) fn post_text_action(ctx: &egui::Context, a: TextAction) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(TEXT_ACTION), Some(a)));
+    ctx.request_repaint();
+}
+
+/// How the chosen words of this block are formatted, once any of its text has been clicked.
+pub(crate) fn text_state(ctx: &egui::Context, block: &str) -> Option<TextState> {
+    ctx.data(|d| d.get_temp::<TextState>(egui::Id::new(TEXT_STATE))).filter(|s| s.block == block)
+}
+
+fn color32(c: Rgba) -> egui::Color32 { egui::Color32::from_rgba_unmultiplied(c.0, c.1, c.2, c.3) }
+
+/// The words laid out with each character's own formatting.
+fn rich_job(ctx: &egui::Context, rich: &Rich, size: f32, lk: &Look, wrap: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    let fmts = rich.char_fmts();
+    let mut i = 0;
+    while i < fmts.len() {
+        let mut j = i + 1;
+        while j < fmts.len() && fmts[j].1 == fmts[i].1 { j += 1; }
+        let f = &fmts[i].1;
+        let text: String = fmts[i..j].iter().map(|c| c.0).collect();
+        let bold = f.bold.unwrap_or(false);
+        let col = f.color.map(color32).unwrap_or(if f.link.is_some() { lk.accent_text } else { lk.text });
+        let underline = f.underline.unwrap_or(f.link.is_some());
+        job.append(&text, 0.0, egui::text::TextFormat {
+            font_id: page_font(ctx, false, bold, f.size.unwrap_or(size)),
+            color: col,
+            italics: f.italic.unwrap_or(false),
+            underline: if underline { egui::Stroke::new(1.0, col) } else { egui::Stroke::NONE },
+            strikethrough: if f.strike.unwrap_or(false) { egui::Stroke::new(1.0, col) } else { egui::Stroke::NONE },
+            background: f.highlight.map(color32).unwrap_or(egui::Color32::TRANSPARENT),
+            extra_letter_spacing: f.spacing.unwrap_or(0.0),
+            coords: egui::epaint::text::VariationCoords::new([(b"wght", if bold { 700.0 } else { 400.0 })]),
+            ..Default::default()
+        });
+        i = j;
     }
-    let top = ui.cursor().top();
-    if text.trim().is_empty() { ui.label(egui::RichText::new(hint).size(size).color(lk.muted)); } else { show_markdown(ui, text, size); }
-    let rect = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), egui::pos2(ui.min_rect().left() + ui.available_width().max(1.0), ui.cursor().top().max(top + 8.0)));
-    let r = ui.interact(rect, id.with("click"), egui::Sense::click());
-    spell_menu(&r, text);
-    if r.hovered() { ctx.set_cursor_icon(egui::CursorIcon::Text); }
-    if r.clicked() { ctx.data_mut(|d| { d.insert_temp(state, true); d.insert_temp(state.with("fresh"), true); }); }
+    job.wrap.max_width = wrap;
+    job
+}
+
+/// Text that is edited where it stands, with each word as formatted as the author made it. The Properties panel (and ⌘B, ⌘I, ⌘U) change
+/// the chosen words alone, or all of it when none are chosen. It is the same text model, and the same editing code, as a slide's text box.
+#[allow(clippy::too_many_arguments)]
+fn rich_edit(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, rich: &mut Rich, size: f32, hint: &str, lk: &Look, center: bool) {
+    use brainbend_doc::Attr;
+    let field = egui::Id::new(("lesson-rich", id));
+    let block: String = ctx.data(|d| d.get_temp(egui::Id::new("lesson-cur-block"))).unwrap_or_default();
+    let chars = |r: &Rich| r.text.chars().count();
+    // The chosen words. egui drops a selection the moment the field loses focus (which is what clicking a panel button does), so the last
+    // selection made while it had focus is kept, and used while it does not.
+    let sel_key = egui::Id::new("lesson-text-sel");
+    let chosen = |ctx: &egui::Context, n: usize| -> Option<(usize, usize)> {
+        if ctx.memory(|m| m.has_focus(field)) {
+            let r = egui::TextEdit::load_state(ctx, field).and_then(|s| s.cursor.char_range())?;
+            let (a, b) = (r.primary.index.0.min(r.secondary.index.0).min(n), r.primary.index.0.max(r.secondary.index.0).min(n));
+            (a < b).then_some((a, b))
+        } else {
+            ctx.data(|d| d.get_temp::<Option<(egui::Id, usize, usize)>>(sel_key)).flatten().filter(|k| k.0 == field).map(|k| (k.1.min(n), k.2.min(n))).filter(|(a, b)| a < b)
+        }
+    };
+    let mine = ctx.data(|d| d.get_temp::<(egui::Id, String)>(egui::Id::new(TEXT_FOCUS))) == Some((field, block.clone()));
+    // What the panel asked for, or a shortcut pressed here, goes to the chosen words (all of them when none are chosen).
+    let mut action = if mine { ctx.data_mut(|d| d.remove_temp::<Option<TextAction>>(egui::Id::new(TEXT_ACTION))).flatten() } else { None };
+    if mine && action.is_none() {
+        let cmd = egui::Modifiers::COMMAND;
+        let has_sel = chosen(ctx, chars(rich)).is_some();
+        if has_sel {
+            for (key, attr) in [(egui::Key::B, Attr::ToggleBold), (egui::Key::I, Attr::ToggleItalic), (egui::Key::U, Attr::ToggleUnderline)] {
+                if ctx.input_mut(|i| i.consume_key(cmd, key)) { action = Some(TextAction::Attr(attr)); }
+            }
+        }
+    }
+    if let Some(a) = action {
+        let n = chars(rich);
+        let (x, y) = chosen(ctx, n).unwrap_or((0, n));
+        match a {
+            TextAction::Attr(attr) => rich.format_range(x, y, &attr),
+            TextAction::List(l) => rich.set_list(l),
+            TextAction::Case(c) => rich.change_case(x, y, c),
+        }
+    }
+    let mut buf = rich.text.clone();
+    let before = rich.clone();
+    let mut layouter = |ui: &egui::Ui, b: &dyn egui::TextBuffer, wrap: f32| {
+        let job = if b.as_str() == before.text { rich_job(ui.ctx(), &before, size, lk, wrap) } else { let mut t = before.clone(); t.edit_text(b.as_str()); rich_job(ui.ctx(), &t, size, lk, wrap) };
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let hint = egui::RichText::new(hint).size(size).color(lk.muted);
+    let mut edit = egui::TextEdit::multiline(&mut buf).id(field).frame(egui::Frame::NONE).layouter(&mut layouter).hint_text(hint).desired_rows(1).desired_width(f32::INFINITY).text_color(lk.text);
+    if center { edit = edit.horizontal_align(egui::Align::Center); }
+    let out = edit.show(ui);
+    spell_marks(ui, &out.galley, out.galley_pos);
+    if buf != rich.text { rich.edit_text(&buf); }
+    let r = out.response.response;
+    let mut t = rich.text.clone();
+    if spell_menu(&r, &mut t) { rich.edit_text(&t); }
+    if r.has_focus() || r.clicked() { ctx.data_mut(|d| d.insert_temp(egui::Id::new(TEXT_FOCUS), (field, block.clone()))); }
+    if r.has_focus() {
+        match chosen(ctx, chars(rich)) {
+            Some((a, b)) => ctx.data_mut(|d| d.insert_temp(sel_key, Some((field, a, b)))),
+            None => ctx.data_mut(|d| d.insert_temp(sel_key, None::<(egui::Id, usize, usize)>)),
+        };
+    }
+    // Tell the panel how the chosen words look (kept after the focus moves to the panel).
+    let now = ctx.data(|d| d.get_temp::<(egui::Id, String)>(egui::Id::new(TEXT_FOCUS))) == Some((field, block.clone()));
+    if now {
+        let n = chars(rich);
+        let sel = chosen(ctx, n);
+        let (x, y) = sel.unwrap_or((0, n));
+        let fmts: Vec<brainbend_doc::Fmt> = rich.char_fmts().into_iter().enumerate().filter(|(i, _)| *i >= x && *i < y).map(|(_, (_, f))| f).collect();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(TEXT_STATE), TextState { block: block.clone(), fmts, whole: sel.is_none(), list: rich.list_style() }));
+    }
 }
 
 /// A button of the page: a pill in the accent color whose label is edited on it.
@@ -1475,23 +1530,69 @@ fn pill(ui: &mut egui::Ui, id: egui::Id, label: &mut String, lk: &Look) {
     });
 }
 
-/// A multi-line Markdown editor with small buttons for bold, italic, links and bullets.
-fn md_edit(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, text: &mut String, rows: usize) -> bool {
+/// Text Formatting in a block's properties: bold, italic, underline, strike, color, highlight, size, a link, lists, case, and clearing, for the words
+/// chosen on the page (or all of the text last clicked when none are chosen). It only asks; the text being edited does the changing.
+fn text_format_panel(ui: &mut egui::Ui, block: &str) {
+    use brainbend_doc::richtext::Case;
+    use brainbend_doc::{Attr, ListStyle};
     let ctx = ui.ctx().clone();
-    let id = egui::Id::new(("lesson-md", id_salt));
-    let sel = egui::TextEdit::load_state(&ctx, id).and_then(|s| s.cursor.char_range()).map(|r| (r.primary.index.0.min(r.secondary.index.0), r.primary.index.0.max(r.secondary.index.0)));
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        if ui.small_button(egui::RichText::new("B").strong()).on_hover_text("Bold the selected words").clicked() { *text = wrap_selection(text, sel, "**", "**"); changed = true; }
-        if ui.small_button(egui::RichText::new("I").italics()).on_hover_text("Italic").clicked() { *text = wrap_selection(text, sel, "*", "*"); changed = true; }
-        if ui.small_button("Link").on_hover_text("Turn the selected words into a link, then replace the address").clicked() { *text = wrap_selection(text, sel, "[", "](https://)"); changed = true; }
-        if ui.small_button("• List").on_hover_text("Make bullet points").clicked() { *text = bulletize(text, sel); changed = true; }
+    let post = |a: TextAction| post_text_action(&ctx, a);
+    crate::ribbon::format_panel::section(ui, "textfmt", "Text Formatting", true, |ui| {
+        let st = text_state(&ctx, block);
+        if st.is_none() { panel::note(ui, "Click in the text on the page and choose words to format just those. With none chosen, a change covers all of that text."); }
+        let fmts = st.as_ref().map(|s| s.fmts.clone()).unwrap_or_default();
+        let all = |f: &dyn Fn(&brainbend_doc::Fmt) -> bool| !fmts.is_empty() && fmts.iter().all(f);
+        ui.add_enabled_ui(st.is_some(), |ui| {
+            panel::row(ui, "Emphasis", "", |ui, _| {
+                if ribbon::icon_button(ui, ribbon::BOLD, all(&|f| f.bold == Some(true)), "Bold (⌘B)").clicked() { post(TextAction::Attr(Attr::ToggleBold)); }
+                if ribbon::icon_button(ui, ribbon::ITALIC, all(&|f| f.italic == Some(true)), "Italic (⌘I)").clicked() { post(TextAction::Attr(Attr::ToggleItalic)); }
+                if ribbon::icon_button(ui, ribbon::UNDERLINE, all(&|f| f.underline.unwrap_or(f.link.is_some())), "Underline (⌘U)").clicked() { post(TextAction::Attr(Attr::ToggleUnderline)); }
+                if ribbon::icon_button(ui, ribbon::STRIKE, all(&|f| f.strike == Some(true)), "Strikethrough").clicked() { post(TextAction::Attr(Attr::ToggleStrike)); }
+            });
+            let (mut color, mut hl) = (fmts.first().and_then(|f| f.color), fmts.first().and_then(|f| f.highlight));
+            let (mut color_set, mut hl_set) = (false, false);
+            panel::pair(ui, ("Color", ""), ("Highlight", ""), |ui, w, i| {
+                if i == 0 { color_set = crate::ribbon::format_panel::color_field(ui, w, &mut color, None); }
+                else { hl_set = crate::ribbon::format_panel::color_field(ui, w, &mut hl, Some("None")); }
+            });
+            if color_set { if let Some(c) = color { post(TextAction::Attr(Attr::Color(c))); } }
+            if hl_set { post(TextAction::Attr(Attr::Highlight(hl))); }
+            let mut size = fmts.first().and_then(|f| f.size).unwrap_or(18.0);
+            panel::row(ui, "Size", "", |ui, cw| {
+                if ui.add_sized([cw.min(96.0), panel::ROW_H], egui::DragValue::new(&mut size).range(8.0..=96.0).suffix(" px")).changed() { post(TextAction::Attr(Attr::Size(size))); }
+            });
+            // The address of the chosen words, or of the first linked words.
+            let cur: String = fmts.iter().find_map(|f| f.link.clone()).unwrap_or_default();
+            let key = egui::Id::new(("lesson-link", block));
+            let (seen, mut text): (String, String) = ctx.data(|d| d.get_temp(key)).unwrap_or((String::from("\u{0}"), String::new()));
+            if seen != cur { text = cur.clone(); }
+            panel::row(ui, "Link", "Where the chosen words link to. Press Enter to apply.", |ui, cw| {
+                let clear_w = if cur.is_empty() { 0.0 } else { 30.0 };
+                let r = ui.add_sized([(cw - clear_w).max(40.0), panel::ROW_H], egui::TextEdit::singleline(&mut text).hint_text("https://example.com"));
+                let mut apply = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if !cur.is_empty() && panel::tool_button(ui, '\u{e4f6}', "Remove Link", true).clicked() { text.clear(); apply = true; }
+                if apply {
+                    let t = text.trim().to_string();
+                    if t.is_empty() { post(TextAction::Attr(Attr::Link(None))); }
+                    else if t.starts_with("https://") || t.starts_with("http://") || t.starts_with("mailto:") { post(TextAction::Attr(Attr::Link(Some(t)))); }
+                }
+            });
+            ctx.data_mut(|d| d.insert_temp(key, (cur, text)));
+            let list = st.as_ref().map(|s| s.list).unwrap_or(ListStyle::None);
+            let case_opts = [(0u8, "Sentence case."), (1, "lowercase"), (2, "UPPERCASE"), (3, "Capitalize Each Word"), (4, "tOGGLE cASE")];
+            let mut case_pick = None;
+            panel::pair(ui, ("List", ""), ("Case", ""), |ui, w, i| {
+                if i == 0 {
+                    ui.horizontal(|ui| {
+                        if ribbon::icon_button(ui, ribbon::LIST_BULLETS, list == ListStyle::Bullet, "Bullets").clicked() { post(TextAction::List(if list == ListStyle::Bullet { ListStyle::None } else { ListStyle::Bullet })); }
+                        if ribbon::icon_button(ui, ribbon::LIST_NUM, list == ListStyle::Number, "Numbering").clicked() { post(TextAction::List(if list == ListStyle::Number { ListStyle::None } else { ListStyle::Number })); }
+                    });
+                } else { case_pick = crate::ribbon::format_panel::pick(ui, "lesson-case", w, "Change", &case_opts, None); }
+            });
+            if let Some(v) = case_pick { post(TextAction::Case([Case::Sentence, Case::Lower, Case::Upper, Case::Capitalize, Case::Toggle][v as usize])); }
+            if panel::button(ui, "Clear Formatting", "Back to the page's plain text style; links stay").clicked() { post(TextAction::Attr(Attr::Clear)); }
+        });
     });
-    let out = egui::TextEdit::multiline(text).id(id).desired_rows(rows).desired_width(f32::INFINITY).show(ui);
-    spell_marks(ui, &out.galley, out.galley_pos);
-    changed |= out.response.changed();
-    changed |= spell_menu(&out.response, text);
-    changed
 }
 
 /// The shapes a picture block can be cropped to, by name.
@@ -1597,9 +1698,8 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
             });
         }
         BlockKind::Text { text } => {
-            let _ = (&text, id);
-            ui.weak("Write and format the text on the page: click it to edit. ");
-            ui.weak(markdown_hint());
+            let _ = &text;
+            text_format_panel(ui, id);
         }
         BlockKind::Image { asset, alt, caption, width, decorative, crop } => {
             sec(ui, "picture", "Picture", true, |ui| {
@@ -1633,6 +1733,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
                 changed |= crop_row(ui, asset.as_deref(), crop, dims);
             });
             let _ = &text;
+            text_format_panel(ui, id);
             sec(ui, "appearance", "Layout", false, |ui| {
                 let (a1, a2) = (
                     |p: &egui::Painter, r: egui::Rect, c: egui::Color32| panel::art::picture_side(p, r, c, false),
@@ -1685,6 +1786,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
                 let _ = id;
                 panel::stack(ui, "Style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { *style = ItemsStyle::ALL[i]; changed = true; } });
             });
+            text_format_panel(ui, id);
             sec(ui, "content", "Items", true, |ui| {
                 let mut remove = None;
                 let mut swap: Option<(usize, usize)> = None;
@@ -1702,7 +1804,7 @@ fn block_editor(ui: &mut egui::Ui, id: &str, kind: &mut BlockKind, names: &std::
                 if let Some(i) = remove { items.remove(i); changed = true; }
                 if let Some((a, b)) = swap { items.swap(a, b); changed = true; }
                 ui.add_space(panel::GAP);
-                if panel::button(ui, "+ Add Item", "").clicked() { items.push(Item { title: format!("Item {}", items.len() + 1), body: String::new() }); changed = true; }
+                if panel::button(ui, "+ Add Item", "").clicked() { items.push(Item { title: format!("Item {}", items.len() + 1), body: Rich::default() }); changed = true; }
             });
         }
         BlockKind::KnowledgeCheck(q) => {
@@ -1971,18 +2073,5 @@ impl App {
         if changed { self.undo.push(before); self.redo.clear(); self.dirty = true; }
         if want_logo { self.pick_lesson_asset(LessonAsset::CoverLogo); }
         if want_colors { self.theme_colors_open = true; }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wrapping_and_bullets_work_on_character_positions() {
-        assert_eq!(wrap_selection("say héllo now", Some((4, 9)), "**", "**"), "say **héllo** now");
-        assert_eq!(wrap_selection("abc", None, "*", "*"), "abc**");
-        assert_eq!(bulletize("one\ntwo\nthree", Some((0, 7))), "- one\n- two\nthree");
-        assert_eq!(bulletize("one", None), "one\n- ");
     }
 }

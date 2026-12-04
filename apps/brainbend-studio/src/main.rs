@@ -12376,6 +12376,46 @@ mod tests {
     }
 
     #[test]
+    fn gui_web_lesson_text_formats_only_the_chosen_words() {
+        use brainbend_doc::lesson::BlockKind as K;
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        let bid = h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].id.clone();
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = K::Text { text: Rich::plain("Make this bold please") };
+        h.state_mut().blk = Some(1);
+        h.run_steps(4);
+        let field = egui::Id::new(("lesson-rich", egui::Id::new(("lp", &bid, "t".to_string(), 0usize))));
+        let rich = |h: &egui_kittest::Harness<'static, App>| match &h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].kind { K::Text { text } => text.clone(), _ => unreachable!() };
+        // Choose "this" (characters 5..9) in the text, as a click-and-drag would, and make it bold from the panel.
+        let ctx = h.ctx.clone();
+        ctx.data_mut(|d| { d.insert_temp(egui::Id::new("lesson-text-focus"), (field, bid.clone())); d.insert_temp(egui::Id::new("lesson-text-sel"), Some((field, 5usize, 9usize))); });
+        h.run_steps(2);
+        assert!(h.state().blk.is_some());
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(brainbend_doc::Attr::ToggleBold));
+        h.run_steps(3);
+        let r = rich(&h);
+        assert_eq!(r.text, "Make this bold please", "the words are unchanged");
+        let runs = &r.runs.as_ref().expect("some words are formatted").first().unwrap().runs;
+        assert_eq!(runs.iter().map(|x| (x.text.as_str(), x.bold)).collect::<Vec<_>>(), [("Make ", None), ("this", Some(true)), (" bold please", None)], "only the chosen word is bold");
+        // The panel reads the same formatting back.
+        let state = crate::lesson_view::text_state(&ctx, &bid).expect("the panel is told what is chosen");
+        assert!(state.fmts.iter().all(|f| f.bold == Some(true)) && state.fmts.len() == 4 && !state.whole);
+        // With nothing chosen a change covers all of the text; a list marks every paragraph.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-text-sel"), None::<(egui::Id, usize, usize)>));
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::List(brainbend_doc::ListStyle::Bullet));
+        h.run_steps(3);
+        assert_eq!(rich(&h).text, "• Make this bold please");
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(brainbend_doc::Attr::Color(Rgba(200, 30, 30, 255))));
+        h.run_steps(3);
+        let r = rich(&h);
+        assert!(r.runs.as_ref().unwrap()[0].runs.iter().all(|x| x.color == Some(Rgba(200, 30, 30, 255)) || x.text == "• "), "{:?}", r.runs);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-text-sel"), Some((field, 8usize, 12usize))));
+            h.run_steps(3);
+            h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("web-text-format.png")).unwrap();
+        }
+    }
+
+    #[test]
     fn gui_web_lesson_text_underlines_misspelled_words() {
         let mut h = lesson_app(ProjectKind::WebLesson);
         h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = brainbend_doc::lesson::BlockKind::Text { text: "Safty first.".into() };

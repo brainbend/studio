@@ -15,7 +15,7 @@ fn main() {
         p.assets.insert("cover".into(), Asset { name: "cover.svg".into(), mime: "image/svg+xml".into(), bytes: std::fs::read(f).unwrap(), file: None });
     }
     let b = |id: &str, kind| Block { id: id.into(), kind };
-    let item = |t: &str, body: &str| Item { title: t.into(), body: body.into() };
+    let item = |t: &str, body: &str| Item { title: t.into(), body: Rich::from_markdown(body) };
     let mut q = Question::new_single();
     q.prompt = "What does a hole in one slice mean?".into();
     q.choices[0].text = "A weakness in one layer of defence".into();
@@ -43,23 +43,23 @@ fn main() {
     l.sections = vec![
         sec("s1", "Why accidents happen", "Active failures, latent conditions and why blaming one person misses the point.", vec![
             b("h1", BlockKind::Heading { text: "Rarely one cause".into(), level: 1 }),
-            b("t1", BlockKind::Text { text: "Most serious accidents are the end of a chain. A **tired operator**, a *confusing label* and a skipped check line up, and the chain completes.\n\n- Active failures happen at the sharp end\n- Latent conditions sit in the system for years\n- Defences fail in small, ordinary ways".into() }),
+            b("t1", BlockKind::Text { text: Rich::from_markdown("Most serious accidents are the end of a chain. A **tired operator**, a *confusing label* and a skipped check line up, and the chain completes.\n\n- Active failures happen at the sharp end\n- Latent conditions sit in the system for years\n- Defences fail in small, ordinary ways") }),
             b("st", BlockKind::Statement { text: "Find the holes in the system, not the person in front of it.".into() }),
             b("q", BlockKind::Quote { text: "We cannot change the human condition, but we can change the conditions under which humans work.".into(), by: "James Reason".into() }),
             b("go", BlockKind::Continue { label: "Continue".into() }),
-            b("t2", BlockKind::Text { text: "Layered defences each have weaknesses. The accident path only exists when the holes line up.".into() }),
+            b("t2", BlockKind::Text { text: Rich::from_markdown("Layered defences each have weaknesses. The accident path only exists when the holes line up.") }),
         ]),
         sec("s2", "The layers of defence", "Barriers, procedures, people and organisation, and where each one leaks.", vec![
             b("a", BlockKind::Items { style: ItemsStyle::Accordion, items: vec![item("Organisational influences", "Budgets, culture and policy shape everything below."), item("Supervision", "Planning, oversight and correcting problems early."), item("Preconditions", "Fatigue, workload, tools and environment."), item("Acts", "What people do, including slips and violations.")] }),
             b("p", BlockKind::Items { style: ItemsStyle::Process, items: vec![item("Spot the hole", "Report near misses."), item("Find the cause", "Ask why until you reach the system."), item("Close it", "Fix the process, not just the person.")] }),
         ]),
         sec("s3", "Using the model", "Practical ways to find and close holes before they line up.", vec![
-            b("t3", BlockKind::Text { text: "Use the model in reviews: for each layer ask *what was supposed to stop this, and why didn't it?*".into() }),
+            b("t3", BlockKind::Text { text: Rich::from_markdown("Use the model in reviews: for each layer ask *what was supposed to stop this, and why didn't it?*") }),
             b("tl", BlockKind::Items { style: ItemsStyle::Timeline, items: vec![item("1990", "The model is published."), item("2000", "Adopted across aviation and healthcare."), item("Today", "Used in safety reviews everywhere.")] }),
         ]),
         sec("s4", "Check your understanding", "Two quick questions to finish.", vec![
             b("k", BlockKind::KnowledgeCheck(q)),
-            b("end", BlockKind::Text { text: "Thanks for completing the lesson.".into() }),
+            b("end", BlockKind::Text { text: Rich::from_markdown("Thanks for completing the lesson.") }),
         ]),
     ];
     if p.assets.contains_key("cover") { for sec in &mut p.lesson.as_mut().unwrap().sections { sec.image = Some("cover".into()); } }

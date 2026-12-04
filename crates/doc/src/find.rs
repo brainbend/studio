@@ -162,7 +162,7 @@ impl Project {
                 if only.is_none_or(|h| h.slide == si && h.place == Place::Section) { let (t, n) = replace_str(&s.title, q, with, o); s.title = t; total += n; }
                 for (bi, b) in s.blocks.iter_mut().enumerate() {
                     if only.is_none_or(|h| h.slide == si && h.place == Place::Block(bi)) {
-                        for t in b.kind.texts_mut() { let (new, n) = replace_str(t, q, with, o); *t = new; total += n; }
+                        for mut t in b.kind.texts_mut() { let (new, n) = replace_str(t.get(), q, with, o); if n > 0 { t.set(&new); } total += n; }
                     }
                 }
             }

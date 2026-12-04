@@ -9,7 +9,7 @@ fn main() {
     let l = p.lesson.as_mut().unwrap();
     l.sections = vec![Section { id: "s".into(), title: "Pictures".into(), summary: String::new(), image: None, header_style: None, blocks: vec![
         Block { id: "a".into(), kind: BlockKind::Image { asset: Some("pic".into()), alt: "Cropped".into(), caption: String::new(), width: ImageWidth::Full, decorative: false, crop: Some([0.25, 0.0, 0.25, 0.0]) } },
-        Block { id: "b".into(), kind: BlockKind::ImageText { asset: Some("pic".into()), alt: "Beside".into(), text: "Words".into(), image_right: true, crop: Some([0.0, 0.1, 0.0, 0.4]) } },
+        Block { id: "b".into(), kind: BlockKind::ImageText { asset: Some("pic".into()), alt: "Beside".into(), text: Rich::from_markdown("Words"), image_right: true, crop: Some([0.0, 0.1, 0.0, 0.4]) } },
         Block { id: "c".into(), kind: BlockKind::Image { asset: Some("pic".into()), alt: "Whole".into(), caption: String::new(), width: ImageWidth::Full, decorative: false, crop: None } },
     ] }];
     brainbend_publish_html::export(&p, std::path::Path::new(&out)).unwrap();

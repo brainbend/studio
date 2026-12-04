@@ -430,7 +430,7 @@ pub(crate) fn menu_item(ui: &mut egui::Ui, icon: char, text: &str) -> egui::Resp
     ui.add(egui::Button::new(job).frame(false).min_size(egui::vec2(ui.available_width().min(300.0), 24.0)))
 }
 
-fn icon_button(ui: &mut egui::Ui, icon: char, on: bool, tip: &str) -> egui::Response {
+pub(crate) fn icon_button(ui: &mut egui::Ui, icon: char, on: bool, tip: &str) -> egui::Response {
     // Small and tight: a 22px square holding a 15px glyph, with no padding of its own.
     let resp = ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(1.0, 1.0);

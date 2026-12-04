@@ -10,7 +10,7 @@ fn main() {
     p.pass_mark = 100;
     p.assets.insert("pic".into(), Asset { name: "pic.png".into(), mime: "image/png".into(), bytes: vec![137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 252, 207, 192, 80, 15, 0, 4, 133, 1, 128, 132, 169, 140, 33, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130], file: None });
     let b = |id: &str, kind| Block { id: id.into(), kind };
-    let item = |t: &str, body: &str| Item { title: t.into(), body: body.into() };
+    let item = |t: &str, body: &str| Item { title: t.into(), body: Rich::from_markdown(body) };
     let mut q = Question::new_single();
     q.prompt = "Which is safe?".into();
     q.choices[0].text = "Wear a helmet".into();
@@ -27,7 +27,7 @@ fn main() {
     l.sections = vec![
         Section { id: "s1".into(), title: "Basics".into(), summary: "Why safety matters and the core ideas.".into(), image: None, header_style: None, blocks: vec![
             b("h1", BlockKind::Heading { text: "Why it matters".into(), level: 1 }),
-            b("t1", BlockKind::Text { text: "Read **this** and *that*.\n\n- first point\n- second point\n\n[Safe link](https://example.com/safe) and [bad link](javascript:alert(1)) <img src=x onerror=alert(2)>".into() }),
+            b("t1", BlockKind::Text { text: Rich::from_markdown("Read **this** and *that*.\n\n- first point\n- second point\n\n[Safe link](https://example.com/safe) and [bad link](javascript:alert(1)) <img src=x onerror=alert(2)>") }),
             b("i1", BlockKind::Image { asset: Some("pic".into()), alt: "A tiny picture".into(), caption: "Figure one".into(), width: ImageWidth::Full, decorative: false, crop: None }),
             b("btn", BlockKind::Button { label: "Learn more".into(), url: "https://example.com/more".into() }),
             b("gate", BlockKind::Continue { label: "Continue".into() }),
@@ -39,7 +39,7 @@ fn main() {
         ] },
         Section { id: "s2".into(), title: "Check".into(), summary: "Test what you learned.".into(), image: None, header_style: None, blocks: vec![
             b("q1", BlockKind::KnowledgeCheck(q)),
-            b("end", BlockKind::Text { text: "The end.".into() }),
+            b("end", BlockKind::Text { text: Rich::from_markdown("The end.") }),
         ] },
     ];
     if std::env::var_os("WL_NOGATE").is_some() { p.lesson.as_mut().unwrap().sections[0].blocks.retain(|b| b.id != "gate"); }

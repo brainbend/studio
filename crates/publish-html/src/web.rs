@@ -223,4 +223,19 @@ mod tests {
             assert!(html.contains(&format!("{var}:#")), "{var} missing");
         }
     }
+
+    #[test]
+    fn a_published_lesson_carries_the_words_and_their_formatting() {
+        use brainbend_doc::lesson::BlockKind;
+        use brainbend_doc::{Attr, Rgba, Rich};
+        let mut p = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
+        let mut text = Rich::plain("Make this red please");
+        text.format_range(5, 9, &Attr::Color(Rgba(200, 30, 30, 255)));
+        p.lesson.as_mut().unwrap().sections[0].blocks[1].kind = BlockKind::Text { text };
+        p.sanitize();
+        let files = crate::build(&p, Lms::None).unwrap();
+        let html = String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap();
+        assert!(html.contains("Make this red please"), "the words are there");
+        assert!(html.contains("\"color\":[200,30,30,255]"), "and the color of the chosen word, for the page to draw");
+    }
 }

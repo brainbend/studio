@@ -15,16 +15,35 @@ Call get_project, then get_lesson to see every section and block with its number
 Build it with add_section (a title and a one or two sentence summary, which the learner sees on the section's card) and add_block (a section number and the block as JSON); change it with update_section, update_block, move_section, move_block, delete_section and delete_block; \
 set_lesson changes the lesson's title, whether it opens on the table of contents, the section menu, its banner and how it counts as complete. Every change can be undone with undo. \
 Write a section as a learner would meet it: a heading, then short blocks of text broken up with a statement, a list, an accordion or steps where they help, and a knowledge check to finish. \
-Text blocks use a small Markdown subset (paragraphs, **bold**, *italic*, links, lines starting with - for bullets or 1. for numbers). Use plain words, not symbols or emoji. \
+Text blocks use a small Markdown subset (paragraphs, **bold**, *italic*, links, lines starting with - for bullets or 1. for numbers). The author can also color, underline or resize words by hand, which you cannot see or write: rewriting a block's text with update_block replaces that formatting, so change only the blocks you were asked to. Use plain words, not symbols or emoji. \
 Give every picture alt text. \
 Add pictures with add_picture: a real photograph from find_images (pass its url, and its credit when one is required), a picture you made and saved as a file (pass its path; a diagram or chart is easiest to write as an SVG file), \
 or `placeholder` (some words saying what belongs there) when there is no good picture yet, which makes a labelled stand-in the author can replace. \
 add_video and add_audio take a web address or a file you saved, or no source at all to leave a captioned empty block for the author to fill. Prefer a picture to a block of plain text where a picture would teach better. \
 set_banner_picture sets the picture on the title page. Do not use pictures, video or audio you have no right to use.";
 
+/// A block's JSON as the AI reads it: formatted text (the words and their runs) is shown as the Markdown the AI writes it in.
+fn markdown_for_ai(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            for (_, x) in m.iter_mut() {
+                let is_rich = matches!(x, Value::Object(o) if o.get("text").is_some_and(Value::is_string) && o.keys().all(|k| k == "text" || k == "runs"));
+                if is_rich {
+                    if let Ok(r) = serde_json::from_value::<Rich>(x.clone()) { *x = Value::String(r.to_markdown()); continue; }
+                }
+                markdown_for_ai(x);
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(markdown_for_ai),
+        _ => {}
+    }
+}
+
 /// A block as the AI reads it.
 fn describe_block(n: usize, b: &Block) -> Value {
-    json!({ "number": n + 1, "id": b.id, "type": b.kind.label(), "block": serde_json::to_value(&b.kind).unwrap_or(Value::Null) })
+    let mut block = serde_json::to_value(&b.kind).unwrap_or(Value::Null);
+    markdown_for_ai(&mut block);
+    json!({ "number": n + 1, "id": b.id, "type": b.kind.label(), "block": block })
 }
 
 fn describe_section(i: usize, s: &Section, l: &WebLesson) -> Value {
@@ -98,7 +117,7 @@ impl App {
                 }))
             }
             "block_kinds" => {
-                let kinds: Vec<Value> = BlockKind::catalog().into_iter().flat_map(|(_, v)| v).map(|k| json!({ "type": k.label(), "block": serde_json::to_value(&k).unwrap_or(Value::Null) })).collect();
+                let kinds: Vec<Value> = BlockKind::catalog().into_iter().flat_map(|(_, v)| v).map(|k| { let mut block = serde_json::to_value(&k).unwrap_or(Value::Null); markdown_for_ai(&mut block); json!({ "type": k.label(), "block": block }) }).collect();
                 done(json!({
                     "how": "Give a block's `block` value as `kind` to add_block or update_block. Edit the text in the examples; keep the shape.",
                     "text": brainbend_doc::lesson::markdown_hint(),
@@ -378,7 +397,7 @@ impl App {
             None => {
                 let caption = match (&credit_line, caption.is_empty()) { (Some(c), true) => c.clone(), (Some(c), false) => format!("{caption} {c}"), (None, _) => caption };
                 let kind = match text {
-                    Some(t) => BlockKind::ImageText { asset: Some(key), alt: alt.unwrap_or_default(), text: match &credit_line { Some(c) => format!("{t}\n\n*{c}*"), None => t }, image_right, crop: None },
+                    Some(t) => BlockKind::ImageText { asset: Some(key), alt: alt.unwrap_or_default(), text: Rich::from_markdown(&match &credit_line { Some(c) => format!("{t}\n\n*{c}*"), None => t }), image_right, crop: None },
                     None => BlockKind::Image { asset: Some(key), alt: alt.unwrap_or_default(), caption, width, decorative, crop: None },
                 };
                 l.sections[i].blocks.insert(at, Block { id, kind });

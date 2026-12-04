@@ -782,7 +782,8 @@ mod tests {
         let id = blocks[2]["id"].as_str().unwrap().to_string();
         run(&mut a, "update_block", json!({ "section": 2, "block": id, "kind": { "Text": { "text": "HTML is the **skeleton**." } } })).unwrap();
         run(&mut a, "move_block", json!({ "section": 2, "block": 3, "to": 1 })).unwrap();
-        assert_eq!(a.lesson_ref().sections[1].blocks[0].kind.texts()[0], "HTML is the **skeleton**.");
+        assert_eq!(a.lesson_ref().sections[1].blocks[0].kind.texts()[0], "HTML is the skeleton.", "the Markdown the AI wrote became words and a bold run");
+        if let brainbend_doc::lesson::BlockKind::Text { text } = &a.lesson_ref().sections[1].blocks[0].kind { assert_eq!(text.to_markdown(), "HTML is the **skeleton**."); }
         run(&mut a, "delete_block", json!({ "section": 2, "block": 1 })).unwrap();
         assert_eq!(a.lesson_ref().sections[1].blocks.len(), 2);
         run(&mut a, "update_section", json!({ "section": 2, "title": "HTML basics" })).unwrap();

@@ -48,7 +48,7 @@
     }
     if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
   }
-  function md(text) {
+  function mdText(text) {
     var frag = document.createDocumentFragment();
     String(text || '').split(/\n\s*\n/).forEach(function (para) {
       var lines = para.split('\n').filter(function (l) { return l.trim() !== ''; });
@@ -63,6 +63,59 @@
         var p = el('p');
         lines.forEach(function (l, i) { if (i) p.appendChild(el('br')); inline(p, l); });
         frag.appendChild(p);
+      }
+    });
+    return frag;
+  }
+
+  // Formatted text: the words and the runs the author formatted (the same model a slide's text uses). A string is the old Markdown.
+  function rgba(c) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (c[3] / 255) + ')'; }
+  function runNode(r) {
+    var node = document.createTextNode(r.text);
+    var st = [];
+    if (r.size) st.push('font-size:' + r.size + 'px');
+    if (r.color) st.push('color:' + rgba(r.color));
+    if (r.highlight) st.push('background-color:' + rgba(r.highlight));
+    if (r.font_family && /^[\w \-]+$/.test(r.font_family)) st.push('font-family:"' + r.font_family + '",sans-serif');
+    if (r.spacing) st.push('letter-spacing:' + r.spacing + 'px');
+    var deco = [];
+    if (r.underline === true && !r.link) deco.push('underline');
+    if (r.underline === false) st.push('text-decoration:none');
+    if (r.strike) deco.push('line-through');
+    if (deco.length) st.push('text-decoration:' + deco.join(' '));
+    if (st.length) { var sp = el('span'); sp.setAttribute('style', st.join(';')); sp.appendChild(node); node = sp; }
+    if (r.bold === true) { var b = el('strong'); b.appendChild(node); node = b; }
+    if (r.italic === true) { var i = el('em'); i.appendChild(node); node = i; }
+    if (r.link && safeUrl(r.link)) {
+      var a = el('a'); a.href = r.link; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      a.appendChild(node); newTabNote(a); node = a;
+    }
+    return node;
+  }
+  function md(v) {
+    if (!v || typeof v === 'string') return mdText(v);
+    var lines = v.runs ? v.runs.map(function (p) { return { indent: p.indent || 0, runs: p.runs.filter(function (r) { return r.text !== ''; }) }; })
+      : String(v.text || '').split('\n').map(function (l) { return { indent: 0, runs: l ? [{ text: l }] : [] }; });
+    lines.forEach(function (l) {
+      var plain = l.runs.map(function (r) { return r.text; }).join('');
+      var m = /^(?:\u2022 |(\d+)\. )/.exec(plain);
+      l.kind = m ? (m[1] ? 'ol' : 'ul') : (plain.trim() === '' ? 'gap' : 'p');
+      if (m) { // drop the marker: the list draws its own
+        var left = m[0].length;
+        l.runs = l.runs.map(function (r) { if (left <= 0) return r; var cut = Math.min(left, r.text.length); left -= cut; var c = {}; for (var k in r) c[k] = r[k]; c.text = r.text.slice(cut); return c; }).filter(function (r) { return r.text !== ''; });
+      }
+    });
+    var frag = document.createDocumentFragment(), cur = null, curKind = '';
+    function fill(node, l) { l.runs.forEach(function (r) { node.appendChild(runNode(r)); }); if (l.indent) node.style.marginLeft = (l.indent * 1.5) + 'em'; }
+    lines.forEach(function (l) {
+      if (l.kind === 'gap') { cur = null; curKind = ''; return; }
+      if (l.kind === 'p') {
+        if (curKind !== 'p') { cur = el('p'); frag.appendChild(cur); curKind = 'p'; } else cur.appendChild(el('br'));
+        l.runs.forEach(function (r) { cur.appendChild(runNode(r)); });
+        if (l.indent) cur.style.marginLeft = (l.indent * 1.5) + 'em';
+      } else {
+        if (curKind !== l.kind) { cur = el(l.kind); frag.appendChild(cur); curKind = l.kind; }
+        var li = el('li'); fill(li, l); cur.appendChild(li);
       }
     });
     return frag;
