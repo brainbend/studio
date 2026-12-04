@@ -1415,14 +1415,6 @@ impl App {
             .on_hover_text("Play the lesson in your browser");
         preview.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Preview"));
         egui::Popup::from_toggle_button_response(&preview).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| { ui.set_min_width(190.0); self.preview_items(ui); });
-        if self.can_try() {
-            let tip = "Press buttons on the slide to see their Hover, Down, Visited and Selected looks and the layers they show. Nothing is changed or saved. Esc stops.";
-            let lit = if self.try_mode { ACCENT } else { ink.gamma_multiply(0.14) };
-            let try_it = pill(ui, "try-it", Pill { icon: Some((CLICK, if self.try_mode { egui::Color32::WHITE } else { ink })), label: "Try It", caret: false, fill: Some(lit), ink: if self.try_mode { egui::Color32::WHITE } else { ink }, outline: !self.try_mode, bold: false, radius: hanging, lift, min_w: 60.0 })
-                .on_hover_text(tip);
-            try_it.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, self.try_mode, "Try It"));
-            if try_it.clicked() { self.try_mode = !self.try_mode; }
-        }
     }
 
 
@@ -1646,14 +1638,14 @@ impl App {
         });
     }
 
-    /// The row's right end: the theme toggle, then Try It, Preview and Publish at its far right (and the update button to the left of the toggle).
+    /// The row's right end: the theme toggle, then Preview and Publish at its far right (and the update button to the left of the toggle).
     /// `hang` is for a bar with nothing above it, where they hang from the window's top edge; in a bar below a title bar of the system's they are ordinary buttons.
     /// `gap` is the room left at the right end. Returns the room the buttons took.
     pub(crate) fn bar_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, hang: bool, gap: f32) -> egui::Rect {
         let shape = tab_shape(hang);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(gap);
-            // Publish, Preview and Try It live here.
+            // Publish and Preview live here.
             if self.project.is_some() && !self.file_view {
                 let master = self.in_master_view();
                 self.tab_actions(ui, master, hang);
@@ -1725,7 +1717,7 @@ impl App {
 
     /// What the Properties panel calls the selected object, or `None` when it has no such tab yet.
     pub(super) fn format_title(&self) -> Option<&'static str> {
-        if self.in_master_view() || self.try_mode { return None; }
+        if self.in_master_view() { return None; }
         let o = self.selected_object()?;
         if o.table.is_some() { return Some("TABLE"); }
         match &o.kind {
@@ -2147,8 +2139,8 @@ impl App {
     /// A slim toolbar at the top of the slide area (between the panels, not across the window): a button for each thing that can be added,
     /// grouped as Text, Media and Interactive, each named in a tooltip. A button with choices (a table size, a shape) opens them below it.
     pub(crate) fn insert_bar(&mut self, root: &mut egui::Ui) {
-        // The Scene View, the 360° editor and Try It have nothing to add objects to.
-        if !self.show_insert_bar || self.scene_view || self.pano.edit.is_some() || self.try_mode { return; }
+        // The Scene View and the 360° editor have nothing to add objects to.
+        if !self.show_insert_bar || self.scene_view || self.pano.edit.is_some() { return; }
         let band = if root.visuals().dark_mode { egui::Color32::from_gray(40) } else { egui::Color32::from_gray(246) };
         egui::Panel::top("insert-bar").frame(egui::Frame::new().fill(band).inner_margin(egui::Margin::symmetric(8, 3))).show_separator_line(false).show(root, |ui| {
             self.insert_bar_row(ui);
@@ -2157,7 +2149,7 @@ impl App {
 
     /// The same bar inside a window of its own (an editor window), on a band like the main window's.
     pub(crate) fn insert_bar_in(&mut self, ui: &mut egui::Ui) {
-        if !self.show_insert_bar || self.try_mode { return; }
+        if !self.show_insert_bar { return; }
         let band = if ui.visuals().dark_mode { egui::Color32::from_gray(40) } else { egui::Color32::from_gray(246) };
         egui::Frame::new().fill(band).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| self.insert_bar_row(ui));
     }
@@ -2438,9 +2430,6 @@ impl App {
     }
 
     /// The Publish choices, shared by the title bar.
-    /// Whether Try It applies: slide-based projects only.
-    fn can_try(&self) -> bool { self.project.as_ref().is_some_and(|p| !p.is_web()) }
-
     /// The Preview choices, shared by the title bar.
     pub(super) fn preview_items(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(200.0);

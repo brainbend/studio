@@ -52,7 +52,6 @@ mod mcp_player;
 mod svg;
 mod svg_shapes;
 mod preview;
-mod try_js;
 mod mcp;
 mod assistant;
 mod terminal;
@@ -172,18 +171,10 @@ struct App {
     bottom_tab: usize,
     /// Dim the other objects while the States tab is open.
     state_dim: bool,
-    /// "Try it" in the States tab: press buttons on the canvas to see their states, view only.
-    try_mode: bool,
     /// The file the last video or audio was added from, so its still frame can be read from the file itself.
     last_media_path: Option<PathBuf>,
     /// The corner choice in the Button Styles gallery.
     button_corners: button_styles::Corners,
-    /// The run while Try It is on: the variables, the slide, the layers showing and the states objects are in.
-    try_run: Option<brainbend_doc::run::Run>,
-    /// The object the pointer is over while trying (for its hover triggers).
-    try_hover: Option<String>,
-    /// Whether the readout of the variables is open while trying.
-    try_vars: bool,
     /// Which browser Preview opens in (its name; empty for the default browser), and whether it opens as a window with only the page in it.
     preview_browser: String,
     preview_app_window: bool,
@@ -197,18 +188,6 @@ struct App {
     preview_stable_at: f64,
     preview_checked: f64,
     preview_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// How each animated object is drawn this frame while trying: how much of it shows, and the part of its box that does.
-    try_looks: HashMap<String, (f32, Option<Vec<[f32; 4]>>)>,
-    /// Where the slide area is on the screen while trying; everything outside it is dimmed.
-    try_area: Option<egui::Rect>,
-    /// The slider or dial being dragged while trying (object id).
-    try_drag: Option<String>,
-    /// The entry fields on the slide while trying, with where each is on the screen, for the text boxes laid over them.
-    try_inputs: Vec<(String, egui::Rect)>,
-    /// The video and audio objects on the slide while trying, with where each is on the screen, for the clock drawn over them.
-    try_media: Vec<(String, egui::Rect)>,
-    /// What the last press in Try It did that Try It does not run (a jump to another slide, say), for the banner.
-    try_note: Option<String>,
     /// The States tab's viewed state is on its object for the length of a frame.
     swap: Option<states_panel::Swap>,
     right_tab: usize,
@@ -591,7 +570,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_run: None, try_hover: None, try_vars: false, preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), try_looks: HashMap::new(), try_area: None, try_drag: None, try_inputs: vec![], try_media: vec![], try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
@@ -1505,7 +1484,7 @@ impl App {
     /// The panels that are windows of their own, each with a tab strip at the top to drag it onto a panel.
     fn panel_windows(&mut self, ctx: &egui::Context, slide_idx: usize, wants: &mut SideWants) {
         if self.file_view || self.project.is_none() { return; }
-        let editable = !self.try_mode;
+        let editable = true;
         for g in self.tabs_in(Area::Window) {
             let title = if g == P_SLIDES && self.is_web_lesson() { "Outline" } else { Self::panel_title(g) };
             let size = if g >= P_TIMELINE && g != dock::LAYERS { [760.0, 300.0] } else { [380.0, 640.0] };
@@ -1615,7 +1594,7 @@ impl App {
             out
         };
         let lane_rects = split(full, &plan.iter().map(|l| l.1).collect::<Vec<_>>(), across, if across { 220.0 } else { 120.0 });
-        let editable = !self.try_mode;
+        let editable = true;
         let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
         let mut resizes: Vec<(bool, u32, u32, f32)> = vec![]; // (lane?, first id, second id, share to move from the second to the first)
         let mut rects_out: Vec<GroupRect> = vec![];
@@ -3476,41 +3455,7 @@ impl App {
         self.open_slide(i);
     }
 
-    /// While Try It is on, everything but the slide and its bar is dimmed, and does not answer clicks.
-    fn try_scrim(&mut self, ctx: &egui::Context) {
-        let (true, Some(area)) = (self.try_mode, self.try_area) else { return };
-        let screen = ctx.content_rect();
-        let parts = [
-            egui::Rect::from_min_max(screen.min, egui::pos2(screen.max.x, area.top())),
-            egui::Rect::from_min_max(egui::pos2(screen.min.x, area.bottom()), screen.max),
-            egui::Rect::from_min_max(egui::pos2(screen.min.x, area.top()), egui::pos2(area.left(), area.bottom())),
-            egui::Rect::from_min_max(egui::pos2(area.right(), area.top()), egui::pos2(screen.max.x, area.bottom())),
-        ];
-        for (i, r) in parts.into_iter().enumerate().filter(|(_, r)| r.width() > 0.5 && r.height() > 0.5) {
-            egui::Area::new(egui::Id::new(("try-scrim", i))).order(egui::Order::Foreground).fixed_pos(r.min).interactable(true).show(ctx, |ui| {
-                let (rect, _) = ui.allocate_exact_size(r.size(), egui::Sense::click_and_drag());
-                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_black_alpha(125));
-            });
-        }
-    }
 
-    /// After something happened in Try It: follow the run to another slide, and say what it was asked to do that Try It does not run.
-    fn after_try_event(&mut self, ctx: &egui::Context) {
-        let Some(r) = self.try_run.as_mut() else { return };
-        let left = r.take_left_out();
-        if !left.is_empty() { self.try_note = states_panel::not_run_note(&left); }
-        let failed = r.take_script_errors();
-        if let Some(first) = failed.first() { self.try_note = Some(format!("A script in this lesson failed: {first}{}", if failed.len() > 1 { format!(" ({} more scripts failed too)", failed.len() - 1) } else { String::new() })); }
-        let to = r.slide;
-        if to != self.view.slide && to < self.project.as_ref().map_or(0, |p| p.slides.len()) {
-            self.view.slide = to;
-            self.view.layer = 0;
-            self.view.selected = None;
-            self.reset_visibility();
-            self.try_hover = None;
-        }
-        ctx.request_repaint();
-    }
 
     fn open_slide(&mut self, i: usize) {
         self.view.slide = i;
@@ -5755,7 +5700,7 @@ impl App {
 
     fn begin_state_swap(&mut self) {
         self.swap = None;
-        if !self.states_showing() || self.try_mode { self.view.state_editing = false; return; }
+        if !self.states_showing() { self.view.state_editing = false; return; }
         let slide_idx = self.view.slide;
         let Some(proj) = self.project.as_mut() else { return };
         // While a state is being edited its object is the one whose state is open, wherever the selection is. Editing ends when that
@@ -6770,28 +6715,6 @@ impl App {
         };
         for (oi, o) in objects.iter().enumerate() {
             let r = to_screen(o.x, o.y, o.w, o.h);
-            // While trying, an object that is coming in, going out or being emphasised may be part way faded, or only partly uncovered.
-            // An object cut in two (a closing split) is drawn once for each part that shows.
-            if let Some((alpha, Some(parts))) = self.try_looks.get(&o.id).cloned() {
-                if parts.len() != 1 {
-                    for part in &parts {
-                        self.try_looks.insert(o.id.clone(), (alpha, Some(vec![*part])));
-                        self.paint_objects(ctx, painter, origin, scale, std::slice::from_ref(o), li, None);
-                    }
-                    self.try_looks.insert(o.id.clone(), (alpha, Some(parts)));
-                    continue;
-                }
-            }
-            let animated;
-            let painter: &egui::Painter = match self.try_looks.get(&o.id).cloned() {
-                Some((alpha, clip)) => {
-                    let mut p = match clip.as_ref().and_then(|c| c.first()) { Some(c) => painter.with_clip_rect(painter.clip_rect().intersect(egui::Rect::from_min_max(r.min + egui::vec2(c[0] * r.width(), c[1] * r.height()), r.min + egui::vec2(c[2] * r.width(), c[3] * r.height())))), None => painter.clone() };
-                    p.multiply_opacity(alpha.clamp(0.0, 1.0));
-                    animated = p;
-                    &animated
-                }
-                None => painter,
-            };
             if o.hidden {
                 // Hidden objects are not part of the published lesson: outline only, and only on request.
                 if !show_hidden && selected != Some((li, oi)) { continue; }
@@ -6881,8 +6804,7 @@ impl App {
                 };
                 let font = egui::FontId::new((o.style.size * scale).max(8.0), font_family(&o.style.font_family));
                 let c = color(o.style.color);
-                // While trying, a text box laid over the field shows the text.
-                if !self.try_mode { painter.with_clip_rect(r).text(egui::pos2(r.left() + pad, r.center().y), egui::Align2::LEFT_CENTER, txt, font, if faint { c.gamma_multiply(0.45) } else { c }); }
+                painter.with_clip_rect(r).text(egui::pos2(r.left() + pad, r.center().y), egui::Align2::LEFT_CENTER, txt, font, if faint { c.gamma_multiply(0.45) } else { c });
                 if f.numeric {
                     let strip = egui::Rect::from_min_max(egui::pos2(r.right() - (36.0 * scale).max(14.0), r.top()), r.max);
                     painter.line_segment([strip.left_top(), strip.left_bottom()], egui::Stroke::new(1.0, egui::Color32::from_gray(190)));
@@ -7046,8 +6968,6 @@ impl App {
             Kind::Slider(sl) => {
                 // The track, and the thumb where its variable starts.
                 let start = self.project.as_ref().and_then(|p| p.variables.iter().find(|v| v.id == sl.variable)).and_then(|v| if let Value::Num(n) = v.initial { Some(n as f32) } else { None }).unwrap_or(sl.min);
-                // While trying, where the learner has put it.
-                let start = if self.try_mode { self.try_run.as_ref().and_then(|run| match run.vars.get(&sl.variable) { Some(Value::Num(n)) => Some(*n as f32), _ => None }).unwrap_or(start) } else { start };
                 let th = (r.height() * sl.thumb_height).max(4.0);
                 let tex = sl.thumb.as_deref().and_then(|k| self.texture(ctx, k));
                 let tw = tex.as_ref().map(|t| { let [w, h] = t.size(); th * w as f32 / h.max(1) as f32 }).unwrap_or(th);
@@ -8171,7 +8091,6 @@ impl eframe::App for App {
         sync_app_icon(root.ctx());
         // A window the person pops out of the app is a real operating-system window (eframe turns that on); nothing else is.
         self.show(root);
-        self.try_scrim(root.ctx());
         self.follow_preview(root.ctx());
     }
 }
@@ -8212,8 +8131,6 @@ impl App {
         root.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-one-open"), self.one_section));
         // Fonts asked for during the last frame reach egui now; a font asked for during this frame reaches it at the start of the next.
         font_store::apply_pending(root.ctx());
-        // While trying, nothing is selected, so no panel keeps showing an object the author is no longer working on.
-        if self.try_mode { self.view.selected = None; self.view.multi.clear(); }
         self.menu_pick_clear(root.ctx());
         self.sync_tabs();
         self.begin_state_swap();
@@ -8369,7 +8286,7 @@ impl App {
                 if enter {
                     if self.scene_view { let i = self.view.slide; self.scene_open(i); } else { self.slides_focus = false; }
                 }
-            } else if self.states_focus && self.states_showing() && !self.try_mode {
+            } else if self.states_focus && self.states_showing() {
                 // With the States panel in front, the keys are about its states and not about the objects on the canvas.
                 use states_panel::Cmd;
                 let key = ctx.input(|i| {
@@ -8682,7 +8599,7 @@ impl App {
                     }
             }
             // The question's own area: a frame with a grip to move it and handles on its edges and corners to resize it.
-            if let (Some(sr), false) = (area_screen, self.try_mode) {
+            if let Some(sr) = area_screen {
                 let accent = ribbon::ACCENT;
                 painter.rect_stroke(sr, 0.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Outside);
                 let grip = egui::Rect::from_min_size(sr.left_top() - egui::vec2(0.0, 20.0), egui::vec2(120.0, 20.0));
@@ -8718,188 +8635,8 @@ impl App {
             }
         }
         let shown = self.shown_layers(slide.layers.len());
-        // "Try it": the lesson runs as the player would run it: a press runs the object's triggers (variables, conditions, jumps, layers, states),
-        // objects show the state a mouse would put them in, and nothing is saved.
-        let try_on = self.try_mode;
-        // Esc closes the unsupported-action dialog first; a second Esc stops Try It.
-        if try_on && ctx.input(|i| i.key_pressed(egui::Key::Escape)) { if self.try_note.is_some() { self.try_note = None; } else { self.try_mode = false; } }
-        let try_on = self.try_mode;
-        if !try_on { self.try_run = None; self.try_note = None; self.try_hover = None; self.try_looks.clear(); self.try_area = None; self.try_drag = None; self.try_inputs.clear(); self.try_media.clear(); }
-        let (slide, shown) = if try_on {
-            let proj = self.project.as_ref().unwrap();
-            // A run begins with Try It; arriving at another slide by other means (the slide list) enters it with the variables as they are.
-            match self.try_run.as_mut() {
-                None => { let mut r = brainbend_doc::run::Run::start(proj, slide_idx); r.scripts = Some(try_js::run); self.try_run = Some(r); self.try_note = None; }
-                Some(r) if r.slide != slide_idx => { r.enter(proj, slide_idx); self.try_note = None; }
-                _ => {}
-            }
-            // The timelines run in real time while Try It is on.
-            let dt = (ctx.input(|i| i.stable_dt) as f64 * 1000.0).min(100.0);
-            let mut moved = false;
-            if let Some(r) = self.try_run.as_mut() {
-                r.advance(proj, dt);
-                if r.busy(proj) { ctx.request_repaint(); }
-                moved = r.slide != slide_idx || !r.take_left_out_peek().is_empty();
-            }
-            if moved { self.after_try_event(ctx); }
-            let proj = self.project.as_ref().unwrap();
-            let hidden = self.try_run.as_ref().map(|r| r.hidden_by_layers(proj)).unwrap_or_default();
-            let mut tslide = slide.clone();
-            tslide.layers[0].objects.retain(|o| !hidden.contains(&o.id));
-            // What is on the screen now, and where its animations have taken it (so a press lands on it where it is).
-            let run = self.try_run.clone().unwrap_or_default();
-            let mut looks: HashMap<String, (f32, Option<Vec<[f32; 4]>>)> = HashMap::new();
-            let mut inputs: Vec<(String, egui::Rect)> = vec![];
-            for l in tslide.layers.iter_mut() {
-                for o in l.objects.iter_mut() {
-                    o.hidden = !run.is_visible(proj, o);
-                    // A check box shows the state it is in, and a dial turns to its number (about its pivot).
-                    if o.check.is_some() { o.initial_state = run.state_of(o); }
-                    if let (Some(d), Some(v)) = (o.dial.clone(), run.control_value(proj, &o.id)) {
-                        let th = d.angle(v);
-                        let (sin, cos) = th.to_radians().sin_cos();
-                        o.x += d.pivot.0 - (d.pivot.0 * cos - d.pivot.1 * sin);
-                        o.y += d.pivot.1 - (d.pivot.0 * sin + d.pivot.1 * cos);
-                        o.rotation += th;
-                    }
-                    let lk = run.look(proj, o);
-                    if o.hidden || lk.is_plain() { continue; }
-                    let (w, h) = (o.w * lk.scale, o.h * lk.scale);
-                    o.x += lk.dx + (o.w - w) / 2.0;
-                    o.y += lk.dy + (o.h - h) / 2.0;
-                    o.w = w;
-                    o.h = h;
-                    o.rotation += lk.rotate;
-                    // Words grow and shrink with the box.
-                    if (lk.scale - 1.0).abs() > 0.001 {
-                        o.style.size *= lk.scale;
-                        for m in o.margins.iter_mut() { *m *= lk.scale; }
-                        if let Some(paras) = o.rich.as_mut() { for pa in paras.iter_mut() { for ru in pa.runs.iter_mut() { if let Some(sz) = ru.size.as_mut() { *sz *= lk.scale; } } } }
-                    }
-                    if lk.alpha < 0.999 || lk.clip.is_some() { looks.insert(o.id.clone(), (lk.alpha, lk.clip)); }
-                }
-            }
-            self.try_looks = looks;
-            for l in tslide.layers.iter() {
-                for o in l.objects.iter().filter(|o| !o.hidden && matches!(o.kind, Kind::Input(_))) {
-                    inputs.push((o.id.clone(), egui::Rect::from_min_size(origin + egui::vec2(o.x, o.y) * scale, egui::vec2(o.w, o.h) * scale)));
-                }
-            }
-            self.try_inputs = inputs;
-            self.try_media = tslide.layers.iter().flat_map(|l| l.objects.iter()).filter(|o| !o.hidden && matches!(o.kind, Kind::Video | Kind::Audio))
-                .map(|o| (o.id.clone(), egui::Rect::from_min_size(origin + egui::vec2(o.x, o.y) * scale, egui::vec2(o.w, o.h) * scale))).collect();
-            let layers_now = self.try_run.as_ref().map(|r| r.layers.clone()).unwrap_or_default();
-            let tshown: Vec<usize> = std::iter::once(0).chain(slide.layers.iter().enumerate().skip(1).filter(|(_, l)| layers_now.contains(&l.id)).map(|(i, _)| i)).collect();
-            let mut hit = resp.hover_pos().and_then(|p| hit_object(&tslide, &tshown, (p - origin) / scale, scale));
-            // A showing layer that blocks the layers beneath it keeps presses from reaching them.
-            let mut blocked_by: Option<usize> = None;
-            if let Some(top_modal) = tshown.iter().copied().filter(|&i| i > 0 && tslide.layers[i].modal).max() {
-                if hit.is_some_and(|(l, _)| l < top_modal) { blocked_by = Some(top_modal); }
-                hit = hit.filter(|&(l, _)| l >= top_modal);
-            }
-            let hit_id = hit.and_then(|(l, o)| tslide.layers[l].objects.get(o).map(|ob| ob.id.clone()));
-            let pressed = ctx.input(|i| i.pointer.primary_down());
-            let mut did = false;
-            // The pointer entering and leaving an object.
-            if hit_id != self.try_hover {
-                if let Some(r) = self.try_run.as_mut() {
-                    if let Some(old) = self.try_hover.clone() { r.hover(proj, &old, false); }
-                    if let Some(new) = hit_id.clone() { r.hover(proj, &new, true); }
-                }
-                self.try_hover = hit_id.clone();
-                did = true;
-            }
-            if resp.clicked() {
-                if let (Some(b), None) = (blocked_by, &hit_id) {
-                    // The press landed on something a showing layer covers: say so, or it just seems dead.
-                    self.try_note = Some(format!("The layer \"{}\" is showing and blocks clicks on what is beneath it. To let them through, select that layer and turn off \"Block clicks on the layers beneath\".", tslide.layers[b].name));
-                    ctx.request_repaint();
-                } else if let Some(r) = self.try_run.as_mut() {
-                    // A press on something with no click trigger of its own is a click on the slide, which plays the next waiting step.
-                    let interactive = hit_id.as_ref().is_some_and(|id| slide.triggers.iter().any(|t| matches!(&t.owner, Owner::Object(o) if o == id) && matches!(t.event, Event::Click | Event::DoubleClick)));
-                    if let Some(id) = &hit_id {
-                        r.click(proj, id);
-                        if resp.double_clicked() { r.double_click(proj, id); }
-                    }
-                    if !interactive { r.run_step(proj); }
-                    did = true;
-                }
-            }
-            // Dragging a slider or a dial.
-            if resp.drag_started_by(egui::PointerButton::Primary) {
-                self.try_drag = hit_id.clone().filter(|id| tslide.layers.iter().flat_map(|l| l.objects.iter()).any(|o| o.id == *id && (matches!(o.kind, Kind::Slider(_)) || o.dial.is_some())));
-            }
-            if !ctx.input(|i| i.pointer.primary_down()) { self.try_drag = None; }
-            if let (Some(id), Some(pos)) = (self.try_drag.clone(), ctx.pointer_interact_pos()) {
-                let value = tslide.layers.iter().flat_map(|l| l.objects.iter()).find(|o| o.id == id).and_then(|o| match &o.kind {
-                    Kind::Slider(sl) => {
-                        let (left, w) = (origin.x + o.x * scale, o.w * scale);
-                        let tw = (o.h * scale * sl.thumb_height).max(4.0);
-                        Some(sl.value_at((pos.x - left - tw / 2.0) / (w - tw).max(1.0)))
-                    }
-                    _ => o.dial.as_ref().and_then(|d| {
-                        // The turn is the pointer's direction from the pivot, clockwise from straight up. (The pivot is where the dial started.)
-                        let orig = slide.layers.iter().flat_map(|l| l.objects.iter()).find(|x| x.id == id)?;
-                        let c = origin + egui::vec2(orig.x + orig.w / 2.0 + d.pivot.0, orig.y + orig.h / 2.0 + d.pivot.1) * scale;
-                        let (dx, dy) = (pos.x - c.x, pos.y - c.y);
-                        if dx.abs() + dy.abs() < 4.0 { return None; }
-                        let theta = dx.atan2(-dy).to_degrees();
-                        Some(d.value_at((theta - orig.rotation + 180.0).rem_euclid(360.0) - 180.0))
-                    }),
-                });
-                if let (Some(v), Some(r)) = (value, self.try_run.as_mut()) { r.set_control(proj, &id, v); did = true; }
-            }
-            // Keys that triggers listen for (not while a text box has the keyboard).
-            if !ctx.egui_wants_keyboard_input() {
-                let keys: Vec<String> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-                    egui::Event::Text(t) if !t.chars().all(char::is_control) => Some(t.clone()),
-                    egui::Event::Key { key, pressed: true, modifiers, .. } if !modifiers.command => match key {
-                        egui::Key::Enter => Some("Enter".to_string()), egui::Key::Tab => Some("Tab".into()), egui::Key::Backspace => Some("Backspace".into()), egui::Key::Delete => Some("Delete".into()),
-                        egui::Key::ArrowLeft => Some("ArrowLeft".into()), egui::Key::ArrowRight => Some("ArrowRight".into()), egui::Key::ArrowUp => Some("ArrowUp".into()), egui::Key::ArrowDown => Some("ArrowDown".into()),
-                        egui::Key::Home => Some("Home".into()), egui::Key::End => Some("End".into()), egui::Key::PageUp => Some("PageUp".into()), egui::Key::PageDown => Some("PageDown".into()),
-                        _ => None,
-                    },
-                    _ => None,
-                }).collect());
-                if let Some(r) = self.try_run.as_mut() {
-                    for k in keys {
-                        r.key(proj, &k);
-                        if matches!(k.as_str(), " " | "ArrowRight" | "PageDown") { r.run_step(proj); }
-                        did = true;
-                    }
-                }
-            }
-            if did { self.after_try_event(ctx); }
-            let proj = self.project.as_ref().unwrap();
-            let run = self.try_run.clone().unwrap_or_default();
-            for l in tslide.layers.iter_mut() {
-                let mut shapes: Vec<Object> = vec![];
-                for o in l.objects.iter_mut() {
-                    if o.states.is_empty() { continue; }
-                    let under = hit_id.as_deref() == Some(o.id.as_str());
-                    if let Some(st) = states_panel::tried_state(o, run.states.get(&o.id), under, under && pressed).cloned() {
-                        states_panel::show_state(o, &st);
-                        // The shapes the state holds are drawn on the slide, measured from the object's corner, for as long as it is in that state.
-                        for e in &st.extras { let mut e = e.clone(); e.x += o.x; e.y += o.y; shapes.push(e); }
-                    }
-                }
-                l.objects.extend(shapes);
-            }
-            // Text that shows a variable shows its value now.
-            for l in tslide.layers.iter_mut() {
-                for o in l.objects.iter_mut() {
-                    if o.text.contains('%') { o.text = run.fill(proj, &o.text); }
-                    if let Some(paras) = o.rich.as_mut() { for pa in paras.iter_mut() { for ru in pa.runs.iter_mut() { if ru.text.contains('%') { ru.text = run.fill(proj, &ru.text); } } } }
-                }
-            }
-            (tslide, tshown)
-        } else {
-            (slide, shown)
-        };
         // Base objects a showing layer hides are not drawn (or hit) while it shows, as in the player.
-        let slide = if try_on {
-            slide
-        } else {
+        let slide = {
             let ids: Vec<String> = shown.iter().filter(|&&i| i > 0).filter_map(|&i| slide.layers.get(i).map(|l| l.id.clone())).collect();
             let hide = states_panel::hidden_by_layers(&slide, &ids);
             if hide.is_empty() {
@@ -8912,7 +8649,7 @@ impl App {
         };
         // Outside the States tab an object with states is drawn in the state it starts in, with that state's shapes, as the player shows it.
         let mut start_shapes: Vec<(usize, Object)> = vec![];
-        let slide = if try_on || self.swap.is_some() { slide } else {
+        let slide = if self.swap.is_some() { slide } else {
             let mut s = slide;
             for (li, l) in s.layers.iter_mut().enumerate() {
                 for o in l.objects.iter_mut() {
@@ -8924,7 +8661,7 @@ impl App {
             s
         };
         // The object being edited shows its text in the edit box alone, so it is not drawn twice.
-        let slide = match self.view.editing.filter(|_| !try_on) {
+        let slide = match self.view.editing {
             Some((li, oi)) if slide.layers.get(li).is_some_and(|l| oi < l.objects.len()) => {
                 let mut s = slide;
                 let o = &mut s.layers[li].objects[oi];
@@ -8938,14 +8675,14 @@ impl App {
             _ => slide,
         };
         // The States tab shows its object alone and brightly, with everything else faded behind it.
-        let state_object = if self.states_showing() && self.state_dim && self.swap.is_some() && !try_on {
+        let state_object = if self.states_showing() && self.state_dim && self.swap.is_some() {
             match (&self.swap, self.view.state_editing) {
                 // While a state is edited its object is the one it belongs to, whatever is selected (a shape of the state, say).
                 (Some(sw), true) => slide.layers.iter().enumerate().find_map(|(l, ly)| ly.objects.iter().position(|o| o.id == sw.owner()).map(|o| (l, o))),
                 _ => self.view.selected,
             }
         } else { None };
-        self.spell_marks = !try_on;
+        self.spell_marks = true;
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("spell-rects"), Vec::<(egui::Rect, String, usize, usize)>::new()));
         if let Some((sli, soi)) = state_object.filter(|&(l, o)| slide.layers.get(l).is_some_and(|ly| o < ly.objects.len())) {
             let mut rest = slide.clone();
@@ -8972,14 +8709,14 @@ impl App {
             for l in only.layers.iter_mut() { l.objects.clear(); }
             only.layers[sli].objects = bright;
             self.paint_slide(ctx, &painter, origin, scale, &only, &[sli], picked.map(|i| (sli, i)));
-        } else if self.dim_base && self.view.layer > 0 && shown.len() > 1 && !try_on {
+        } else if self.dim_base && self.view.layer > 0 && shown.len() > 1 {
             // Working on a layer: show the base layer faded behind it.
             self.paint_slide(ctx, &painter, origin, scale, &slide, &[0], None);
             let bg = self.project.as_ref().and_then(|p| p.resolved_background(&slide)).map(|b| color(b.base_color())).unwrap_or(egui::Color32::WHITE);
             painter.rect_filled(egui::Rect::from_min_size(origin, egui::vec2(slide.width, slide.height) * scale), 0.0, bg.gamma_multiply(0.7));
             self.paint_slide(ctx, &painter, origin, scale, &slide, &shown[1..], self.view.selected);
         } else {
-            self.paint_slide(ctx, &painter, origin, scale, &slide, &shown, if try_on { None } else { self.view.selected });
+            self.paint_slide(ctx, &painter, origin, scale, &slide, &shown, self.view.selected);
         }
 
         self.spell_marks = false;
@@ -8989,132 +8726,7 @@ impl App {
             for (li, e) in start_shapes { only.layers[li].objects.push(e); }
             self.paint_slide(ctx, &painter, origin, scale, &only, &shown, None);
         }
-        if !try_on { self.background_handles(ui, &painter, origin, scale, slide_idx); }
-        if try_on {
-            // Nothing is selected, moved or saved while trying.
-            let strip = egui::Rect::from_min_size(area.left_top(), egui::vec2(area.width(), 40.0));
-            painter.rect_filled(strip, 0.0, egui::Color32::from_rgb(11, 110, 105).gamma_multiply(0.92));
-            let font = egui::FontId::proportional(12.5);
-            painter.text(strip.center_top() + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Testing this lesson. Your project isn't changed.", font.clone(), egui::Color32::WHITE);
-            painter.text(strip.center_top() + egui::vec2(0.0, 29.0), egui::Align2::CENTER_CENTER, "Sound and video pictures aren't played here. Preview plays everything.", font, egui::Color32::from_white_alpha(215));
-            // Each video and audio clip: a play mark, how far along it is and how long it is. No sound or picture is made; the clock is what triggers use.
-            let clips = self.try_media.clone();
-            let mmss = |ms: f64| { let t = (ms / 1000.0).floor() as u64; format!("{}:{:02}", t / 60, t % 60) };
-            for (id, rect) in clips {
-                let (pos, playing, len) = match (self.project.as_ref(), self.try_run.as_mut()) {
-                    (Some(p), Some(r)) => { let len = r.clip_len(p, &id); let c = r.clip(&id).cloned().unwrap_or_default(); (c.pos, c.playing, len) }
-                    _ => continue,
-                };
-                let h = (30.0 * scale.max(0.6)).clamp(22.0, 36.0);
-                let strip = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - h), rect.max);
-                let q = painter.with_clip_rect(rect);
-                q.rect_filled(strip, 0.0, egui::Color32::from_black_alpha(170));
-                let m = strip.left_center() + egui::vec2(h * 0.55, 0.0);
-                let d = h * 0.22;
-                if playing {
-                    q.rect_filled(egui::Rect::from_center_size(m - egui::vec2(d * 0.5, 0.0), egui::vec2(d * 0.6, d * 2.0)), 0.0, egui::Color32::WHITE);
-                    q.rect_filled(egui::Rect::from_center_size(m + egui::vec2(d * 0.5, 0.0), egui::vec2(d * 0.6, d * 2.0)), 0.0, egui::Color32::WHITE);
-                } else {
-                    q.add(egui::Shape::convex_polygon(vec![m + egui::vec2(-d * 0.7, -d), m + egui::vec2(-d * 0.7, d), m + egui::vec2(d, 0.0)], egui::Color32::WHITE, egui::Stroke::NONE));
-                }
-                let label = match len { Some(l) => format!("{} / {}", mmss(pos), mmss(l)), None => mmss(pos) };
-                let font = egui::FontId::monospace((h * 0.42).clamp(9.0, 14.0));
-                let text_w = q.layout_no_wrap(label.clone(), font.clone(), egui::Color32::WHITE).size().x;
-                q.text(egui::pos2(strip.right() - 8.0, strip.center().y), egui::Align2::RIGHT_CENTER, label, font, egui::Color32::WHITE);
-                let track = egui::Rect::from_min_max(egui::pos2(strip.left() + h * 1.1, strip.center().y - 2.0), egui::pos2((strip.right() - text_w - 18.0).max(strip.left() + h * 1.1 + 10.0), strip.center().y + 2.0));
-                q.rect_filled(track, 2.0, egui::Color32::from_white_alpha(70));
-                if let Some(l) = len.filter(|l| *l > 0.0) {
-                    q.rect_filled(egui::Rect::from_min_max(track.min, egui::pos2(track.left() + track.width() * (pos / l).clamp(0.0, 1.0) as f32, track.bottom())), 2.0, egui::Color32::WHITE);
-                }
-            }
-            // The entry fields: a real text box over each, which keeps what is typed in the field's variable.
-            let fields = self.try_inputs.clone();
-            let mut typed = false;
-            for (id, rect) in fields {
-                let Some((o, f)) = slide.layers.iter().flat_map(|l| l.objects.iter()).find(|o| o.id == id).and_then(|o| if let Kind::Input(f) = &o.kind { Some((o.clone(), f.clone())) } else { None }) else { continue };
-                let key = egui::Id::new(("try-input", id.as_str()));
-                let current = self.try_run.as_ref().and_then(|r| r.vars.get(&f.variable)).map(|v| match v { Value::Text(t) => t.clone(), v => brainbend_doc::run::show_value(v) }).unwrap_or_default();
-                let mut buf: String = if ctx.memory(|m| m.has_focus(key)) { ctx.data(|d| d.get_temp(key)).unwrap_or(current.clone()) } else { current };
-                let pad = (14.0 * scale).max(4.0);
-                let right = if f.numeric { (36.0 * scale).max(14.0) } else { 0.0 };
-                let inner = egui::Rect::from_min_max(rect.min + egui::vec2(pad, 0.0), rect.max - egui::vec2(right, 0.0));
-                let font = egui::FontId::new((o.style.size * scale).max(8.0), font_family(&o.style.font_family));
-                let hint = if f.numeric { "0".to_string() } else { f.placeholder.clone() };
-                let edit = egui::TextEdit::singleline(&mut buf).id(key).frame(egui::Frame::NONE).font(font.clone()).text_color(color(o.style.color)).hint_text(egui::RichText::new(hint).font(font).color(color(o.style.color).gamma_multiply(0.45))).vertical_align(egui::Align::Center);
-                let r = ui.put(inner, edit);
-                ctx.data_mut(|d| d.insert_temp(key, buf.clone()));
-                if r.changed() {
-                    if let (Some(p), Some(run)) = (self.project.as_ref(), self.try_run.as_mut()) { run.type_text(p, &id, &buf); typed = true; }
-                }
-            }
-            if typed { self.after_try_event(ctx); }
-            self.try_area = Some(area);
-            // The bar along the bottom: the player's Previous and Next buttons, a restart, and the variables as they are now.
-            let bar = egui::Rect::from_min_size(egui::pos2(area.left(), area.bottom() - 38.0), egui::vec2(area.width(), 38.0));
-            painter.rect_filled(bar, 0.0, egui::Color32::from_rgb(11, 110, 105).gamma_multiply(0.92));
-            let mut pressed_bar: Option<u8> = None;
-            let (can_prev, can_next) = match (self.project.as_ref(), self.try_run.as_ref()) { (Some(p), Some(r)) => (r.can_press(p, false), r.can_press(p, true)), _ => (false, false) };
-            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(egui::vec2(10.0, 5.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if bar_ui.add_enabled(can_prev, egui::Button::new("Previous")).on_hover_text("The player's Previous button").clicked() { pressed_bar = Some(0); }
-            if bar_ui.add_enabled(can_next, egui::Button::new("Next")).on_hover_text("The player's Next button").clicked() { pressed_bar = Some(1); }
-            if bar_ui.button("Restart").on_hover_text("Start over: variables back to their starting values, at the first slide").clicked() { pressed_bar = Some(2); }
-            // The rest of the app is dimmed and does not answer, so stopping is here (Esc does it too).
-            let mut stop = false;
-            let stop_rect = egui::Rect::from_min_max(egui::pos2(bar.right() - 90.0, bar.top() + 5.0), egui::pos2(bar.right() - 10.0, bar.bottom() - 5.0));
-            { let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(stop_rect).layout(egui::Layout::right_to_left(egui::Align::Center))); if sui.button("Stop").on_hover_text("Stop Try It (Esc)").clicked() { stop = true; } }
-            if stop { self.try_mode = false; }
-            let n_vars = self.project.as_ref().map_or(0, |p| p.variables.iter().filter(|v| !v.built_in).count());
-            if let (Some(p), Some(r)) = (self.project.as_ref(), self.try_run.as_ref()) {
-                let base_t = p.slides.get(r.slide).and_then(|s| s.layers.first()).and_then(|l| r.clock.get(&l.id)).copied().unwrap_or(0.0);
-                let waiting = r.pending_steps(p);
-                bar_ui.add_space(6.0);
-                bar_ui.label(egui::RichText::new(format!("{:.1} s", base_t / 1000.0)).monospace().color(egui::Color32::from_white_alpha(220)));
-                if waiting > 0 { bar_ui.label(egui::RichText::new(format!("Click the slide to continue ({waiting} more)")).color(egui::Color32::from_white_alpha(220))); }
-            }
-            if n_vars > 0 && bar_ui.selectable_label(self.try_vars, "Variables").on_hover_text("Show the variables as they are now").clicked() { self.try_vars = !self.try_vars; }
-            if let (Some(p), Some(r)) = (self.project.as_ref(), self.try_run.as_mut()) {
-                match pressed_bar {
-                    Some(0) => { r.previous_button(p); }
-                    Some(1) => { r.next_button(p); }
-                    Some(2) => { let at = 0; *r = brainbend_doc::run::Run::start(p, at); r.scripts = Some(try_js::run); }
-                    _ => {}
-                }
-            }
-            if pressed_bar.is_some() { self.after_try_event(ctx); }
-            if self.try_vars {
-                if let (Some(p), Some(r)) = (self.project.as_ref(), self.try_run.as_ref()) {
-                    let shown: Vec<(String, String)> = p.variables.iter().filter(|v| !v.built_in).map(|v| (v.name.clone(), r.vars.get(&v.id).map(brainbend_doc::run::show_value).unwrap_or_default())).collect();
-                    let printed: Vec<String> = r.console.iter().rev().take(8).rev().cloned().collect();
-                    egui::Area::new(egui::Id::new("try_vars")).fixed_pos(egui::pos2(area.left() + 10.0, bar.top() - 8.0)).pivot(egui::Align2::LEFT_BOTTOM).order(egui::Order::Foreground).show(ctx, |ui| {
-                        egui::Frame::popup(ui.style()).show(ui, |ui| {
-                            ui.set_min_width(180.0);
-                            ui.strong("Variables Now");
-                            egui::Grid::new("try_vars_grid").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
-                                for (name, value) in &shown { ui.label(name); ui.label(egui::RichText::new(if value.is_empty() { "(empty)".to_string() } else { value.clone() }).monospace()); ui.end_row(); }
-                            });
-                            if !printed.is_empty() {
-                                ui.add_space(6.0);
-                                ui.strong("Script Output");
-                                for line in &printed { ui.label(egui::RichText::new(line).monospace().weak()); }
-                            }
-                        });
-                    });
-                }
-            }
-            // What the last press left out (or was blocked from) is a dialog that stays until the author presses OK.
-            if let Some(note) = self.try_note.clone() {
-                let modal = egui::Modal::new(egui::Id::new("try_it_note")).show(ctx, |ui| {
-                    ui.set_width(360.0);
-                    ui.heading("Not run in Try It");
-                    ui.add_space(6.0);
-                    ui.label(note);
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| ui.button("OK").clicked()).inner
-                });
-                if modal.inner { self.try_note = None; }
-            }
-            return;
-        }
+        self.background_handles(ui, &painter, origin, scale, slide_idx);
         let to_slide = |p: egui::Pos2| (p - origin) / scale;
         let sel_all = self.selection();
         // Crop mode ends when anything but the picture being cropped is selected.
@@ -9482,7 +9094,7 @@ impl App {
                         self.snapshot();
                     }
                 }
-            } else if !outlining && !drawing && self.view.crop_mode.is_none() && !try_on {
+            } else if !outlining && !drawing && self.view.crop_mode.is_none() {
                 // Double-clicking blank space makes a text box there and starts typing in it.
                 if let Some(pos) = resp.interact_pointer_pos().or(ctx.pointer_interact_pos()) {
                     let at = to_slide(pos);
@@ -9977,7 +9589,7 @@ mod tests {
     }
 
     #[test]
-    fn a_web_lesson_keeps_preview_and_publish_in_its_toolbar_and_has_no_try_it() {
+    fn a_web_lesson_keeps_preview_and_publish_in_its_toolbar() {
         use egui_kittest::kittest::Queryable;
         let mut a = App::default();
         a.new_lesson_project(ProjectKind::WebLesson);
@@ -9985,7 +9597,6 @@ mod tests {
         h.run_steps(4);
         assert!(h.query_by_label("Publish").is_some());
         assert!(h.query_by_label("Preview").is_some());
-        assert!(h.query_by_label("Try It").is_none(), "slides only");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("pinned-5-web-lesson.png")).unwrap(); }
     }
 
@@ -10689,7 +10300,6 @@ mod tests {
                 a.view.state_view = Some((a.project.as_ref().unwrap().slides[0].layers[0].objects[oi].id.clone(), "Hover".into()));
                 let mut h = harness(a);
                 // Editing Layer 1: the base body text and character it replaces are not drawn.
-                h.state_mut().try_mode = false;
                 h.state_mut().bottom_tab = P_TIMELINE;
                 h.state_mut().view.selected = None;
                 h.state_mut().view.layer = 1;
@@ -10698,13 +10308,6 @@ mod tests {
                 h.state_mut().bottom_tab = P_STATES;
                 h.state_mut().view.selected = Some((0, oi_btn));
                 shot(&mut h, "states-tab.png");
-                // Try it: the second tab has been pressed, so it is Selected and the first is back to Normal.
-                let id2 = h.state().project.as_ref().unwrap().slides[0].layers[0].objects.iter().find(|o| o.name == "Button 02").map(|o| o.id.clone()).unwrap();
-                h.state_mut().try_mode = true;
-                // ...and its layer is showing, replacing the base text and character.
-                let layer2 = h.state().project.as_ref().unwrap().slides[0].layers.iter().find(|l| l.name == "Layer 2").map(|l| l.id.clone()).unwrap();
-                { let mut r = brainbend_doc::run::Run::default(); r.layers = vec![layer2]; r.states = HashMap::from([(id2, "Selected".to_string())]); h.state_mut().try_run = Some(r); }
-                shot(&mut h, "states-try.png");
             }
         }
         {
@@ -12667,11 +12270,6 @@ mod tests {
         let found = rects(&h);
         assert_eq!(found.len(), 1, "one underlined word");
         assert_eq!(found[0].1, "quikc");
-        // Preview shows none.
-        h.state_mut().try_mode = true;
-        h.run_steps(3);
-        assert!(!h.state().spell_marks);
-        h.state_mut().try_mode = false;
         // Ignoring the word clears it.
         h.state_mut().spell.get_or_insert_with(Default::default).ignore.insert("quikc".into());
         h.run_steps(3);
@@ -15785,7 +15383,7 @@ mod tests {
         a.view.selected = None;
         let mut h = harness(a);
         h.run_steps(5);
-        for label in ["File", "Edit", "Window", "Try It", "Preview", "Publish"] {
+        for label in ["File", "Edit", "Window", "Preview", "Publish"] {
             assert!(h.query_all_by_label(label).next().is_some(), "{label} is in the bar");
         }
         // The menus are at the left and the buttons at the right, in one row.
@@ -17377,360 +16975,15 @@ mod tests {
         h
     }
 
-    #[test]
-    fn pressing_a_button_in_try_it_says_what_it_cannot_run() {
-        let mut a = app();
-        a.insert_button();
-        let (li, oi) = a.view.selected.unwrap();
-        let (id, name) = ("Quiz time".to_string(), "Quiz time");
-        let target = {
-            let p = a.project.as_mut().unwrap();
-            let mut s2 = Slide::new("slide-2", name, 1280.0, 720.0);
-            s2.name = id;
-            let sid = s2.id.clone();
-            p.slides.push(s2);
-            sid
-        };
-        let oid = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
-        a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(oid), event: Event::Click, action: Action::OpenUrl("https://example.com".into()), conditions: vec![] });
-        let _ = target;
-        let o = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(4);
-        assert!(h.state().try_note.is_none(), "nothing pressed yet");
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        let note = h.state().try_note.clone().expect("the press says what Try It did not do");
-        assert!(note.contains("opens a web page") && note.contains("Preview"), "{note}");
-        assert_eq!(h.state().view.slide, 0, "opening a web page does not move Try It anywhere");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-jump-note.png")).unwrap(); }
-        use egui_kittest::kittest::Queryable;
-        // It is a dialog with an OK button; OK dismisses it and leaves Try It on.
-        h.run_steps(3);
-        h.get_by_label("Not run in Try It");
-        h.get_by_label("OK").click();
-        h.run_steps(3);
-        assert!(h.state().try_note.is_none() && h.state().try_mode, "OK closes the dialog and Try It stays on");
-        assert!(h.query_by_label("Not run in Try It").is_none());
-        // Pressing again brings it back, and Esc closes it before it stops Try It.
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        assert!(h.state().try_note.is_some());
-        h.key_press(egui::Key::Escape);
-        h.run_steps(3);
-        assert!(h.state().try_note.is_none() && h.state().try_mode, "the first Esc closes the dialog");
-        // Stopping Try It also clears a note.
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        h.state_mut().try_mode = false;
-        h.run_steps(3);
-        assert!(h.state().try_note.is_none(), "the note goes when Try It stops");
-    }
 
-    #[test]
-    fn try_it_runs_variables_conditions_and_jumps_and_its_bar_moves_between_slides() {
-        use brainbend_doc::{AdjustOp, Cmp, Condition, Value, Variable};
-        let mut a = app();
-        a.insert_button();
-        let (li, oi) = a.view.selected.unwrap();
-        a.insert_text();
-        let (tli, toi) = a.view.selected.unwrap();
-        { let t = &mut a.project.as_mut().unwrap().slides[0].layers[tli].objects[toi]; t.text = "Score: %Score%".into(); t.x = 40.0; t.y = 560.0; }
-        let target = { let p = a.project.as_mut().unwrap(); let s2 = Slide::new("slide-2", "Second", 1280.0, 720.0); p.slides.push(s2); "slide-2".to_string() };
-        let oid = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
-        {
-            let p = a.project.as_mut().unwrap();
-            p.variables.push(Variable { id: "score".into(), name: "Score".into(), initial: Value::Num(0.0), built_in: false });
-            let t = |id: &str, action: Action, conditions: Vec<Condition>| Trigger { id: id.into(), owner: Owner::Object(oid.clone()), event: Event::Click, action, conditions };
-            p.slides[0].triggers = vec![
-                t("add", Action::AdjustVariable { variable: "score".into(), op: AdjustOp::Add, value: Value::Num(1.0) }, vec![]),
-                // Only once the score has reached 3 does the same button go on to the second slide.
-                t("go", Action::JumpToSlide(target), vec![Condition { variable: "score".into(), cmp: Cmp::Ge, value: Value::Num(3.0), or_with_previous: false }]),
-            ];
-        }
-        let o = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
-        a.view.selected = None;
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(4);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        let press = |h: &mut egui_kittest::Harness<'static, App>| click_at(h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        let score = |h: &egui_kittest::Harness<'static, App>| h.state().try_run.as_ref().map(|r| r.vars["score"].clone());
-        assert_eq!(score(&h), Some(Value::Num(0.0)));
-        press(&mut h);
-        press(&mut h);
-        assert_eq!((score(&h), h.state().view.slide), (Some(Value::Num(2.0)), 0), "two presses: the score is 2 and the condition does not yet hold");
-        assert!(h.state().project.as_ref().unwrap().variables.iter().any(|v| v.name == "Score") && h.state().project.as_ref().unwrap().slides[0].layers[tli].objects[toi].text == "Score: %Score%", "nothing in the project changed: Try It keeps its own values");
-        press(&mut h);
-        assert_eq!((score(&h), h.state().view.slide), (Some(Value::Num(3.0)), 1), "the third press reaches 3 and then follows the jump");
-        h.run_steps(3);
-        // The bar goes back with Previous, and Restart starts again with the variables at their start.
-        use egui_kittest::kittest::Queryable;
-        h.get_by_label("Previous").click();
-        h.run_steps(3);
-        assert_eq!(h.state().view.slide, 0);
-        h.get_by_label("Restart").click();
-        h.run_steps(3);
-        assert_eq!((score(&h), h.state().view.slide), (Some(Value::Num(0.0)), 0));
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
-            press(&mut h);
-            h.state_mut().try_vars = true;
-            h.run_steps(4);
-            h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-running.png")).unwrap();
-        }
-    }
 
-    #[test]
-    fn try_it_plays_the_timeline_and_a_click_on_the_slide_plays_the_next_step() {
-        let mut a = app();
-        a.insert_button();
-        let (li, oi) = a.view.selected.unwrap();
-        a.insert_text();
-        let (tli, toi) = a.view.selected.unwrap();
-        {
-            let p = a.project.as_mut().unwrap();
-            let t = &mut p.slides[0].layers[tli].objects[toi];
-            t.x = 40.0; t.y = 560.0;
-            t.click_steps.entrance = 1;
-            p.slides[0].layers[0].duration_ms = Some(60000);
-        }
-        let o = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
-        a.view.selected = None;
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(6);
-        let base = h.state().project.as_ref().unwrap().slides[0].layers[0].id.clone();
-        let clock = |h: &egui_kittest::Harness<'static, App>| h.state().try_run.as_ref().and_then(|r| r.clock.get(&base).copied()).unwrap_or(-1.0);
-        let c0 = clock(&h);
-        h.run_steps(10);
-        assert!(clock(&h) > c0, "the timeline runs while Try It is on ({} then {})", c0, clock(&h));
-        assert_eq!(h.state().try_run.as_ref().map(|r| (r.steps_done, r.pending_steps(h.state().project.as_ref().unwrap()))), Some((0, 1)));
-        // A press on empty slide plays the waiting step.
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        click_at(&mut h, origin + egui::vec2(o.x + o.w + 400.0, o.y + 300.0) * scale);
-        assert_eq!(h.state().try_run.as_ref().map(|r| r.steps_done), Some(1), "the click played the step");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-timeline.png")).unwrap(); }
-    }
 
-    #[test]
-    fn try_it_draws_an_object_part_way_through_its_entrance_and_a_moved_object_is_pressed_where_it_is() {
-        use brainbend_doc::{AdjustOp, EffectKind, Entrance, MotionPath, Value, Variable};
-        let mut a = app();
-        a.insert_button();
-        let (li, oi) = a.view.selected.unwrap();
-        let (bid, base) = {
-            let p = a.project.as_mut().unwrap();
-            p.variables.push(Variable { id: "n".into(), name: "N".into(), initial: Value::Num(0.0), built_in: false });
-            let base = p.slides[0].layers[0].id.clone();
-            let o = &mut p.slides[0].layers[li].objects[oi];
-            o.entrance = Some(Entrance { kind: EffectKind::Fade, delay_ms: 0, duration_ms: 1000 });
-            o.motion = Some(MotionPath { points: vec![(0.0, 0.0), (0.0, 200.0)], delay_ms: 0, duration_ms: 1000, smooth: false });
-            let id = o.id.clone();
-            p.slides[0].triggers.push(Trigger { id: "t".into(), owner: Owner::Object(id.clone()), event: Event::Click, action: Action::AdjustVariable { variable: "n".into(), op: AdjustOp::Add, value: Value::Num(1.0) }, conditions: vec![] });
-            (id, base)
-        };
-        let o = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
-        a.view.selected = None;
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(3);
-        // Half way in: faded.
-        h.state_mut().try_run.as_mut().unwrap().clock.insert(base.clone(), 500.0);
-        h.run_steps(2);
-        let alpha = h.state().try_looks.get(&bid).map(|l| l.0);
-        assert!(alpha.is_some_and(|a| a > 0.2 && a < 0.95), "part way through the fade: {alpha:?}");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-entrance.png")).unwrap(); }
-        // After its motion it sits 200 units lower, and that is where a press reaches it.
-        h.state_mut().try_run.as_mut().unwrap().clock.insert(base, 5000.0);
-        h.run_steps(3);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + 200.0 + o.h / 2.0) * scale);
-        assert_eq!(h.state().try_run.as_ref().unwrap().vars["n"], Value::Num(1.0), "pressed where the motion left it");
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        assert_eq!(h.state().try_run.as_ref().unwrap().vars["n"], Value::Num(1.0), "and nothing is where it started");
-    }
 
-    #[test]
-    fn try_it_drags_a_slider_ticks_a_check_box_and_keeps_what_is_typed_in_a_field() {
-        use brainbend_doc::Value;
-        let mut a = app();
-        a.insert_slider();
-        let (sli, soi) = a.view.selected.unwrap();
-        { let o = &mut a.project.as_mut().unwrap().slides[0].layers[sli].objects[soi]; o.x = 100.0; o.y = 100.0; o.w = 600.0; o.h = 60.0; if let Kind::Slider(s) = &mut o.kind { s.min = 0.0; s.max = 10.0; s.step = 1.0; } }
-        a.insert_check_look(0);
-        let (cli, coi) = a.view.selected.unwrap();
-        { let o = &mut a.project.as_mut().unwrap().slides[0].layers[cli].objects[coi]; o.x = 100.0; o.y = 300.0; o.w = 400.0; o.h = 60.0; }
-        a.insert_input(false);
-        let (ili, ioi) = a.view.selected.unwrap();
-        { let o = &mut a.project.as_mut().unwrap().slides[0].layers[ili].objects[ioi]; o.x = 100.0; o.y = 500.0; o.w = 640.0; o.h = 80.0; }
-        let p = a.project.as_ref().unwrap();
-        let slider = p.slides[0].layers[sli].objects[soi].clone();
-        let (check, input) = (p.slides[0].layers[cli].objects[coi].clone(), p.slides[0].layers[ili].objects[ioi].clone());
-        let (svar, ivar) = (if let Kind::Slider(s) = &slider.kind { s.variable.clone() } else { unreachable!() }, if let Kind::Input(f) = &input.kind { f.variable.clone() } else { unreachable!() });
-        a.view.selected = None;
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(4);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        let at = |x: f32, y: f32| origin + egui::vec2(x, y) * scale;
-        let var = |h: &egui_kittest::Harness<'static, App>, id: &str| h.state().try_run.as_ref().unwrap().vars[id].clone();
-        // Drag the thumb from the left end to three quarters of the way along.
-        drag(&mut h, at(slider.x + 30.0, slider.y + 30.0), at(slider.x + 30.0 + 0.75 * 540.0, slider.y + 30.0));
-        let v = if let Value::Num(n) = var(&h, &svar) { n } else { -1.0 };
-        assert!((6.0..=8.0).contains(&v), "dragged to about three quarters of 0..10: {v}");
-        // Press the check box: it is ticked, and again: unticked.
-        click_at(&mut h, at(check.x + 40.0, check.y + 30.0));
-        assert_eq!(h.state().try_run.as_ref().unwrap().states.get(&check.id).map(String::as_str), Some("Selected"));
-        click_at(&mut h, at(check.x + 40.0, check.y + 30.0));
-        assert_eq!(h.state().try_run.as_ref().unwrap().states.get(&check.id), None);
-        // Type into the field.
-        click_at(&mut h, at(input.x + 100.0, input.y + 40.0));
-        h.event(egui::Event::Text("Bea".into()));
-        h.run_steps(3);
-        assert_eq!(var(&h, &ivar), Value::Text("Bea".into()), "what was typed is in the variable");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-controls.png")).unwrap(); }
-    }
 
-    #[test]
-    fn try_it_turns_a_dial_to_where_it_is_dragged() {
-        use brainbend_doc::Value;
-        let mut a = app();
-        a.insert_dial(DialStyle::Dot);
-        let dial = { let p = a.project.as_ref().unwrap(); p.slides[0].layers.iter().flat_map(|l| l.objects.iter()).find(|o| o.dial.is_some()).unwrap().clone() };
-        let var = dial.dial.as_ref().unwrap().variable.clone();
-        a.view.selected = None;
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(4);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        let c = dial.x + dial.w / 2.0;
-        let cy = dial.y + dial.h / 2.0;
-        let at = |x: f32, y: f32| origin + egui::vec2(x, y) * scale;
-        let value = |h: &egui_kittest::Harness<'static, App>| match h.state().try_run.as_ref().unwrap().vars[&var] { Value::Num(n) => n, _ => -1.0 };
-        assert_eq!(value(&h), 5.0, "it starts in the middle of its range");
-        // Press the dial and drag the pointer to the right of the pivot: 90 degrees clockwise of straight up, so three quarters of 270 degrees over.
-        drag(&mut h, at(c, cy - 60.0), at(c + 120.0, cy));
-        assert_eq!(value(&h), 8.0, "90 degrees clockwise of the middle is about 8 on a 0 to 10 dial");
-        // Dragging it to the left goes the other way.
-        drag(&mut h, at(c, cy - 60.0), at(c - 120.0, cy));
-        assert_eq!(value(&h), 2.0, "90 degrees the other way is about 2");
-    }
 
-    #[test]
-    fn try_it_runs_an_audio_clips_clock_when_it_is_pressed_and_runs_its_end_triggers() {
-        use brainbend_doc::{Asset, Value, Variable};
-        // A WAV file that lasts 2 seconds (8000 bytes a second).
-        let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
-        w.extend(16u32.to_le_bytes()); w.extend([1, 0, 1, 0]); w.extend(8000u32.to_le_bytes()); w.extend(8000u32.to_le_bytes()); w.extend([1, 0, 8, 0]);
-        w.extend(b"data"); w.extend(16000u32.to_le_bytes()); w.extend(vec![0u8; 16000]);
-        let mut a = app();
-        {
-            let p = a.project.as_mut().unwrap();
-            p.assets.insert("clip".into(), Asset { name: "clip.wav".into(), mime: "audio/wav".into(), bytes: w, file: None });
-            p.variables.push(Variable { id: "done".into(), name: "Done".into(), initial: Value::Bool(false), built_in: false });
-        }
-        let mut o = Object::new("clip-obj", "Narration", Kind::Audio, 200.0, 200.0, 600.0, 120.0);
-        o.asset = Some("clip".into());
-        a.insert(o);
-        a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "end".into(), owner: Owner::Object("clip-obj".into()), event: Event::MediaEnded, action: Action::SetVariable { variable: "done".into(), value: Value::Bool(true) }, conditions: vec![] });
-        a.view.selected = None;
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(4);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        let at = { let o = h.state().project.as_ref().unwrap().slides[0].layers.iter().flat_map(|l| l.objects.iter()).find(|o| o.id == "clip-obj").unwrap().clone(); egui::vec2(o.x + o.w / 2.0, o.y + o.h / 3.0) };
-        click_at(&mut h, origin + at * scale);
-        assert!(h.state().try_run.as_ref().unwrap().clip("clip-obj").is_some_and(|c| c.playing), "pressing the audio plays it");
-        h.run_steps(6);
-        let pos = h.state().try_run.as_ref().unwrap().clip("clip-obj").map(|c| c.pos).unwrap_or(0.0);
-        assert!(pos > 0.0, "its clock runs: {pos}");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-audio.png")).unwrap(); }
-        // Wind it to just short of the end: it runs out and its trigger runs.
-        h.state_mut().try_run.as_mut().unwrap().media.get_mut("clip-obj").unwrap().pos = 1990.0;
-        h.run_steps(8);
-        let r = h.state().try_run.as_ref().unwrap();
-        assert!(r.clip("clip-obj").is_some_and(|c| c.ended && !c.playing), "it reached its end");
-        assert_eq!(r.vars["done"], Value::Bool(true), "the end trigger ran");
-    }
 
-    #[test]
-    fn try_it_runs_a_buttons_script_which_sets_a_variable_prints_and_reports_a_failure() {
-        use brainbend_doc::{Value, Variable};
-        let mut a = app();
-        a.insert_button();
-        let (li, oi) = a.view.selected.unwrap();
-        let (bid, o) = {
-            let p = a.project.as_mut().unwrap();
-            p.variables.push(Variable { id: "score".into(), name: "Score".into(), initial: Value::Num(4.0), built_in: false });
-            let o = p.slides[0].layers[li].objects[oi].clone();
-            p.slides[0].triggers.push(Trigger { id: "js".into(), owner: Owner::Object(o.id.clone()), event: Event::Click, action: Action::RunJavaScript("var p = GetPlayer(); p.SetVar('Score', p.GetVar('Score') * 2); console.log('doubled');".into()), conditions: vec![] });
-            (o.id.clone(), o)
-        };
-        let _ = bid;
-        a.view.selected = None;
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(4);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        let press = |h: &mut egui_kittest::Harness<'static, App>| click_at(h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        press(&mut h);
-        let r = h.state().try_run.as_ref().unwrap();
-        assert_eq!(r.vars["score"], Value::Num(8.0), "the script doubled the score");
-        assert_eq!(r.console, ["doubled"]);
-        assert!(h.state().try_note.is_none(), "{:?}", h.state().try_note);
-        // A script that fails says so in the dialog.
-        h.state_mut().project.as_mut().unwrap().slides[0].triggers[0].action = Action::RunJavaScript("document.title = 'x';".into());
-        press(&mut h);
-        let note = h.state().try_note.clone().expect("a failed script says so");
-        assert!(note.contains("script") && note.contains("document") && note.contains("Preview"), "{note}");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-script.png")).unwrap(); }
-    }
 
-    #[test]
-    fn while_try_it_is_on_the_rest_of_the_app_is_dimmed_and_does_not_answer_and_stop_ends_it() {
-        use egui_kittest::kittest::Queryable;
-        let mut a = app();
-        a.insert_rect();
-        a.view.selected = None;
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(5);
-        let area = h.state().try_area.expect("the slide area is known while trying");
-        // Pressing a panel outside the slide area does nothing: the right-hand panel's tab stays as it was.
-        let tab_before = h.state().right_tab;
-        let outside = egui::pos2(area.right() + 40.0, area.center().y);
-        click_at(&mut h, outside);
-        assert_eq!(h.state().right_tab, tab_before);
-        assert!(h.state().try_mode, "a press on the dimmed part does not stop Try It either");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-dimmed.png")).unwrap(); }
-        // Stop ends it, and the dimming goes.
-        h.get_by_label("Stop").click();
-        h.run_steps(4);
-        assert!(!h.state().try_mode && h.state().try_area.is_none() && h.state().try_run.is_none());
-    }
 
-    #[test]
-    fn text_grows_with_its_box_in_a_zoom_and_a_closing_split_is_drawn_in_two_parts() {
-        use brainbend_doc::{EffectKind, Entrance};
-        let mut a = app();
-        a.insert_text();
-        let (li, oi) = a.view.selected.unwrap();
-        let id = {
-            let o = &mut a.project.as_mut().unwrap().slides[0].layers[li].objects[oi];
-            o.text = "Hello".into();
-            o.entrance = Some(Entrance { kind: EffectKind::SplitVerticalIn, delay_ms: 0, duration_ms: 1000 });
-            o.id.clone()
-        };
-        let base = a.project.as_ref().unwrap().slides[0].layers[0].id.clone();
-        a.view.selected = None;
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(3);
-        h.state_mut().try_run.as_mut().unwrap().clock.insert(base, 400.0);
-        h.run_steps(2);
-        let clip = h.state().try_looks.get(&id).and_then(|l| l.1.clone());
-        assert_eq!(clip.map(|c| c.len()), Some(2), "cut in two part way through a closing split");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-split.png")).unwrap(); }
-    }
 
     #[test]
     fn an_open_preview_is_sent_an_edit_once_it_has_settled_and_not_while_it_is_still_changing() {
@@ -17760,46 +17013,6 @@ mod tests {
         assert!(a.preview_due(17.0, true).is_none());
     }
 
-    /// A button on the base layer, a layer over it that is showing, and Try It on with that layer already shown.
-    fn try_it_over_a_layer(modal: bool) -> (egui_kittest::Harness<'static, App>, Object) {
-        let mut a = app();
-        a.insert_button();
-        let (li, oi) = a.view.selected.unwrap();
-        a.add_layer();
-        let layer_id = {
-            let p = a.project.as_mut().unwrap();
-            let l = p.slides[0].layers.last_mut().unwrap();
-            l.name = "Pop-up".into();
-            l.modal = modal;
-            l.id.clone()
-        };
-        a.view.layer = 0;
-        let o = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(3);
-        { let mut r = brainbend_doc::run::Run::default(); r.layers = vec![layer_id]; h.state_mut().try_run = Some(r); }
-        h.run_steps(3);
-        (h, o)
-    }
-
-    #[test]
-    fn pressing_something_a_blocking_layer_covers_says_so() {
-        let (mut h, o) = try_it_over_a_layer(true);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        let note = h.state().try_note.clone().expect("a dead-looking press explains itself");
-        assert!(note.contains("Pop-up") && note.contains("Block clicks on the layers beneath"), "{note}");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-blocked-note.png")).unwrap(); }
-    }
-
-    #[test]
-    fn a_layer_that_lets_clicks_through_gives_no_blocked_note() {
-        let (mut h, o) = try_it_over_a_layer(false);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        assert!(h.state().try_note.is_none(), "{:?}", h.state().try_note);
-    }
 
     #[test]
     fn dragging_the_rotate_handle_while_editing_text_ends_the_edit_and_turns_the_box() {

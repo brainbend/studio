@@ -3,7 +3,6 @@
 //! panel and the canvas edit that state like any object; the look is copied back into the state when the frame ends.
 use eframe::egui;
 use brainbend_doc::{Gradient, Kind, Object, ObjectState, Paragraph, Rgba, Shadow, Shine, Slide, Stroke, TextStyle};
-use std::collections::HashMap;
 
 /// Objects that can have states. Media, hotspots, lines and sliders keep to their own controls.
 pub fn supports_states(o: &Object) -> bool {
@@ -217,35 +216,9 @@ fn next_name(o: &Object) -> String {
     format!("State {n}")
 }
 
-/// "Try it": what each object with states shows while the author presses buttons on the canvas, as the player would.
-/// `chosen` maps an object id to the state a press left it in (absent = its starting state).
-pub fn tried_state<'a>(o: &'a Object, chosen: Option<&String>, hover: bool, down: bool) -> Option<&'a ObjectState> {
-    if o.states.is_empty() { return None; }
-    let name = chosen.map(String::as_str).unwrap_or(o.initial_state.as_str());
-    let has = |n: &str| o.states.iter().any(|s| s.name == n);
-    let name = if name == o.initial_state || name == "Normal" || name == "Visited" {
-        if down && has("Down") { "Down" } else if hover && has("Hover") { "Hover" } else { name }
-    } else { name };
-    o.states.iter().find(|s| s.name == name).or_else(|| o.states.iter().find(|s| s.name == o.initial_state))
-}
-
 /// Base-layer objects that the layers being shown hide ("hide objects on base layer").
 pub fn hidden_by_layers(slide: &Slide, shown: &[String]) -> Vec<String> {
     slide.layers.first().map(|b| b.objects.iter().filter(|o| o.hide_on_layers.iter().any(|l| shown.contains(l))).map(|o| o.id.clone()).collect()).unwrap_or_default()
-}
-
-/// The sentence for the Try It dialog, or `None` when nothing was left out. `parts` are phrases such as "runs JavaScript".
-pub fn not_run_note(parts: &[String]) -> Option<String> {
-    let shown: Vec<&str> = parts.iter().take(3).map(String::as_str).collect();
-    let list = match shown.as_slice() {
-        [] => return None,
-        [one] => one.to_string(),
-        [a, b] => format!("{a} and {b}"),
-        [a, b, c] => format!("{a}, {b} and {c}"),
-        _ => unreachable!(),
-    };
-    let more = if parts.len() > 3 { " and more" } else { "" };
-    Some(format!("Try It does not run everything yet: something there {list}{more}. Use Preview to test it."))
 }
 
 /// What the panel asks the app to do.
@@ -507,35 +480,6 @@ mod tests {
         add_button_states(&mut o);
         assert_eq!(o.states.len(), 5, "nothing added twice");
         assert_eq!(o.states[1].fill, Some(Rgba(1, 2, 3, 255)), "existing states are left alone");
-    }
-
-    #[test]
-    fn the_banner_note_reads_as_a_sentence() {
-        assert_eq!(not_run_note(&[]), None);
-        assert_eq!(not_run_note(&["runs JavaScript".into()]).unwrap(), "Try It does not run everything yet: something there runs JavaScript. Use Preview to test it.");
-        assert_eq!(not_run_note(&["runs JavaScript".into(), "plays an animation".into()]).unwrap(), "Try It does not run everything yet: something there runs JavaScript and plays an animation. Use Preview to test it.");
-        let many: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(not_run_note(&many).unwrap(), "Try It does not run everything yet: something there a, b and c and more. Use Preview to test it.");
-    }
-
-    fn button(id: &str, set: Option<&str>) -> Object {
-        let mut o = rect();
-        o.id = id.into();
-        o.button_set = set.map(String::from);
-        add_button_states(&mut o);
-        o.states.push(ObjectState { name: "Selected".into(), ..o.states[0].clone() });
-        o
-    }
-
-    #[test]
-    fn a_tried_button_shows_hover_and_down_over_normal_and_visited_but_not_over_selected() {
-        let o = button("a", None);
-        let name = |chosen: Option<&str>, hover, down| tried_state(&o, chosen.map(String::from).as_ref(), hover, down).map(|s| s.name.clone());
-        assert_eq!(name(None, false, false).as_deref(), Some("Normal"));
-        assert_eq!(name(None, true, false).as_deref(), Some("Hover"));
-        assert_eq!(name(None, true, true).as_deref(), Some("Down"));
-        assert_eq!(name(Some("Visited"), true, false).as_deref(), Some("Hover"));
-        assert_eq!(name(Some("Selected"), true, true).as_deref(), Some("Selected"));
     }
 
     #[test]

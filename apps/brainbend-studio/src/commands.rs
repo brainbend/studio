@@ -246,7 +246,7 @@ impl App {
     pub(crate) fn run_cmd(&mut self, c: Cmd) {
         let slides = self.editing_slides();
         // With the States panel in front, Delete and Duplicate (the menu's, or the native menu's keys) are about its states.
-        if !slides && self.states_focus && self.states_showing() && !self.try_mode {
+        if !slides && self.states_focus && self.states_showing() {
             let key = match c { Cmd::Delete => Some(crate::states_panel::Cmd::Delete), Cmd::Duplicate => Some(crate::states_panel::Cmd::Duplicate), _ => None };
             if key.is_some() { self.state_cmd = key; return; }
         }
@@ -333,7 +333,7 @@ impl App {
     }
 
     /// The one bar of Windows and Linux, below the system's own title bar: the menus, then Save, Undo, Redo and Find, and at the right the theme
-    /// toggle, Try It, Preview and Publish as ordinary buttons. (On a Mac the title bar and the menus of the system take these places.)
+    /// toggle, Preview and Publish as ordinary buttons. (On a Mac the title bar and the menus of the system take these places.)
     pub(crate) fn window_bar(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
         let bg = root.visuals().panel_fill;
         egui::Panel::top("menubar").frame(egui::Frame::new().fill(bg).inner_margin(egui::Margin::symmetric(8, 4))).show_separator_line(false).show(root, |ui| {
@@ -366,7 +366,7 @@ impl App {
                 for item in items {
                     match item {
                         Item::Gap => { ui.separator(); }
-                        Item::Gallery => { if self.project.is_some() && !self.try_mode { self.insert_menu(ui); } else { ui.weak("Open a project to add objects"); } }
+                        Item::Gallery => { if self.project.is_some() { self.insert_menu(ui); } else { ui.weak("Open a project to add objects"); } }
                         Item::Sub(name, cmds) => {
                             ui.menu_button(name, |ui| {
                                 for c in cmds {

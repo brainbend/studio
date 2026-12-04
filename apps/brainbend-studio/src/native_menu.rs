@@ -157,7 +157,7 @@ impl NativeMenu {
         for e in self.entries.iter_mut() {
             let (enabled, checked) = match e.action {
                 Action::Cmd(c) => (app.cmd_enabled(c), app.cmd_checked(c)),
-                Action::Insert(_) => (app.project.is_some() && !app.try_mode, None),
+                Action::Insert(_) => (app.project.is_some(), None),
             };
             if enabled != e.enabled {
                 match &e.item { Native::Plain(i) => i.set_enabled(enabled), Native::Switch(i) => i.set_enabled(enabled) }
