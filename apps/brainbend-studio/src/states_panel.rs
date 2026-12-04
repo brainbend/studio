@@ -2,7 +2,7 @@
 //! While the tab is open the object takes the look of the state being viewed, so the ribbon, the Properties
 //! panel and the canvas edit that state like any object; the look is copied back into the state when the frame ends.
 use eframe::egui;
-use brainbend_doc::{Action, Event, Gradient, Kind, Object, ObjectState, Owner, Paragraph, Rgba, Shadow, Shine, Slide, Stroke, TextStyle};
+use brainbend_doc::{Gradient, Kind, Object, ObjectState, Paragraph, Rgba, Shadow, Shine, Slide, Stroke, TextStyle};
 use std::collections::HashMap;
 
 /// Objects that can have states. Media, hotspots, lines and sliders keep to their own controls.
@@ -229,101 +229,12 @@ pub fn tried_state<'a>(o: &'a Object, chosen: Option<&String>, hover: bool, down
     o.states.iter().find(|s| s.name == name).or_else(|| o.states.iter().find(|s| s.name == o.initial_state))
 }
 
-/// A press on object `id` while trying: a button in a set becomes Selected and releases the rest of its set;
-/// any other button with a Visited state becomes Visited.
-pub fn press_in_try(chosen: &mut std::collections::HashMap<String, String>, slide: &Slide, id: &str) {
-    let all: Vec<&Object> = slide.layers.iter().flat_map(|l| l.objects.iter()).collect();
-    let Some(o) = all.iter().find(|o| o.id == id) else { return };
-    let has = |n: &str| o.states.iter().any(|s| s.name == n);
-    let current = chosen.get(id).map(String::as_str).unwrap_or(o.initial_state.as_str());
-    if current == "Disabled" { return; }
-    if let (Some(set), true) = (o.button_set.as_deref(), has("Selected")) {
-        for other in all.iter().filter(|x| x.id != id && x.button_set.as_deref() == Some(set)) {
-            if chosen.get(&other.id).is_some_and(|s| s == "Selected") { chosen.remove(&other.id); }
-        }
-        chosen.insert(id.to_string(), "Selected".into());
-    } else if has("Visited") && (current == "Normal" || current == o.initial_state) {
-        chosen.insert(id.to_string(), "Visited".into());
-    }
-}
-
-/// Show `layer` as the player would: the slide's other layers go if it hides them.
-fn show_layer(slide: &Slide, shown: &mut Vec<String>, layer: &str) {
-    let Some(l) = slide.layers.iter().skip(1).find(|l| l.id == layer) else { return };
-    if l.hide_others { shown.clear(); }
-    if !shown.iter().any(|s| s == layer) { shown.push(layer.to_string()); }
-}
-
-/// The layers showing when "Try it" starts: those a slide-start trigger shows.
-pub fn try_start(slide: &Slide) -> Vec<String> {
-    let mut shown = vec![];
-    for t in slide.triggers.iter().filter(|t| t.conditions.is_empty() && matches!((&t.event, &t.owner), (Event::SlideStart, Owner::Slide))) {
-        if let Action::ShowLayer(id) = &t.action { show_layer(slide, &mut shown, id); }
-    }
-    shown
-}
-
-/// Base-layer objects a showing layer hides ("hide objects on base layer").
+/// Base-layer objects that the layers being shown hide ("hide objects on base layer").
 pub fn hidden_by_layers(slide: &Slide, shown: &[String]) -> Vec<String> {
     slide.layers.first().map(|b| b.objects.iter().filter(|o| o.hide_on_layers.iter().any(|l| shown.contains(l))).map(|o| o.id.clone()).collect()).unwrap_or_default()
 }
 
-/// A press while trying: the button's own state change (sets, Visited), then its click triggers that show and hide
-/// layers or set a state. Triggers with conditions, variables, jumps and the rest are left out: this is a look, not a run.
-pub fn try_press(slide: &Slide, id: &str, shown: &mut Vec<String>, states: &mut HashMap<String, String>) {
-    press_in_try(states, slide, id);
-    for t in slide.triggers.iter().filter(|t| t.conditions.is_empty() && matches!(t.event, Event::Click) && matches!(&t.owner, Owner::Object(o) if o == id)) {
-        match &t.action {
-            Action::ShowLayer(l) => show_layer(slide, shown, l),
-            Action::HideLayer(l) => shown.retain(|s| s != l),
-            Action::SetObjectState { object, state } => { states.insert(object.clone(), state.clone()); }
-            _ => {}
-        }
-    }
-}
-
-/// What a trigger does, in a few words ("jumps to Slide 3"), for telling the author what Try It left out.
-fn action_phrase(action: &Action, slides: &[Slide]) -> String {
-    match action {
-        Action::ShowLayer(_) => "shows a layer".into(),
-        Action::HideLayer(_) => "hides a layer".into(),
-        Action::SetObjectState { .. } => "changes an object's state".into(),
-        Action::SetVariable { .. } | Action::AdjustVariable { .. } => "changes a variable".into(),
-        Action::RunJavaScript(_) => "runs JavaScript".into(),
-        Action::JumpToSlide(id) => match slides.iter().find(|s| &s.id == id) {
-            Some(s) => format!("jumps to {}", s.name),
-            None => "jumps to another slide".into(),
-        },
-        Action::NextSlide => "goes to the next slide".into(),
-        Action::PreviousSlide => "goes to the previous slide".into(),
-        Action::SeekTimeline { .. } => "moves a timeline or a video to a time".into(),
-        Action::ShowObject(_) => "shows an object".into(),
-        Action::HideObject(_) => "hides an object".into(),
-        Action::OpenUrl(_) => "opens a web page".into(),
-        Action::PlayAnimation(_) => "plays an animation".into(),
-        Action::PlayMedia(_) | Action::PauseMedia(_) | Action::StopMedia(_) => "plays or stops a video or audio".into(),
-        Action::CompleteCourse => "completes the course".into(),
-        Action::ExitCourse => "exits the course".into(),
-        Action::RestartCourse => "restarts the course".into(),
-        Action::Unsupported(_) => "does something this version cannot run yet".into(),
-    }
-}
-
-/// What pressing object `id` does in the player that Try It does not run: its click triggers that have conditions, and
-/// those whose action is not one of the three Try It runs (show or hide a layer, set a state).
-pub fn not_run(slide: &Slide, slides: &[Slide], id: &str) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for t in slide.triggers.iter().filter(|t| matches!(t.event, Event::Click) && matches!(&t.owner, Owner::Object(o) if o == id)) {
-        let runs = matches!(t.action, Action::ShowLayer(_) | Action::HideLayer(_) | Action::SetObjectState { .. });
-        if runs && t.conditions.is_empty() { continue; }
-        let mut phrase = action_phrase(&t.action, slides);
-        if !t.conditions.is_empty() { phrase.push_str(" only when its conditions are met"); }
-        if !out.contains(&phrase) { out.push(phrase); }
-    }
-    out
-}
-
-/// The sentence for the Try It banner, or `None` when the press left nothing out.
+/// The sentence for the Try It dialog, or `None` when nothing was left out. `parts` are phrases such as "runs JavaScript".
 pub fn not_run_note(parts: &[String]) -> Option<String> {
     let shown: Vec<&str> = parts.iter().take(3).map(String::as_str).collect();
     let list = match shown.as_slice() {
@@ -334,7 +245,7 @@ pub fn not_run_note(parts: &[String]) -> Option<String> {
         _ => unreachable!(),
     };
     let more = if parts.len() > 3 { " and more" } else { "" };
-    Some(format!("This button {list}{more}. Use Preview to test this action."))
+    Some(format!("Try It does not run everything yet: something there {list}{more}. Use Preview to test it."))
 }
 
 /// What the panel asks the app to do.
@@ -598,43 +509,13 @@ mod tests {
         assert_eq!(o.states[1].fill, Some(Rgba(1, 2, 3, 255)), "existing states are left alone");
     }
 
-    fn click_trigger(owner: &str, action: Action, conditions: bool) -> brainbend_doc::Trigger {
-        brainbend_doc::Trigger {
-            id: format!("t-{owner}"),
-            owner: Owner::Object(owner.into()),
-            event: Event::Click,
-            action,
-            conditions: if conditions { vec![brainbend_doc::Condition { variable: "v".into(), cmp: brainbend_doc::Cmp::Eq, value: brainbend_doc::Value::Num(1.0), or_with_previous: false }] } else { vec![] },
-        }
-    }
-
-    #[test]
-    fn a_press_says_what_try_it_left_out() {
-        let mut slides = vec![Slide::new("s1", "Intro", 1280.0, 720.0), Slide::new("s2", "Quiz 1", 1280.0, 720.0)];
-        slides[0].triggers = vec![
-            click_trigger("b", Action::ShowLayer("L".into()), false),
-            click_trigger("b", Action::JumpToSlide("s2".into()), false),
-            click_trigger("b", Action::RunJavaScript("x()".into()), false),
-            click_trigger("c", Action::HideLayer("L".into()), true),
-            click_trigger("d", Action::ShowLayer("L".into()), false),
-        ];
-        let s = slides[0].clone();
-        // Showing a layer runs; the jump and the script do not.
-        assert_eq!(not_run(&s, &slides, "b"), ["jumps to Quiz 1", "runs JavaScript"]);
-        // A conditional trigger is left out even when its action is one Try It runs.
-        assert_eq!(not_run(&s, &slides, "c"), ["hides a layer only when its conditions are met"]);
-        // A button whose triggers all run says nothing.
-        assert!(not_run(&s, &slides, "d").is_empty());
-        assert!(not_run(&s, &slides, "no-such-button").is_empty());
-    }
-
     #[test]
     fn the_banner_note_reads_as_a_sentence() {
         assert_eq!(not_run_note(&[]), None);
-        assert_eq!(not_run_note(&["jumps to Quiz 1".into()]).unwrap(), "This button jumps to Quiz 1. Use Preview to test this action.");
-        assert_eq!(not_run_note(&["jumps to Quiz 1".into(), "runs JavaScript".into()]).unwrap(), "This button jumps to Quiz 1 and runs JavaScript. Use Preview to test this action.");
+        assert_eq!(not_run_note(&["runs JavaScript".into()]).unwrap(), "Try It does not run everything yet: something there runs JavaScript. Use Preview to test it.");
+        assert_eq!(not_run_note(&["runs JavaScript".into(), "plays an animation".into()]).unwrap(), "Try It does not run everything yet: something there runs JavaScript and plays an animation. Use Preview to test it.");
         let many: Vec<String> = ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(not_run_note(&many).unwrap(), "This button a, b and c and more. Use Preview to test this action.");
+        assert_eq!(not_run_note(&many).unwrap(), "Try It does not run everything yet: something there a, b and c and more. Use Preview to test it.");
     }
 
     fn button(id: &str, set: Option<&str>) -> Object {
@@ -644,54 +525,6 @@ mod tests {
         add_button_states(&mut o);
         o.states.push(ObjectState { name: "Selected".into(), ..o.states[0].clone() });
         o
-    }
-
-    #[test]
-    fn trying_a_set_selects_the_pressed_button_and_releases_the_others() {
-        let mut s = Slide::new("s", "S", 1280.0, 720.0);
-        s.layers[0].objects = vec![button("a", Some("tabs")), button("b", Some("tabs")), button("c", None)];
-        let mut chosen = std::collections::HashMap::new();
-        press_in_try(&mut chosen, &s, "a");
-        press_in_try(&mut chosen, &s, "c");
-        assert_eq!((chosen.get("a").map(String::as_str), chosen.get("c").map(String::as_str)), (Some("Selected"), Some("Visited")));
-        press_in_try(&mut chosen, &s, "b");
-        assert_eq!((chosen.get("a"), chosen.get("b").map(String::as_str)), (None, Some("Selected")), "a is released back to its starting state");
-        assert_eq!(chosen.get("c").map(String::as_str), Some("Visited"), "a button outside the set is untouched");
-    }
-
-    #[test]
-    fn pressing_a_tab_while_trying_shows_its_layer_hides_the_others_and_replaces_base_objects() {
-        use brainbend_doc::{Layer, Trigger};
-        let mut s = Slide::new("s", "S", 1280.0, 720.0);
-        let mut body = rect();
-        body.id = "body".into();
-        body.hide_on_layers = vec!["l1".into(), "l2".into()];
-        s.layers[0].objects = vec![button("t1", Some("tabs")), button("t2", Some("tabs")), body, rect()];
-        let layer = |id: &str, hide: bool| Layer { id: id.into(), name: id.into(), objects: vec![], duration_ms: None, modal: false, hide_others: hide, pause_base: false, group_names: Default::default(), focus_order: vec![] };
-        s.layers.push(layer("l1", true));
-        s.layers.push(layer("l2", true));
-        let show = |id: &str, owner: &str, l: &str| Trigger { id: id.into(), owner: Owner::Object(owner.into()), event: Event::Click, action: Action::ShowLayer(l.into()), conditions: vec![] };
-        s.triggers = vec![show("a", "t1", "l1"), show("b", "t2", "l2")];
-        let (mut shown, mut states) = (try_start(&s), HashMap::new());
-        assert!(shown.is_empty() && hidden_by_layers(&s, &shown).is_empty());
-        try_press(&s, "t1", &mut shown, &mut states);
-        assert_eq!(shown, ["l1"]);
-        assert_eq!(hidden_by_layers(&s, &shown), ["body"], "the base body is replaced while l1 shows");
-        try_press(&s, "t2", &mut shown, &mut states);
-        assert_eq!(shown, ["l2"], "l2 hides l1");
-        assert_eq!((states.get("t1"), states.get("t2").map(String::as_str)), (None, Some("Selected")), "the set follows");
-    }
-
-    #[test]
-    fn layers_a_slide_start_trigger_shows_are_showing_when_trying_starts() {
-        use brainbend_doc::{Layer, Trigger};
-        let mut s = Slide::new("s", "S", 1280.0, 720.0);
-        let layer = |id: &str| Layer { id: id.into(), name: id.into(), objects: vec![], duration_ms: None, modal: false, hide_others: false, pause_base: false, group_names: Default::default(), focus_order: vec![] };
-        s.layers.push(layer("k1"));
-        s.layers.push(layer("k2"));
-        let at_start = |id: &str, l: &str| Trigger { id: id.into(), owner: Owner::Slide, event: Event::SlideStart, action: Action::ShowLayer(l.into()), conditions: vec![] };
-        s.triggers = vec![at_start("a", "k1"), at_start("b", "k2")];
-        assert_eq!(try_start(&s), ["k1", "k2"], "layers that do not hide the others stack");
     }
 
     #[test]
