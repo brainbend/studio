@@ -12347,6 +12347,35 @@ mod tests {
     }
 
     #[test]
+    fn gui_web_lesson_every_block_underlines_misspelled_words() {
+        use brainbend_doc::lesson::{BlockKind as K, Item, ItemsStyle};
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        let mut q = Question::new_single();
+        q.prompt = "Qprompt wrng?".into();
+        let it = |t: &str, b: &str| Item { title: t.into(), body: b.into() };
+        let kinds = vec![
+            K::Heading { text: "Hedingx".into(), level: 1 },
+            K::Image { asset: None, alt: "alt".into(), caption: "Captionx wrng".into(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None },
+            K::ImageText { asset: None, alt: "alt".into(), text: "Picturetxt wrng".into(), image_right: false, crop: None },
+            K::Button { label: "Butonx".into(), url: "https://example.com".into() },
+            K::Quote { text: "Quotetxt wrng".into(), by: "Bywrng".into() },
+            K::Statement { text: "Statementx wrng".into() },
+            K::Items { style: ItemsStyle::Tabs, items: vec![it("Tabtitlex", "Tabbodyx"), it("Second", "Body")] },
+            K::Items { style: ItemsStyle::Process, items: vec![it("Steptitlx", "Stepbodyx"), it("Next", "Body")] },
+            K::KnowledgeCheck(q),
+            K::Continue { label: "Continux".into() },
+            K::Text { text: "- Listitemx wrng\n- other".into() },
+        ];
+        for k in kinds { h.state_mut().add_block(k); }
+        h.run_steps(5);
+        let rects = h.ctx.data(|d| d.get_temp::<Vec<(egui::Rect, String)>>(egui::Id::new("lesson-spell-rects"))).unwrap_or_default();
+        let have: Vec<String> = rects.iter().map(|(_, w)| w.clone()).collect();
+        for w in ["Hedingx", "Captionx", "Picturetxt", "Butonx", "Quotetxt", "Bywrng", "Statementx", "Tabtitlex", "Tabbodyx", "Steptitlx", "Stepbodyx", "Qprompt", "Continux", "Listitemx"] {
+            assert!(have.iter().any(|x| x == w), "{w} is underlined; marked: {have:?}");
+        }
+    }
+
+    #[test]
     fn gui_web_lesson_text_underlines_misspelled_words() {
         let mut h = lesson_app(ProjectKind::WebLesson);
         h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = brainbend_doc::lesson::BlockKind::Text { text: "Safty first.".into() };

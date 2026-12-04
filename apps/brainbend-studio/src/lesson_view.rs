@@ -1243,7 +1243,10 @@ impl App {
                                 let on = i == active;
                                 ui.vertical(|ui| {
                                     let width = (ui.fonts_mut(|f| f.layout_no_wrap(it.title.clone(), egui::FontId::proportional(17.0), lk.text).size().x) + 24.0).max(70.0);
-                                    let r = ui.add(egui::TextEdit::singleline(&mut it.title).id(fid("it", i)).frame(egui::Frame::NONE).font(egui::FontId::proportional(17.0)).text_color(if on { lk.accent_text } else { lk.text }).hint_text("Tab").desired_width(width).horizontal_align(egui::Align::Center));
+                                    let out = egui::TextEdit::singleline(&mut it.title).id(fid("it", i)).frame(egui::Frame::NONE).font(egui::FontId::proportional(17.0)).text_color(if on { lk.accent_text } else { lk.text }).hint_text("Tab").desired_width(width).horizontal_align(egui::Align::Center).show(ui);
+                                    spell_marks(ui, &out.galley, out.galley_pos);
+                                    let r = out.response.response;
+                                    spell_menu(&r, &mut it.title);
                                     if r.has_focus() || r.clicked() { active = i; }
                                     let (u, _) = ui.allocate_exact_size(egui::vec2(width + 8.0, 4.0), egui::Sense::hover());
                                     if on { ui.painter().rect_filled(u, 0.0, lk.accent); }
@@ -1464,7 +1467,10 @@ fn pill(ui: &mut egui::Ui, id: egui::Id, label: &mut String, lk: &Look) {
                 for s in &mut job.sections { s.format.coords = egui::epaint::text::VariationCoords::new([(b"wght", 700.0)]); }
                 ui.fonts_mut(|f| f.layout_job(job))
             };
-            ui.add(egui::TextEdit::singleline(label).id(id).frame(egui::Frame::NONE).layouter(&mut layouter).text_color(lk.on_accent).hint_text(egui::RichText::new("Button").color(lk.on_accent.gamma_multiply(0.6))).desired_width(tw.max(48.0) + 6.0).horizontal_align(egui::Align::Center));
+            let out = egui::TextEdit::singleline(label).id(id).frame(egui::Frame::NONE).layouter(&mut layouter).text_color(lk.on_accent).hint_text(egui::RichText::new("Button").color(lk.on_accent.gamma_multiply(0.6))).desired_width(tw.max(48.0) + 6.0).horizontal_align(egui::Align::Center).show(ui);
+            spell_marks(ui, &out.galley, out.galley_pos);
+            let r = out.response.response;
+            spell_menu(&r, label);
         });
     });
 }
