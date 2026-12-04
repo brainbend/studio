@@ -17232,7 +17232,7 @@ mod tests {
             sid
         };
         let oid = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
-        a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(oid), event: Event::Click, action: Action::RunJavaScript("alert(1)".into()), conditions: vec![] });
+        a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(oid), event: Event::Click, action: Action::OpenUrl("https://example.com".into()), conditions: vec![] });
         let _ = target;
         let o = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
         a.try_mode = true;
@@ -17242,8 +17242,8 @@ mod tests {
         let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
         click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
         let note = h.state().try_note.clone().expect("the press says what Try It did not do");
-        assert!(note.contains("runs JavaScript") && note.contains("Preview"), "{note}");
-        assert_eq!(h.state().view.slide, 0, "a script does not move Try It anywhere");
+        assert!(note.contains("opens a web page") && note.contains("Preview"), "{note}");
+        assert_eq!(h.state().view.slide, 0, "opening a web page does not move Try It anywhere");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-jump-note.png")).unwrap(); }
         use egui_kittest::kittest::Queryable;
         // It is a dialog with an OK button; OK dismisses it and leaves Try It on.
