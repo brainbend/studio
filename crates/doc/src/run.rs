@@ -22,6 +22,17 @@ pub struct Run {
     pub states: HashMap<String, String>,
     /// Objects shown or hidden by a trigger, over what they started as.
     pub visible: HashMap<String, bool>,
+    /// How long each running layer's timeline has played, in milliseconds (the base layer always runs; the others while they show).
+    pub clock: HashMap<String, f64>,
+    /// How far each layer's "timeline reaches" triggers have been looked at.
+    reached: HashMap<String, f64>,
+    /// How many of the base layer's click steps have been played, and when (base layer time).
+    pub steps_done: u32,
+    pub step_times: HashMap<u32, f64>,
+    /// Whether the base layer's timeline has ended (its "timeline ends" triggers ran).
+    ended: bool,
+    /// Objects whose animations were played again by a trigger, and the time on their layer's clock when they were.
+    pub replayed: HashMap<String, f64>,
     left_out: Vec<String>,
     depth: u8,
 }
@@ -60,6 +71,95 @@ fn compare(a: &Value, op: Cmp, b: &Value) -> bool {
     }
 }
 
+/// How an object looks at one moment of its animations: see `Run::look`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// 0 (not there) to 1 (fully there).
+    pub alpha: f32,
+    /// How far it has moved from where it sits, in slide units.
+    pub dx: f32,
+    pub dy: f32,
+    /// How much bigger or smaller than its own size, about its center.
+    pub scale: f32,
+    /// How far it has turned clockwise from its own rotation, in degrees.
+    pub rotate: f32,
+    /// The part of it that shows, as left, top, right and bottom in 0..1 of its box.
+    pub clip: Option<[f32; 4]>,
+}
+
+impl Default for Look {
+    fn default() -> Self { Look { alpha: 1.0, dx: 0.0, dy: 0.0, scale: 1.0, rotate: 0.0, clip: None } }
+}
+
+impl Look {
+    /// Whether it looks as it does with no animation at all.
+    pub fn is_plain(&self) -> bool { *self == Look::default() }
+
+    fn then(&mut self, o: Look) {
+        self.alpha *= o.alpha;
+        self.dx += o.dx;
+        self.dy += o.dy;
+        self.scale *= o.scale;
+        self.rotate += o.rotate;
+        self.clip = match (self.clip, o.clip) {
+            (Some(a), Some(b)) => Some([a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]),
+            (a, None) => a,
+            (None, b) => b,
+        };
+    }
+}
+
+fn ease_out(t: f32) -> f32 { 1.0 - (1.0 - t) * (1.0 - t) }
+fn ease_in(t: f32) -> f32 { t * t }
+fn ease_in_out(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+fn unit(t: f64) -> f32 { t.clamp(0.0, 1.0) as f32 }
+
+/// How an entrance effect looks `q` of the way in (0: not there, 1: there). An exit is the same run backwards. The wheel and the
+/// closing splits (which are masks in the player) are drawn as fades.
+fn effect(kind: EffectKind, q: f32) -> Look {
+    let mut l = Look::default();
+    match kind {
+        EffectKind::Fade | EffectKind::Wheel | EffectKind::SplitVerticalIn | EffectKind::SplitHorizontalIn => l.alpha = q,
+        EffectKind::SlideLeft => { l.alpha = q; l.dx = -80.0 * (1.0 - q); }
+        EffectKind::SlideRight => { l.alpha = q; l.dx = 80.0 * (1.0 - q); }
+        EffectKind::SlideUp => { l.alpha = q; l.dy = -60.0 * (1.0 - q); }
+        EffectKind::SlideDown => { l.alpha = q; l.dy = 60.0 * (1.0 - q); }
+        EffectKind::Zoom => { l.alpha = q; l.scale = 0.6 + 0.4 * q; }
+        EffectKind::Wipe => l.clip = Some([0.0, 0.0, q, 1.0]),
+        EffectKind::SpinQuarter | EffectKind::SpinHalf | EffectKind::SpinFull => {
+            let deg = match kind { EffectKind::SpinQuarter => 90.0, EffectKind::SpinHalf => 180.0, _ => 360.0 };
+            l.alpha = q; l.scale = 0.1 + 0.9 * q; l.rotate = -deg * (1.0 - q);
+        }
+        EffectKind::SplitVerticalOut => l.clip = Some([0.5 - 0.5 * q, 0.0, 0.5 + 0.5 * q, 1.0]),
+        EffectKind::SplitHorizontalOut => l.clip = Some([0.0, 0.5 - 0.5 * q, 1.0, 0.5 + 0.5 * q]),
+    }
+    l
+}
+
+/// The value `f` (0..1) of the way along a list of evenly spaced key values.
+fn along(keys: &[f32], f: f32) -> f32 {
+    let x = f.clamp(0.0, 1.0) * (keys.len() - 1) as f32;
+    let i = (x.floor() as usize).min(keys.len() - 2);
+    keys[i] + (keys[i + 1] - keys[i]) * (x - i as f32)
+}
+
+/// The points of a motion path, with a smooth curve through them when asked.
+fn path_points(m: &MotionPath) -> Vec<(f32, f32)> {
+    let p = &m.points;
+    if !m.smooth || p.len() < 3 { return p.clone(); }
+    let mut out = vec![p[0]];
+    for i in 0..p.len() - 1 {
+        let (p0, p1, p2, p3) = (p[i.saturating_sub(1)], p[i], p[i + 1], p[(i + 2).min(p.len() - 1)]);
+        for k in 1..=12 {
+            let t = k as f32 / 12.0;
+            let (t2, t3) = (t * t, t * t * t);
+            let f = |a: f32, b: f32, c: f32, d: f32| 0.5 * ((2.0 * b) + (-a + c) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 + (-a + 3.0 * b - 3.0 * c + d) * t3);
+            out.push((f(p0.0, p1.0, p2.0, p3.0), f(p0.1, p1.1, p2.1, p3.1)));
+        }
+    }
+    out
+}
+
 impl Run {
     /// Starts a run at `slide`: every variable at its starting value, and the slide as it shows when the learner arrives.
     pub fn start(p: &Project, slide: usize) -> Run {
@@ -75,11 +175,21 @@ impl Run {
         self.layers.clear();
         self.states.clear();
         self.visible.clear();
+        self.clock.clear();
+        self.reached.clear();
+        self.step_times.clear();
+        self.replayed.clear();
+        self.steps_done = 0;
+        self.ended = false;
+        if let Some(b) = p.slides[slide].layers.first() { self.start_layer(&b.id, 0.0); }
         self.run_where(p, |t| matches!(t.event, Event::SlideStart));
     }
 
     /// What was asked for since the last call that this run does not do (each said once, in a few words).
     pub fn take_left_out(&mut self) -> Vec<String> { std::mem::take(&mut self.left_out) }
+
+    /// What has been left out so far, without clearing it.
+    pub fn take_left_out_peek(&self) -> &[String] { &self.left_out }
 
     fn slide<'a>(&self, p: &'a Project) -> Option<&'a Slide> { p.slides.get(self.slide) }
 
@@ -164,6 +274,8 @@ impl Run {
 
     /// The player's Next button. A trigger on it replaces the move to the next slide; true when one ran, so nothing else should happen.
     pub fn next_button(&mut self, p: &Project) -> bool {
+        // Waiting animation steps play before the player moves on.
+        if self.run_step(p) { return true; }
         let ran = self.run_where(p, |t| matches!(t.event, Event::NextButton));
         if !ran { self.step(p, 1); }
         ran
@@ -190,6 +302,213 @@ impl Run {
 
     fn step(&mut self, p: &Project, by: i32) {
         if self.can_step(p, by) { self.enter(p, (self.slide as i32 + by) as usize); }
+    }
+
+    // ---- time: the layers' timelines, click steps and what hangs on them ---------------------------------
+
+    fn start_layer(&mut self, id: &str, from: f64) {
+        self.clock.insert(id.to_string(), from);
+        // Triggers at a time already past are not run; one at exactly zero runs when the timeline starts.
+        self.reached.insert(id.to_string(), if from == 0.0 { -1.0 } else { from });
+    }
+
+    /// The layer an object is on.
+    fn layer_of(&self, p: &Project, object: &str) -> Option<String> {
+        self.slide(p)?.layers.iter().find(|l| l.objects.iter().any(|o| o.id == object)).map(|l| l.id.clone())
+    }
+
+    /// Moves a layer's timeline to `ms` (an empty target is the layer the trigger sits on). A layer that is not showing is left as it is.
+    fn seek(&mut self, p: &Project, target: &str, owner: &Owner, ms: u32) {
+        let id = if !target.is_empty() { target.to_string() } else {
+            match owner {
+                Owner::Layer(l) => l.clone(),
+                Owner::Object(o) => self.layer_of(p, o).unwrap_or_default(),
+                Owner::Slide => self.slide(p).and_then(|s| s.layers.first()).map(|l| l.id.clone()).unwrap_or_default(),
+            }
+        };
+        if self.clock.contains_key(&id) {
+            self.start_layer(&id, ms as f64);
+            if self.slide(p).and_then(|s| s.layers.first()).is_some_and(|b| b.id == id) { self.ended = false; }
+        } else if self.slide(p).is_some_and(|s| s.layers.iter().flat_map(|l| l.objects.iter()).any(|o| o.id == id)) {
+            self.skip("moves a video or audio to a time");
+        }
+    }
+
+    /// The timeline moves on by `ms`: "timeline reaches" triggers run, and the end of the slide's timeline runs the slide's end
+    /// triggers, or moves on to the next slide when the slide does that by itself.
+    pub fn advance(&mut self, p: &Project, ms: f64) {
+        let Some(slide) = self.slide(p) else { return };
+        let here = slide.id.clone();
+        let base = slide.layers.first().map(|l| l.id.clone()).unwrap_or_default();
+        let total = slide.layers.first().and_then(|l| l.duration_ms).unwrap_or(0) as f64;
+        let auto = slide.auto_advance;
+        let order: Vec<String> = std::iter::once(base.clone()).chain(self.layers.iter().cloned()).collect();
+        for id in order {
+            if self.slide(p).map(|s| s.id.as_str()) != Some(here.as_str()) { return; }   // a trigger moved on to another slide
+            let Some(now) = self.clock.get(&id).copied() else { continue };
+            let (from, to) = (self.reached.get(&id).copied().unwrap_or(-1.0), now + ms);
+            self.clock.insert(id.clone(), to);
+            self.reached.insert(id.clone(), to);
+            let is_base = id == base;
+            let due: Vec<Trigger> = self.slide(p).map(|s| s.triggers.iter().filter(|t| {
+                matches!(&t.event, Event::TimelineReaches(at) if { let at = *at as f64; at > from && at <= to })
+                    && if is_base { matches!(t.owner, Owner::Slide) } else { matches!(&t.owner, Owner::Layer(l) if *l == id) }
+            }).cloned().collect()).unwrap_or_default();
+            let mut due = due;
+            due.sort_by_key(|t| if let Event::TimelineReaches(at) = t.event { at } else { 0 });
+            for t in due {
+                if self.slide(p).map(|s| s.id.as_str()) != Some(here.as_str()) { return; }
+                if self.holds(&t) { self.run_one(p, &t); }
+            }
+            if is_base && total > 0.0 && !self.ended && self.clock.get(&id).copied().unwrap_or(0.0) >= total && self.slide(p).map(|s| s.id.as_str()) == Some(here.as_str()) {
+                self.ended = true;
+                let ran = self.run_where(p, |t| matches!(t.event, Event::SlideEnd));
+                if !ran && auto && self.pending_steps(p) == 0 { self.step(p, 1); }
+            }
+        }
+    }
+
+    /// The base layer's click numbers, in order.
+    fn step_order(&self, p: &Project) -> Vec<u32> {
+        let mut v: Vec<u32> = self.slide(p).and_then(|s| s.layers.first()).into_iter().flat_map(|l| l.objects.iter())
+            .flat_map(|o| [o.click_steps.entrance, o.click_steps.emphasis, o.click_steps.motion, o.click_steps.exit]).filter(|n| *n > 0).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// How many clicks are still waited for before the slide has shown everything.
+    pub fn pending_steps(&self, p: &Project) -> usize { self.step_order(p).len().saturating_sub(self.steps_done as usize) }
+
+    /// A click on the slide (or Space, the right arrow): plays the effects numbered for the next click. False when none waits.
+    pub fn run_step(&mut self, p: &Project) -> bool {
+        let order = self.step_order(p);
+        let Some(&n) = order.get(self.steps_done as usize) else { return false };
+        self.steps_done += 1;
+        let base = self.slide(p).and_then(|s| s.layers.first()).map(|l| l.id.clone()).unwrap_or_default();
+        let now = self.clock.get(&base).copied().unwrap_or(0.0);
+        self.step_times.insert(n, now);
+        let hit: Vec<String> = self.slide(p).and_then(|s| s.layers.first()).into_iter().flat_map(|l| l.objects.iter())
+            .filter(|o| o.click_steps.emphasis == n || o.click_steps.motion == n).map(|o| o.id.clone()).collect();
+        for o in hit { self.replayed.insert(o, now); }
+        true
+    }
+
+    /// Whether an object is on the screen as far as its place on the timeline goes: it has come, and it has not gone.
+    pub fn on_timeline(&self, p: &Project, o: &Object) -> bool {
+        let Some(slide) = self.slide(p) else { return true };
+        let Some(layer) = slide.layers.iter().find(|l| l.objects.iter().any(|x| x.id == o.id)) else { return true };
+        let now = self.clock.get(&layer.id).copied().unwrap_or(0.0);
+        let base = slide.layers.first().is_some_and(|b| b.id == layer.id);
+        let total = layer.duration_ms.unwrap_or(0) as f64;
+        let (start, dur) = o.timing.map_or((0.0, None), |t| (t.start_ms as f64, t.dur_ms.map(|d| d as f64)));
+        let mut end = dur.map(|d| start + d);
+        if end.is_none() && o.exit.is_some() && total > 0.0 { end = Some(total); }
+        // An effect that waits for a click only exists on the base layer.
+        let by_click_in = base && o.click_steps.entrance > 0;
+        let by_click_out = base && o.click_steps.exit > 0;
+        if by_click_in { if self.steps_done < o.click_steps.entrance { return false; } }
+        else if now < start { return false; }
+        if by_click_out {
+            if self.steps_done >= o.click_steps.exit {
+                let at = self.step_times.get(&o.click_steps.exit).copied().unwrap_or(0.0);
+                let after = o.exit.map_or(0.0, |e| (e.delay_ms + e.duration_ms) as f64);
+                if now >= at + after { return false; }
+            }
+        } else if let Some(e) = end { if now >= e { return false; } }
+        true
+    }
+
+    /// How an object looks now: where its entrance, its exit, its emphasis and its motion path have got to.
+    pub fn look(&self, p: &Project, o: &Object) -> Look {
+        let mut look = Look::default();
+        let Some(slide) = self.slide(p) else { return look };
+        let Some(layer) = slide.layers.iter().find(|l| l.objects.iter().any(|x| x.id == o.id)) else { return look };
+        let now = self.clock.get(&layer.id).copied().unwrap_or(0.0);
+        let base = slide.layers.first().is_some_and(|b| b.id == layer.id);
+        let total = layer.duration_ms.unwrap_or(0) as f64;
+        let (start, dur) = o.timing.map_or((0.0, None), |t| (t.start_ms as f64, t.dur_ms.map(|d| d as f64)));
+        let mut end = dur.map(|d| start + d);
+        if end.is_none() && o.exit.is_some() && total > 0.0 { end = Some(total); }
+        let click = |n: u32| -> Option<f64> { if base && n > 0 { Some(self.step_times.get(&n).copied().unwrap_or(f64::INFINITY)) } else { None } };
+        // When it came in: its click, or its start on the timeline.
+        let appear = click(o.click_steps.entrance).unwrap_or(start);
+        if let Some(en) = o.entrance {
+            let e = now - appear - en.delay_ms as f64;
+            let q = if en.duration_ms == 0 { 1.0 } else { unit(e / en.duration_ms as f64) };
+            let linear = matches!(en.kind, EffectKind::SpinQuarter | EffectKind::SpinHalf | EffectKind::SpinFull | EffectKind::Wheel | EffectKind::SplitVerticalOut | EffectKind::SplitVerticalIn | EffectKind::SplitHorizontalOut | EffectKind::SplitHorizontalIn);
+            look.then(effect(en.kind, if linear { q } else { ease_out(q) }));
+        }
+        if let Some(ex) = o.exit {
+            let from = match click(o.click_steps.exit) { Some(at) => at + ex.delay_ms as f64, None => end.map_or(f64::INFINITY, |e| e - ex.duration_ms as f64) };
+            if now >= from {
+                let q = if ex.duration_ms == 0 { 1.0 } else { unit((now - from) / ex.duration_ms as f64) };
+                let linear = matches!(ex.kind, EffectKind::SpinQuarter | EffectKind::SpinHalf | EffectKind::SpinFull | EffectKind::Wheel | EffectKind::SplitVerticalOut | EffectKind::SplitVerticalIn | EffectKind::SplitHorizontalOut | EffectKind::SplitHorizontalIn);
+                look.then(effect(ex.kind, 1.0 - if linear { q } else { ease_in(q) }));
+            }
+        }
+        // Emphasis and motion start with the object (after their own delay), on their click, or now when a trigger plays them again.
+        let begins = |delay: u32, n: u32| -> f64 {
+            if let Some(at) = self.replayed.get(&o.id) { return *at; }
+            match click(n) { Some(at) => at + delay as f64, None => appear + delay as f64 }
+        };
+        if let Some(em) = o.emphasis {
+            let e = now - begins(em.delay_ms, o.click_steps.emphasis);
+            if e >= 0.0 && em.duration_ms > 0 {
+                let cycles = e / em.duration_ms as f64;
+                let done = em.repeat > 0 && cycles >= em.repeat as f64;
+                let f = if done { 1.0 } else { ease_in_out(cycles.fract() as f32) };
+                let mut l = Look::default();
+                match em.kind {
+                    EmphasisKind::Pulse => l.scale = along(&[1.0, 1.12, 1.0], f),
+                    EmphasisKind::Grow => l.scale = along(&[1.0, 1.3], f),
+                    EmphasisKind::Shake => l.dx = along(&[0.0, -14.0, 14.0, -14.0, 14.0, 0.0], f),
+                    EmphasisKind::Flash => l.alpha = along(&[1.0, 0.15, 1.0], f),
+                    EmphasisKind::Bounce => l.dy = along(&[0.0, -40.0, 0.0], f),
+                    EmphasisKind::Spin => l.rotate = 360.0 * f,
+                    EmphasisKind::Swing => l.rotate = along(&[0.0, -14.0, 14.0, 0.0], f),
+                }
+                // Only the one that stays (Grow) holds its last frame; the rest go back to rest.
+                if !(done && em.kind != EmphasisKind::Grow) { look.then(l); }
+            }
+        }
+        if let Some(m) = &o.motion {
+            let pts = path_points(m);
+            let e = now - begins(m.delay_ms, o.click_steps.motion);
+            if e >= 0.0 && pts.len() >= 2 && m.duration_ms > 0 {
+                let mut cum = vec![0.0f32];
+                for w in pts.windows(2) { cum.push(cum.last().unwrap() + ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()); }
+                let total_len = *cum.last().unwrap();
+                if total_len > 0.0 {
+                    let at = ease_in_out(unit(e / m.duration_ms as f64)) * total_len;
+                    let i = cum.iter().rposition(|c| *c <= at).unwrap_or(0).min(pts.len() - 2);
+                    let seg = (cum[i + 1] - cum[i]).max(1e-6);
+                    let k = ((at - cum[i]) / seg).clamp(0.0, 1.0);
+                    look.then(Look { dx: pts[i].0 + (pts[i + 1].0 - pts[i].0) * k, dy: pts[i].1 + (pts[i + 1].1 - pts[i].1) * k, ..Look::default() });
+                }
+            }
+        }
+        // A clip that shows all of it is no clip.
+        if look.clip.is_some_and(|c| c[0] <= 0.0 && c[1] <= 0.0 && c[2] >= 1.0 && c[3] >= 1.0) { look.clip = None; }
+        look
+    }
+
+    /// Whether anything is still going to change by itself: a timeline running toward its end, or an object whose turn has not come.
+    pub fn busy(&self, p: &Project) -> bool {
+        let Some(slide) = self.slide(p) else { return false };
+        for l in slide.layers.iter().filter(|l| self.clock.contains_key(&l.id)) {
+            let now = self.clock.get(&l.id).copied().unwrap_or(0.0);
+            if l.duration_ms.is_some_and(|d| (d as f64) > now) { return true; }
+            for o in &l.objects {
+                let start = o.timing.map_or(0.0, |t| t.start_ms as f64);
+                let end = o.timing.and_then(|t| t.dur_ms.map(|d| (t.start_ms + d) as f64)).unwrap_or(0.0);
+                let fx = o.entrance.map_or(0.0, |e| (e.delay_ms + e.duration_ms) as f64).max(o.exit.map_or(0.0, |e| (e.delay_ms + e.duration_ms) as f64)).max(o.emphasis.map_or(0.0, |e| (e.delay_ms + e.duration_ms) as f64)).max(o.motion.as_ref().map_or(0.0, |m| (m.delay_ms + m.duration_ms) as f64));
+                if now < start.max(end) + fx { return true; }
+                if o.emphasis.is_some_and(|e| e.repeat == 0) { return true; }
+            }
+            for t in &slide.triggers { if matches!(&t.event, Event::TimelineReaches(at) if (*at as f64) > now) { return true; } }
+        }
+        false
     }
 
     // ---- what the lesson does ------------------------------------------------------------------------------
@@ -238,8 +557,9 @@ impl Run {
         let Some(slide) = self.slide(p) else { return };
         let Some(l) = slide.layers.iter().skip(1).find(|l| l.id == id) else { return };
         if self.layers.iter().any(|x| x == id) { return; }
-        if l.hide_others { let gone: Vec<String> = std::mem::take(&mut self.layers); for g in gone { self.reset_layer(p, &g); } }
+        if l.hide_others { let gone: Vec<String> = std::mem::take(&mut self.layers); for g in gone { self.clock.remove(&g); self.reached.remove(&g); self.reset_layer(p, &g); } }
         self.layers.push(id.to_string());
+        self.start_layer(id, 0.0);
         let id = id.to_string();
         self.run_where(p, |t| matches!(t.event, Event::LayerStart) && matches!(&t.owner, Owner::Layer(l) if *l == id));
     }
@@ -247,6 +567,8 @@ impl Run {
     fn hide_layer(&mut self, p: &Project, id: &str) {
         if !self.layers.iter().any(|x| x == id) { return; }
         self.layers.retain(|x| x != id);
+        self.clock.remove(id);
+        self.reached.remove(id);
         self.reset_layer(p, id);
     }
 
@@ -279,8 +601,8 @@ impl Run {
             Action::PreviousSlide => self.step(p, -1),
             Action::RestartCourse => { *self = Run::start(p, 0); }
             Action::RunJavaScript(_) => self.skip("runs JavaScript"),
-            Action::SeekTimeline { .. } => self.skip("moves a timeline or a video to a time"),
-            Action::PlayAnimation(_) => self.skip("plays an animation"),
+            Action::SeekTimeline { target, ms } => self.seek(p, target, &t.owner, *ms),
+            Action::PlayAnimation(o) => { if let Some(l) = self.layer_of(p, o) { let now = self.clock.get(&l).copied().unwrap_or(0.0); self.replayed.insert(o.clone(), now); } }
             Action::PlayMedia(_) | Action::PauseMedia(_) | Action::StopMedia(_) => self.skip("plays or stops a video or audio"),
             Action::CompleteCourse => self.skip("completes the course in an LMS"),
             Action::ExitCourse => self.skip("exits the course"),
@@ -318,7 +640,7 @@ impl Run {
 
     /// Whether an object is drawn: not hidden (by its own setting or a trigger) and not under a layer that hides it.
     pub fn is_visible(&self, p: &Project, o: &Object) -> bool {
-        self.visible.get(&o.id).copied().unwrap_or(!o.hidden)
+        self.visible.get(&o.id).copied().unwrap_or(!o.hidden) && self.on_timeline(p, o)
     }
 }
 
@@ -556,5 +878,199 @@ mod tests {
         r.click(&p, "b");
         assert_eq!(r.states.get("b").map(String::as_str), Some("Visited"));
         assert_eq!(r.vars["score"], Value::Num(1.0), "pressing b, which is grouped with c, ran c's click");
+    }
+
+    fn timed(o: &mut Object, start: u32, dur: Option<u32>) { o.timing = Some(Timing { start_ms: start, dur_ms: dur }); }
+
+    #[test]
+    fn an_object_is_on_the_screen_only_between_its_start_and_its_end_on_the_timeline() {
+        let mut p = lesson();
+        timed(&mut p.slides[0].layers[0].objects[0], 1000, Some(2000));
+        p.slides[0].layers[0].objects[1].exit = Some(Entrance { kind: EffectKind::Fade, delay_ms: 0, duration_ms: 200 });
+        p.slides[0].layers[0].duration_ms = Some(5000);
+        let mut r = Run::start(&p, 0);
+        let (a, b) = (p.slides[0].layers[0].objects[0].clone(), p.slides[0].layers[0].objects[1].clone());
+        assert!(!r.is_visible(&p, &a) && r.is_visible(&p, &b), "a has not come yet; b starts at once");
+        r.advance(&p, 1000.0);
+        assert!(r.is_visible(&p, &a));
+        r.advance(&p, 2000.0);
+        assert!(!r.is_visible(&p, &a), "its time is up");
+        assert!(r.is_visible(&p, &b), "b has an exit effect and no end of its own, so it stays until the timeline ends");
+        r.advance(&p, 2000.0);
+        assert!(!r.is_visible(&p, &b));
+        // Arriving at the slide again starts the timeline over.
+        r.enter(&p, 0);
+        assert!(!r.is_visible(&p, &a) && r.clock.values().all(|t| *t == 0.0));
+    }
+
+    #[test]
+    fn timeline_reaches_triggers_run_once_when_their_time_comes_and_layers_have_their_own_clocks() {
+        let mut p = lesson();
+        p.slides[0].triggers = vec![
+            trig("zero", Owner::Slide, Event::TimelineReaches(0), Action::AdjustVariable { variable: "score".into(), op: AdjustOp::Add, value: Value::Num(1.0) }),
+            trig("two", Owner::Slide, Event::TimelineReaches(2000), Action::AdjustVariable { variable: "score".into(), op: AdjustOp::Add, value: Value::Num(10.0) }),
+            trig("lay", Owner::Layer("pop".into()), Event::TimelineReaches(500), Action::AdjustVariable { variable: "score".into(), op: AdjustOp::Add, value: Value::Num(100.0) }),
+        ];
+        let mut r = Run::start(&p, 0);
+        r.advance(&p, 16.0);
+        assert_eq!(r.vars["score"], Value::Num(1.0), "a trigger at zero runs when the timeline starts");
+        r.advance(&p, 1900.0);
+        assert_eq!(r.vars["score"], Value::Num(1.0));
+        r.advance(&p, 100.0);
+        assert_eq!(r.vars["score"], Value::Num(11.0));
+        r.advance(&p, 5000.0);
+        assert_eq!(r.vars["score"], Value::Num(11.0), "once only");
+        // The layer's trigger counts from when the layer was shown, not from the slide's start.
+        r.layers.push("pop".into());
+        r.clock.insert("pop".into(), 0.0);
+        r.advance(&p, 400.0);
+        assert_eq!(r.vars["score"], Value::Num(11.0));
+        r.advance(&p, 200.0);
+        assert_eq!(r.vars["score"], Value::Num(111.0));
+    }
+
+    #[test]
+    fn the_end_of_the_timeline_runs_the_end_triggers_or_moves_on_by_itself() {
+        let mut p = lesson();
+        p.slides[0].layers[0].duration_ms = Some(2000);
+        p.slides[0].auto_advance = true;
+        let mut r = Run::start(&p, 0);
+        r.advance(&p, 1999.0);
+        assert_eq!(r.slide, 0);
+        r.advance(&p, 2.0);
+        assert_eq!(r.slide, 1, "nothing handled the end, and the slide moves on by itself");
+        // A trigger that handles the end keeps it from moving on.
+        p.slides[0].triggers = vec![trig("e", Owner::Slide, Event::SlideEnd, Action::SetVariable { variable: "done".into(), value: Value::Bool(true) })];
+        let mut r = Run::start(&p, 0);
+        r.advance(&p, 3000.0);
+        assert_eq!((r.slide, r.vars["done"].clone()), (0, Value::Bool(true)));
+        r.advance(&p, 3000.0);
+        assert_eq!(r.vars["done"], Value::Bool(true));
+        // No end time, no end.
+        p.slides[0].layers[0].duration_ms = None;
+        let mut r = Run::start(&p, 0);
+        r.advance(&p, 60000.0);
+        assert_eq!(r.slide, 0);
+    }
+
+    #[test]
+    fn seeking_moves_a_layers_timeline_and_triggers_before_that_time_do_not_run() {
+        let mut p = lesson();
+        timed(&mut p.slides[0].layers[0].objects[0], 3000, None);
+        p.slides[0].triggers = vec![
+            trig("go", Owner::Object("c".into()), Event::Click, Action::SeekTimeline { target: String::new(), ms: 3500 }),
+            trig("early", Owner::Slide, Event::TimelineReaches(1000), Action::AdjustVariable { variable: "score".into(), op: AdjustOp::Add, value: Value::Num(1.0) }),
+            trig("late", Owner::Slide, Event::TimelineReaches(5000), Action::AdjustVariable { variable: "score".into(), op: AdjustOp::Add, value: Value::Num(10.0) }),
+        ];
+        let mut r = Run::start(&p, 0);
+        let a = p.slides[0].layers[0].objects[0].clone();
+        assert!(!r.is_visible(&p, &a));
+        r.click(&p, "c");
+        assert!(r.is_visible(&p, &a), "the timeline is at 3.5 s, past a's start");
+        r.advance(&p, 100.0);
+        assert_eq!(r.vars["score"], Value::Num(0.0), "the trigger at 1 s was passed over");
+        r.advance(&p, 1500.0);
+        assert_eq!(r.vars["score"], Value::Num(10.0), "the one at 5 s still comes");
+    }
+
+    #[test]
+    fn click_steps_wait_for_clicks_and_the_next_button_plays_a_waiting_step_first() {
+        let mut p = lesson();
+        p.slides[0].layers[0].objects[0].click_steps.entrance = 1;
+        p.slides[0].layers[0].objects[1].click_steps.exit = 2;
+        p.slides[0].layers[0].objects[1].exit = Some(Entrance { kind: EffectKind::Fade, delay_ms: 0, duration_ms: 400 });
+        let (a, b) = (p.slides[0].layers[0].objects[0].clone(), p.slides[0].layers[0].objects[1].clone());
+        let mut r = Run::start(&p, 0);
+        assert_eq!(r.pending_steps(&p), 2);
+        assert!(!r.is_visible(&p, &a) && r.is_visible(&p, &b));
+        assert!(r.run_step(&p));
+        assert!(r.is_visible(&p, &a) && r.is_visible(&p, &b));
+        // Next plays the second step instead of moving to the next slide.
+        assert!(r.next_button(&p) && r.slide == 0 && r.pending_steps(&p) == 0);
+        assert!(r.is_visible(&p, &b), "its exit is still playing");
+        r.advance(&p, 500.0);
+        assert!(!r.is_visible(&p, &b), "and then it is gone");
+        assert!(!r.run_step(&p));
+        r.next_button(&p);
+        assert_eq!(r.slide, 1, "with no step waiting, Next moves on");
+    }
+
+    #[test]
+    fn play_animation_marks_the_object_to_play_again_from_now() {
+        let mut p = lesson();
+        p.slides[0].triggers = vec![trig("pa", Owner::Object("c".into()), Event::Click, Action::PlayAnimation("b".into()))];
+        let mut r = Run::start(&p, 0);
+        r.advance(&p, 700.0);
+        r.click(&p, "c");
+        assert_eq!(r.replayed.get("b"), Some(&700.0));
+        assert!(r.take_left_out().is_empty());
+    }
+
+    fn near(a: f32, b: f32) -> bool { (a - b).abs() < 0.02 }
+
+    #[test]
+    fn an_entrance_and_an_exit_fade_and_slide_an_object_as_the_player_does() {
+        let mut p = lesson();
+        { let o = &mut p.slides[0].layers[0].objects[0]; o.entrance = Some(Entrance { kind: EffectKind::SlideLeft, delay_ms: 100, duration_ms: 1000 }); o.exit = Some(Entrance { kind: EffectKind::Fade, delay_ms: 0, duration_ms: 500 }); timed(o, 0, Some(3000)); }
+        let o = p.slides[0].layers[0].objects[0].clone();
+        let mut r = Run::start(&p, 0);
+        let l = r.look(&p, &o);
+        assert!(near(l.alpha, 0.0) && near(l.dx, -80.0), "before its delay it is at the first frame: {l:?}");
+        r.advance(&p, 1100.0);
+        let l = r.look(&p, &o);
+        assert!(near(l.alpha, 1.0) && near(l.dx, 0.0) && l.clip.is_none(), "{l:?}");
+        r.advance(&p, 1000.0);
+        assert!(r.look(&p, &o).is_plain(), "settled in the middle of its time");
+        r.advance(&p, 750.0);   // 2850: 250 ms into a 500 ms exit, ending at 3000
+        let l = r.look(&p, &o);
+        assert!(l.alpha > 0.0 && l.alpha < 1.0, "half way out: {l:?}");
+    }
+
+    #[test]
+    fn a_click_entrance_waits_at_nothing_until_its_click_and_a_wipe_clips() {
+        let mut p = lesson();
+        { let o = &mut p.slides[0].layers[0].objects[0]; o.entrance = Some(Entrance { kind: EffectKind::Wipe, delay_ms: 0, duration_ms: 1000 }); o.click_steps.entrance = 1; }
+        let o = p.slides[0].layers[0].objects[0].clone();
+        let mut r = Run::start(&p, 0);
+        assert!(!r.is_visible(&p, &o), "not on the screen before its click");
+        r.run_step(&p);
+        r.advance(&p, 500.0);
+        let l = r.look(&p, &o);
+        assert!(r.is_visible(&p, &o) && l.clip.is_some_and(|c| c[2] > 0.5 && c[2] < 1.0), "wiping in from the left: {l:?}");
+        r.advance(&p, 600.0);
+        assert!(r.look(&p, &o).is_plain());
+    }
+
+    #[test]
+    fn emphasis_repeats_and_ends_and_only_grow_stays_and_a_trigger_plays_it_again() {
+        let mut p = lesson();
+        { let o = &mut p.slides[0].layers[0].objects[0]; o.emphasis = Some(Emphasis { kind: EmphasisKind::Pulse, delay_ms: 0, duration_ms: 1000, repeat: 2 }); }
+        { let o = &mut p.slides[0].layers[0].objects[1]; o.emphasis = Some(Emphasis { kind: EmphasisKind::Grow, delay_ms: 0, duration_ms: 1000, repeat: 1 }); }
+        let (a, b) = (p.slides[0].layers[0].objects[0].clone(), p.slides[0].layers[0].objects[1].clone());
+        let mut r = Run::start(&p, 0);
+        r.advance(&p, 500.0);
+        assert!(r.look(&p, &a).scale > 1.05, "swelling at the middle of the first pulse");
+        r.advance(&p, 1500.0);   // 2000: both pulses done
+        assert!(r.look(&p, &a).is_plain(), "a finished pulse is back to rest");
+        assert!(near(r.look(&p, &b).scale, 1.3), "a finished grow stays larger");
+        // A trigger plays it again from now.
+        p.slides[0].triggers = vec![trig("t", Owner::Slide, Event::TimelineReaches(2100), Action::PlayAnimation("c".into()))];
+        r.advance(&p, 200.0);
+        assert!(r.look(&p, &b).scale < 1.3, "it starts again from small: {:?}", r.look(&p, &b));
+    }
+
+    #[test]
+    fn a_motion_path_carries_the_object_to_its_last_point_and_leaves_it_there() {
+        let mut p = lesson();
+        p.slides[0].layers[0].objects[0].motion = Some(MotionPath { points: vec![(0.0, 0.0), (100.0, 0.0), (100.0, 200.0)], delay_ms: 0, duration_ms: 1000, smooth: false });
+        let o = p.slides[0].layers[0].objects[0].clone();
+        let mut r = Run::start(&p, 0);
+        assert!(r.look(&p, &o).is_plain());
+        r.advance(&p, 500.0);
+        let l = r.look(&p, &o);
+        assert!(l.dx > 0.0 && l.dx <= 100.0 && near(l.dy, (l.dy).max(0.0)), "on its way: {l:?}");
+        r.advance(&p, 5000.0);
+        let l = r.look(&p, &o);
+        assert!(near(l.dx, 100.0) && near(l.dy, 200.0), "it stays where the path ends: {l:?}");
     }
 }
