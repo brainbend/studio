@@ -286,6 +286,11 @@ select,button{font:inherit;color:#e7e9ee;background:#262b33;border:1px solid #3a
 select:hover,button:hover:not(:disabled){background:#2f3540}
 select:disabled,button:disabled{opacity:.45}
 select:focus-visible,button:focus-visible{outline:2px solid #4c9bff;outline-offset:1px}
+#orient{display:flex;border:1px solid #3a414c;border-radius:6px;overflow:hidden}
+#orient button{display:flex;align-items:center;border:0;border-radius:0;padding:4px 10px}
+#orient button+button{border-left:1px solid #3a414c}
+#orient button[aria-pressed=true]{background:#2f6fd6;color:#fff}
+#orient svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6}
 #size{margin-left:auto;font-variant-numeric:tabular-nums;color:#aab1bd}
 #stage{flex:1;min-height:0;overflow:auto;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}
 #holder{flex:none;position:relative}
@@ -296,7 +301,7 @@ body.full #frame{width:100%;height:100%;border-radius:0;box-shadow:none;transfor
 </style></head><body>
 <div id="bar" role="toolbar" aria-label="Device size">
 <label>Device <select id="dev"><option value="full">Full Window</option><option value="phone">Phone</option><option value="tablet">Tablet</option><option value="laptop">Laptop</option><option value="desktop">Desktop</option></select></label>
-<button id="rot" type="button" title="Swap the width and the height">Rotate</button>
+<div id="orient" role="group" aria-label="Orientation"><button id="port" type="button" aria-label="Portrait" title="Portrait" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="1.6"/></svg></button><button id="land" type="button" aria-label="Landscape" title="Landscape" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="4" width="13" height="8" rx="1.6"/></svg></button></div>
 <label>Zoom <select id="fit"><option value="fit">Fit</option><option value="100">100%</option></select></label>
 <span id="size" aria-live="polite"></span>
 </div>
@@ -305,26 +310,33 @@ body.full #frame{width:100%;height:100%;border-radius:0;box-shadow:none;transfor
 (function(){
 var D=%DEVICES%;
 var q=new URLSearchParams(location.search);
-var st={dev:D[q.get('device')]?q.get('device'):'full',rot:q.get('rot')==='1',fit:q.get('fit')==='100'?'100':'fit'};
 var $=function(i){return document.getElementById(i)};
+// A phone or a tablet starts upright and a laptop or a desktop on its side: which way a device is taller than wide.
+function natural(dev){var d=D[dev];return d[0]>d[1]}
+function dims(dev,land){var d=D[dev],a=Math.max(d[0],d[1]),b=Math.min(d[0],d[1]);return land?[a,b]:[b,a]}
+var dev0=D[q.get('device')]?q.get('device'):'full';
+var st={dev:dev0,land:q.get('o')==='l'?true:q.get('o')==='p'?false:(dev0==='full'?false:natural(dev0)),fit:q.get('fit')==='100'?'100':'fit'};
 function apply(){
   var full=st.dev==='full',f=$('frame'),h=$('holder'),s=$('stage');
   document.body.classList.toggle('full',full);
-  $('dev').value=st.dev;$('fit').value=st.fit;$('rot').disabled=full;$('fit').disabled=full;
+  $('dev').value=st.dev;$('fit').value=st.fit;$('fit').disabled=full;
+  $('port').disabled=full;$('land').disabled=full;
+  $('port').setAttribute('aria-pressed',String(!full&&!st.land));$('land').setAttribute('aria-pressed',String(!full&&st.land));
   if(full){$('size').textContent='';f.style.cssText='';h.style.cssText='';}
   else{
-    var d=D[st.dev],w=st.rot?d[1]:d[0],t=st.rot?d[0]:d[1];
+    var d=dims(st.dev,st.land),w=d[0],t=d[1];
     var k=st.fit==='fit'?Math.min(1,(s.clientWidth-32)/w,(s.clientHeight-32)/t):1;
     if(!(k>0))k=1;
     f.style.width=w+'px';f.style.height=t+'px';f.style.transform='scale('+k+')';
     h.style.width=Math.round(w*k)+'px';h.style.height=Math.round(t*k)+'px';
     $('size').textContent=w+' × '+t+(k<1?'  ·  '+Math.round(k*100)+'%':'');
   }
-  try{history.replaceState(null,'','?device='+st.dev+(st.rot?'&rot=1':'')+(st.fit==='100'?'&fit=100':''))}catch(e){}
+  try{history.replaceState(null,'','?device='+st.dev+(full?'':'&o='+(st.land?'l':'p'))+(st.fit==='100'?'&fit=100':''))}catch(e){}
 }
-$('dev').addEventListener('change',function(){st.dev=this.value;apply()});
+$('dev').addEventListener('change',function(){st.dev=this.value;st.land=st.dev==='full'?false:natural(st.dev);apply()});
 $('fit').addEventListener('change',function(){st.fit=this.value;apply()});
-$('rot').addEventListener('click',function(){st.rot=!st.rot;apply()});
+$('port').addEventListener('click',function(){st.land=false;apply()});
+$('land').addEventListener('click',function(){st.land=true;apply()});
 addEventListener('resize',apply);
 apply();
 })();
@@ -808,7 +820,8 @@ mod tests {
         let page = ureq::get(&format!("{base}/shell.html")).call().unwrap().body_mut().read_to_string().unwrap();
         assert!(page.contains("<iframe id=\"frame\" src=\"index.html\""), "the lesson is the frame");
         for (key, label, (w, h)) in DEVICES { assert!(page.contains(&format!("\"{key}\":[{w},{h}]")) && page.contains(label), "{label}"); }
-        assert!(page.contains("Full Window") && page.contains("Rotate") && page.contains("Zoom") && !page.contains("%DEVICES%"));
+        assert!(page.contains("Full Window") && page.contains("Zoom") && !page.contains("%DEVICES%"));
+        assert!(page.contains("aria-label=\"Portrait\"") && page.contains("aria-label=\"Landscape\"") && page.contains("aria-pressed") && !page.contains("Rotate"), "two buttons that show which way it is, not a Rotate button");
         // The page is the bar and nothing of the lesson: the lesson (with its reload script) is its own page.
         assert!(!page.contains("lesson</body>"));
         s.stop();
@@ -841,7 +854,7 @@ mod tests {
         brainbend_publish_html::export(&p, &dir).unwrap();
         let s = Server::start(&dir).unwrap();
         let profile = std::env::temp_dir().join(format!("bb-preview-pic-profile-{}", std::process::id()));
-        for (name, query, window) in [("full", "device=full", "1100,760"), ("phone", "device=phone", "560,1000"), ("tablet-landscape", "device=tablet&rot=1", "1200,800"), ("desktop-fit", "device=desktop", "1100,760")] {
+        for (name, query, window) in [("full", "device=full", "1100,760"), ("phone", "device=phone", "560,1000"), ("phone-landscape", "device=phone&o=l", "1100,560"), ("tablet", "device=tablet", "760,1000"), ("tablet-landscape", "device=tablet&o=l", "1200,800"), ("laptop", "device=laptop", "1100,760"), ("desktop-fit", "device=desktop", "1100,760"), ("desktop-portrait", "device=desktop&o=p", "1100,760")] {
             let url = format!("{}?{query}", s.url_for("phone").split('?').next().unwrap());
             let file = std::path::Path::new(&out).join(format!("preview-device-{name}.png"));
             let status = std::process::Command::new(&program).args(["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", &format!("--user-data-dir={}", profile.display()), &format!("--window-size={window}"), "--virtual-time-budget=4000", &format!("--screenshot={}", file.display()), &url]).output().unwrap();
