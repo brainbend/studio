@@ -15811,6 +15811,29 @@ mod tests {
     }
 
     #[test]
+    fn the_docked_variables_table_keeps_one_row_for_each_variable_with_long_names_and_used_ones() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.file_view = false;
+        a.scene_view = true;
+        let mut vars = sample_variables();
+        vars.push(var("v5", "A_very_long_variable_name_that_will_not_fit_in_the_column", Value::Text("and a long starting value too, to see it clip".into())));
+        a.project.as_mut().unwrap().variables.extend(vars);
+        a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::SetVariable { variable: "v1".into(), value: Value::Num(1.0) } });
+        let mut h = harness(a);
+        h.run_steps(3);
+        h.state_mut().variables_open = true;
+        h.run_steps(3);
+        h.get_by_label("Dock").click();
+        h.run_steps(5);
+        assert_eq!(h.state().docked, vec![Tool::Variables]);
+        // Docked, every variable is still one row with its own delete button, and the long name and value are cut short instead of pushing the row wider.
+        for name in ["Score", "Passed", "Learner Name", "Attempts"] { assert!(h.query_by_label(name).is_some(), "{name} is listed"); }
+        assert_eq!(h.query_all_by_label("Delete variable and the triggers that use it").count(), 5);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("variables-docked.png")).unwrap(); }
+    }
+
+    #[test]
     fn tools_float_and_can_be_docked_as_tabs_of_the_side_panel() {
         use egui_kittest::kittest::Queryable;
         let mut a = app();
