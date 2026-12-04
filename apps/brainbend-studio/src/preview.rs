@@ -183,19 +183,24 @@ pub fn open_window(url: &str, size: (u32, u32), profile: &Path) -> String {
 
 fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
 
-/// The page reloads when the number the server gives it changes.
-const RELOAD: &str = "<script>(function(){var v=null;function t(){fetch('__version',{cache:'no-store'}).then(function(r){return r.text()}).then(function(x){if(v===null)v=x;else if(x!==v)location.reload()}).catch(function(){}).then(function(){setTimeout(t,600)})}t()})()</script>";
+/// The page, as it starts: it remembers where it was before a reload (the slide of a slide lesson, how far down a web lesson is) and goes back.
+const HEAD: &str = "<script>(function(){try{var k='bb-preview-place',s=sessionStorage.getItem(k);if(s){var p=JSON.parse(s);sessionStorage.removeItem(k);if(typeof p.slide==='number')window.__bbPreviewSlide=p.slide;if(typeof p.y==='number'&&p.y>0)addEventListener('load',function(){setTimeout(function(){scrollTo(0,p.y)},60)})}}catch(e){}})()</script>";
+
+/// The page reloads when the number the server gives it changes, saving its place first.
+const RELOAD: &str = "<script>(function(){var v=null;function save(){try{var el=document.getElementById('stage'),n=el&&el.dataset?parseInt(el.dataset.slide,10):NaN;sessionStorage.setItem('bb-preview-place',JSON.stringify({slide:isNaN(n)?null:n,y:window.scrollY||0}))}catch(e){}}function t(){fetch('__version',{cache:'no-store'}).then(function(r){return r.text()}).then(function(x){if(v===null)v=x;else if(x!==v){save();location.reload()}}).catch(function(){}).then(function(){setTimeout(t,600)})}t()})()</script>";
 
 /// How long since the page last asked, before the window is taken to be closed.
 const ALIVE_MS: u64 = 3000;
 
 pub struct Server {
     server: Arc<tiny_http::Server>,
-    dir: PathBuf,
+    dir: Arc<Mutex<PathBuf>>,
     pub token: String,
     pub port: u16,
     version: Arc<AtomicU64>,
     seen: Arc<AtomicU64>,
+    /// How many times the lesson's page has been asked for (a reload is one more).
+    loads: Arc<AtomicU64>,
 }
 
 fn mime(path: &Path) -> &'static str {
@@ -284,15 +289,16 @@ impl Server {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| std::io::Error::other(e.to_string()))?);
         let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
         let token = format!("{:016x}{:016x}", now_ms().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ std::process::id() as u64, (&server as *const _ as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ now_ms());
-        let (version, seen) = (Arc::new(AtomicU64::new(1)), Arc::new(AtomicU64::new(0)));
-        let (srv, d, t, v, s) = (server.clone(), dir.to_path_buf(), token.clone(), version.clone(), seen.clone());
+        let (version, seen, loads) = (Arc::new(AtomicU64::new(1)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let dir = Arc::new(Mutex::new(dir.to_path_buf()));
+        let (srv, d, t, v, s, l) = (server.clone(), dir.clone(), token.clone(), version.clone(), seen.clone(), loads.clone());
         std::thread::spawn(move || {
             for rq in srv.incoming_requests() {
-                let (d, t, v, s) = (d.clone(), t.clone(), v.clone(), s.clone());
-                std::thread::spawn(move || handle(rq, &d, &t, &v, &s));
+                let (d, t, v, s, l) = (d.clone(), t.clone(), v.clone(), s.clone(), l.clone());
+                std::thread::spawn(move || { let now = d.lock().unwrap_or_else(|e| e.into_inner()).clone(); handle(rq, &now, &t, &v, &s, &l) });
             }
         });
-        Ok(Server { server, dir: dir.to_path_buf(), token, port, version, seen })
+        Ok(Server { server, dir, token, port, version, seen, loads })
     }
 
     pub fn url(&self) -> String { format!("http://127.0.0.1:{}/{}/index.html", self.port, self.token) }
@@ -303,12 +309,18 @@ impl Server {
     /// Whether a page of this server has asked in the last moments, so a window is open.
     pub fn window_open(&self) -> bool { now_ms().saturating_sub(self.seen.load(Ordering::SeqCst)) < ALIVE_MS }
 
-    pub fn dir(&self) -> &Path { &self.dir }
+    /// The folder being served now.
+    pub fn dir(&self) -> PathBuf { self.dir.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+    /// Serves a new folder from now on (a lesson written whole beside the old one, so a page never reads half of each).
+    pub fn serve(&self, dir: &Path) { *self.dir.lock().unwrap_or_else(|e| e.into_inner()) = dir.to_path_buf(); }
 
     pub fn stop(&self) { self.server.unblock(); }
+
+    pub fn page_loads(&self) -> u64 { self.loads.load(Ordering::SeqCst) }
 }
 
-fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, seen: &AtomicU64) {
+fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, seen: &AtomicU64, loads: &AtomicU64) {
     let url = rq.url().to_string();
     let prefix = format!("/{token}/");
     let Some(rest) = url.strip_prefix(&prefix) else { return respond(rq, 404, vec![], b"Not found".to_vec()) };
@@ -326,8 +338,10 @@ fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, 
     let kind = mime(&file);
     // The lesson's own page gets the small script that reloads it; nothing else is touched.
     if file.file_name().is_some_and(|n| n == "index.html") && file.parent().and_then(|p| p.canonicalize().ok()) == dir.canonicalize().ok() {
+        loads.fetch_add(1, Ordering::SeqCst);
         let mut html = String::from_utf8_lossy(&bytes).into_owned();
         match html.rfind("</body>") { Some(i) => html.insert_str(i, RELOAD), None => html.push_str(RELOAD) }
+        match html.find("<head>") { Some(i) => html.insert_str(i + 6, HEAD), None => html.insert_str(0, HEAD) }
         return respond(rq, 200, vec![no_store, ("Content-Type", kind.into())], html.into_bytes());
     }
     let range = rq.headers().iter().find(|h| h.field.equiv("Range")).and_then(|h| parse_range(h.value.as_str(), bytes.len() as u64));
@@ -343,16 +357,35 @@ fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, 
 // ---- previewing --------------------------------------------------------------------------------------------------
 
 static CURRENT: Mutex<Option<Server>> = Mutex::new(None);
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A new, empty folder to write a lesson into. The few before it are kept (a page may still be reading one); the older ones are removed.
+pub fn next_dir() -> PathBuf {
+    let root = std::env::temp_dir().join(format!("brainbend-preview-{}", std::process::id()));
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    if n >= 3 { let _ = std::fs::remove_dir_all(root.join(format!("{}", n - 3))); }
+    let dir = root.join(format!("{n}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Whether a preview window is open: a page of it has asked the server for updates lately.
+pub fn window_open() -> bool { CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.window_open()) }
+
+/// Puts the lesson now in `dir` in front of the window that is open. False when no window is.
+pub fn update(dir: &Path) -> bool {
+    let cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+    match cur.as_ref() {
+        Some(s) if s.window_open() => { s.serve(dir); s.changed(); true }
+        _ => false,
+    }
+}
 
 /// Shows the lesson now in `dir`: updates the window that is open, or opens a new one. Says what it did.
 pub fn show(dir: &Path, size: (u32, u32)) -> String {
+    if update(dir) { return "Preview updated".into(); }
     let mut cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(s) = cur.as_ref() {
-        if s.dir() == dir && s.window_open() {
-            s.changed();
-            return "Preview updated".into();
-        }
-    }
     // A window to open: a server of its own, so that what the page saved last time (its place, its answers) is not there.
     if let Some(old) = cur.take() { old.stop(); }
     let server = match Server::start(dir) {
@@ -487,12 +520,54 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(500));
         }
         assert!(opened, "the page never asked the server for its version: {said}");
-        // Previewing again with the window open only updates it.
-        assert_eq!(show(&dir, (1280, 760)), "Preview updated");
+        // Previewing again with the window open only updates it, and the page loads again (a reload).
+        let loads = || CURRENT.lock().unwrap().as_ref().map(|s| s.page_loads()).unwrap_or(0);
+        let before = loads();
+        let mut p2 = p.clone();
+        p2.name = "Preview check, edited".into();
+        let dir2 = next_dir();
+        brainbend_publish_html::export(&p2, &dir2).unwrap();
+        assert_eq!(show(&dir2, (1280, 760)), "Preview updated");
+        let mut reloaded = false;
+        for _ in 0..40 { if loads() > before { reloaded = true; break; } std::thread::sleep(std::time::Duration::from_millis(250)); }
+        assert!(reloaded, "the open window did not reload after the update");
         // Held open for a moment when asked, so the window can be looked at.
         if std::env::var_os("BRAINBEND_HOLD_PREVIEW").is_some() { std::thread::sleep(std::time::Duration::from_secs(8)); }
         if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
         let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn serving_a_new_folder_changes_what_is_shown_and_the_page_keeps_its_place_across_the_reload() {
+        let root = std::env::temp_dir().join(format!("bb-preview-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (a, b) = (root.join("a"), root.join("b"));
+        for (d, t) in [(&a, "first"), (&b, "second")] { std::fs::create_dir_all(d).unwrap(); std::fs::write(d.join("index.html"), format!("<html><head></head><body>{t}</body></html>")).unwrap(); }
+        let s = Server::start(&a).unwrap();
+        let page = || ureq::get(&s.url()).call().unwrap().body_mut().read_to_string().unwrap();
+        let first = page();
+        assert!(first.contains("first") && !first.contains("second"));
+        // The head script comes first (it sets where the player starts) and the reload script last (it saves the place).
+        assert!(first.find("bb-preview-place").unwrap() < first.find("first").unwrap());
+        assert!(first.contains("dataset.slide") && first.contains("sessionStorage.setItem"));
+        s.serve(&b);
+        s.changed();
+        assert!(page().contains("second"));
+        assert_eq!(s.dir(), b);
+        s.stop();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn each_new_folder_is_empty_and_only_the_last_few_are_kept() {
+        let first = next_dir();
+        std::fs::write(first.join("old.txt"), "x").unwrap();
+        let mut last = first.clone();
+        for _ in 0..4 { last = next_dir(); }
+        assert!(std::fs::read_dir(&last).unwrap().next().is_none(), "a new folder is empty");
+        assert!(!first.exists(), "an old one is removed");
+        assert!(last.exists());
+        let _ = std::fs::remove_dir_all(last.parent().unwrap());
     }
 }

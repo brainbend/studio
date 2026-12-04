@@ -2288,6 +2288,17 @@ impl Project {
         serde_json::to_vec_pretty(self)
     }
 
+    /// A number that changes when anything in the project does (its slides, settings, or which files it holds and how big they are),
+    /// cheap enough to ask a few times a second: the bytes of the files themselves are not read.
+    pub fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let json = { let _leave_out = LeaveOutBytes::new(); serde_json::to_vec(self).unwrap_or_default() };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        json.hash(&mut h);
+        for (k, a) in &self.assets { k.hash(&mut h); a.bytes.len().hash(&mut h); }
+        h.finish()
+    }
+
     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
         let p: Project = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         if p.format != FORMAT_ID && !LEGACY_FORMAT_IDS.contains(&p.format.as_str()) {
@@ -2441,6 +2452,23 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_fingerprint_moves_with_any_change_and_ignores_the_bytes_of_files_but_not_their_size() {
+        let mut p = super::Project::new("t");
+        let first = p.fingerprint();
+        assert_eq!(first, p.fingerprint(), "the same project, the same number");
+        p.name = "Other".into();
+        assert_ne!(first, p.fingerprint(), "a change to the project");
+        let before = p.fingerprint();
+        p.assets.insert("a".into(), super::Asset { name: "a.png".into(), mime: "image/png".into(), bytes: vec![1, 2, 3], file: None });
+        let with_file = p.fingerprint();
+        assert_ne!(before, with_file, "a file was added");
+        p.assets.get_mut("a").unwrap().bytes = vec![9, 9, 9];
+        assert_eq!(with_file, p.fingerprint(), "the bytes themselves are not read");
+        p.assets.get_mut("a").unwrap().bytes = vec![9, 9, 9, 9];
+        assert_ne!(with_file, p.fingerprint(), "but a file that changes size is a change");
+    }
+
     use super::*;
 
     #[test]

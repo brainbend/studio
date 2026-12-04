@@ -2499,6 +2499,8 @@
     window.addEventListener('pagehide', function () { saveNow(); lms.finish(); });
     window.addEventListener('beforeunload', function () { saveNow(); lms.finish(); });
   }
+  // A preview that reloads itself after an edit starts where the learner was (set by the preview's own page, never by a published lesson).
+  if (typeof window.__bbPreviewSlide === 'number' && window.__bbPreviewSlide >= 0 && window.__bbPreviewSlide < slides.length) startIndex = window.__bbPreviewSlide;
   redraw(false);
   if (posOf[startIndex] < 0) startIndex = seq[0];
   textVarEntries.forEach(draw);

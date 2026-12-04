@@ -184,6 +184,14 @@ struct App {
     try_hover: Option<String>,
     /// Whether the readout of the variables is open while trying.
     try_vars: bool,
+    /// The slides last shown in the browser preview (by id), what the project looked like then, and what has been seen of it since: while the
+    /// preview window is open, an edit that has settled is sent to it.
+    preview_ids: Vec<String>,
+    preview_fp: u64,
+    preview_seen: u64,
+    preview_stable_at: f64,
+    preview_checked: f64,
+    preview_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// How each animated object is drawn this frame while trying: how much of it shows, and the part of its box that does.
     try_looks: HashMap<String, (f32, Option<Vec<[f32; 4]>>)>,
     /// Where the slide area is on the screen while trying; everything outside it is dimmed.
@@ -578,7 +586,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_run: None, try_hover: None, try_vars: false, try_looks: HashMap::new(), try_area: None, try_drag: None, try_inputs: vec![], try_media: vec![], try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_run: None, try_hover: None, try_vars: false, preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), try_looks: HashMap::new(), try_area: None, try_drag: None, try_inputs: vec![], try_media: vec![], try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
@@ -2889,6 +2897,36 @@ impl App {
         }
     }
 
+    /// While a preview window is open: the lesson to send it when an edit has settled (the same slides that were shown), or nothing.
+    /// `open` is whether a window is open. It looks at the project twice a second, and sends it once it has not changed for a moment.
+    fn preview_due(&mut self, now: f64, open: bool) -> Option<Project> {
+        if self.preview_ids.is_empty() || !open || now - self.preview_checked < 0.5 { return None; }
+        self.preview_checked = now;
+        let p = self.project.as_ref()?;
+        let fp = p.fingerprint();
+        if fp == self.preview_fp { self.preview_seen = fp; return None; }
+        if fp != self.preview_seen { self.preview_seen = fp; self.preview_stable_at = now; return None; }
+        if now - self.preview_stable_at < 0.6 || self.preview_busy.load(std::sync::atomic::Ordering::SeqCst) { return None; }
+        let idx: Vec<usize> = p.slides.iter().enumerate().filter(|(_, s)| self.preview_ids.contains(&s.id)).map(|(i, _)| i).collect();
+        if idx.is_empty() { return None; }
+        self.preview_fp = fp;
+        Some(if p.is_web() { p.clone() } else { p.subset(&idx) })
+    }
+
+    /// Sends the open preview window the lesson as it is now, written and swapped in off the editing thread.
+    fn follow_preview(&mut self, ctx: &egui::Context) {
+        let open = !cfg!(test) && preview::window_open();
+        if open { ctx.request_repaint_after(std::time::Duration::from_millis(500)); }
+        let Some(part) = self.preview_due(ctx.input(|i| i.time), open) else { return };
+        let busy = self.preview_busy.clone();
+        busy.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let dir = preview::next_dir();
+            if brainbend_publish_html::export(&part, &dir).is_ok() { preview::update(&dir); }
+            busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+
     /// Preview in the browser: all of the project, or a scene, or slides from the current one on.
     fn preview(&mut self, scope: PreviewScope) {
         self.end_state_swap();
@@ -2904,7 +2942,9 @@ impl App {
         };
         let part = if whole.is_web() { whole.clone() } else { whole.subset(&indices) };
         let p = &part;
-        let dir = std::env::temp_dir().join("brainbend-preview");
+        let dir = preview::next_dir();
+        let ids: Vec<String> = indices.iter().filter_map(|i| whole.slides.get(*i)).map(|s| s.id.clone()).collect();
+        let fingerprint = whole.fingerprint();
         match brainbend_publish_html::export(p, &dir) {
             Ok(()) => {
                 // A window the shape of the slide (a web lesson is a page, so a taller one), with the bar of the window itself on top.
@@ -2912,6 +2952,9 @@ impl App {
                     let s = p.slide(0);
                     (1280, (1280.0 * s.height / s.width.max(1.0)).round().clamp(360.0, 1200.0) as u32 + 40)
                 };
+                self.preview_ids = ids;
+                self.preview_fp = fingerprint;
+                self.preview_seen = fingerprint;
                 // Under test nothing is opened.
                 self.status = if cfg!(test) { "Preview exported".to_string() } else { preview::show(&dir, size) };
             }
@@ -8123,6 +8166,7 @@ impl eframe::App for App {
         // A window the person pops out of the app is a real operating-system window (eframe turns that on); nothing else is.
         self.show(root);
         self.try_scrim(root.ctx());
+        self.follow_preview(root.ctx());
     }
 }
 
@@ -17616,6 +17660,34 @@ mod tests {
         let clip = h.state().try_looks.get(&id).and_then(|l| l.1.clone());
         assert_eq!(clip.map(|c| c.len()), Some(2), "cut in two part way through a closing split");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-split.png")).unwrap(); }
+    }
+
+    #[test]
+    fn an_open_preview_is_sent_an_edit_once_it_has_settled_and_not_while_it_is_still_changing() {
+        let mut a = app();
+        a.insert_text();
+        let (li, oi) = a.view.selected.unwrap();
+        a.preview(PreviewScope::All);
+        assert!(!a.preview_ids.is_empty(), "what was previewed is remembered");
+        let edit = |a: &mut App, t: &str| { a.project.as_mut().unwrap().slides[0].layers[li].objects[oi].text = t.into(); };
+        // Nothing changed: nothing is sent, whether or not the window is open.
+        assert!(a.preview_due(10.0, true).is_none());
+        assert!(a.preview_due(11.0, true).is_none());
+        edit(&mut a, "First edit");
+        assert!(a.preview_due(12.0, false).is_none(), "no window open, nothing is sent");
+        assert!(a.preview_due(12.1, true).is_none(), "just seen to have changed: wait to see whether it is still changing");
+        assert!(a.preview_due(12.3, true).is_none(), "looked at too soon after the last look");
+        edit(&mut a, "Second edit");
+        assert!(a.preview_due(12.7, true).is_none(), "it changed again, so the wait starts over");
+        assert!(a.preview_due(13.2, true).is_none(), "settled for less than a moment");
+        let sent = a.preview_due(13.8, true).expect("settled, so it is sent");
+        assert!(sent.slides[0].layers[li].objects[oi].text == "Second edit", "the latest text goes");
+        assert!(a.preview_due(15.0, true).is_none(), "and it is not sent again until something else changes");
+        // A slide that is no longer in the project is not what is sent.
+        a.preview_ids = vec!["gone".into()];
+        edit(&mut a, "Third edit");
+        a.preview_due(16.0, true);
+        assert!(a.preview_due(17.0, true).is_none());
     }
 
     /// A button on the base layer, a layer over it that is showing, and Try It on with that layer already shown.
