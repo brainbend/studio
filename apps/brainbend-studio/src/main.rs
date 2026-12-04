@@ -51,6 +51,7 @@ mod mcp_images;
 mod mcp_player;
 mod svg;
 mod svg_shapes;
+mod preview;
 mod try_js;
 mod mcp;
 mod assistant;
@@ -2904,12 +2905,13 @@ impl App {
         let dir = std::env::temp_dir().join("brainbend-preview");
         match brainbend_publish_html::export(p, &dir) {
             Ok(()) => {
-                let index = dir.join("index.html");
-                let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(target_os = "windows") { "explorer" } else { "xdg-open" };
-                match std::process::Command::new(opener).arg(&index).spawn() {
-                    Ok(_) => self.status = format!("Preview opened from {}", index.display()),
-                    Err(e) => self.status = format!("Exported preview to {} but could not open it: {e}", index.display()),
-                }
+                // A window the shape of the slide (a web lesson is a page, so a taller one), with the bar of the window itself on top.
+                let size = if p.is_web() { (1100, 860) } else {
+                    let s = p.slide(0);
+                    (1280, (1280.0 * s.height / s.width.max(1.0)).round().clamp(360.0, 1200.0) as u32 + 40)
+                };
+                // Under test nothing is opened.
+                self.status = if cfg!(test) { "Preview exported".to_string() } else { preview::show(&dir, size) };
             }
             Err(e) => self.status = format!("Preview failed: {e}"),
         }

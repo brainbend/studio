@@ -1,0 +1,498 @@
+//! Preview in the browser: the published lesson, run by the real player, in the browser the person already uses.
+//!
+//! The lesson is served from this computer (`127.0.0.1`, a port and a secret path of its own), not opened as a file, so video and audio can be
+//! sought and everything behaves as it does when published. Where the default browser can open a window with nothing but the page in it (the
+//! Chrome family: Chrome, Edge, Brave, Chromium, Vivaldi, Opera, Arc) that is what opens, with a fresh profile of its own so no extensions or
+//! sign-ins come with it. Any other browser (Firefox, Safari) opens a normal window, and so does one that will not start. While that window is
+//! open, previewing again only updates it: the page asks the server whether the lesson has changed and reloads when it has.
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// How a browser can be asked for a window with only the page in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    /// Takes `--app=URL`: a window with no address bar, tabs or toolbar.
+    Chromium,
+    /// Everything else: a normal window.
+    Other,
+}
+
+/// A browser, as far as launching it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Browser {
+    pub name: String,
+    pub family: Family,
+    /// The program to run (Windows and Linux) or the application's name for `open -a` (macOS).
+    pub program: String,
+}
+
+// ---- finding the default browser --------------------------------------------------------------------------------
+
+/// A browser by the identifier macOS gives its application.
+pub fn browser_for_bundle(id: &str) -> Option<Browser> {
+    let (name, family) = match id.to_ascii_lowercase().as_str() {
+        "com.google.chrome" => ("Google Chrome", Family::Chromium),
+        "com.google.chrome.beta" => ("Google Chrome Beta", Family::Chromium),
+        "com.google.chrome.canary" => ("Google Chrome Canary", Family::Chromium),
+        "org.chromium.chromium" => ("Chromium", Family::Chromium),
+        "com.microsoft.edgemac" => ("Microsoft Edge", Family::Chromium),
+        "com.brave.browser" => ("Brave Browser", Family::Chromium),
+        "com.brave.browser.beta" => ("Brave Browser Beta", Family::Chromium),
+        "com.vivaldi.vivaldi" => ("Vivaldi", Family::Chromium),
+        "com.operasoftware.opera" => ("Opera", Family::Chromium),
+        "company.thebrowser.browser" => ("Arc", Family::Chromium),
+        "org.mozilla.firefox" => ("Firefox", Family::Other),
+        "org.mozilla.firefoxdeveloperedition" => ("Firefox Developer Edition", Family::Other),
+        "com.apple.safari" => ("Safari", Family::Other),
+        _ => return None,
+    };
+    Some(Browser { name: name.into(), family, program: name.into() })
+}
+
+/// The application that handles web addresses, from macOS's launch services settings as JSON.
+pub fn parse_macos_handler(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    v.get("LSHandlers")?.as_array()?.iter()
+        .find(|h| h.get("LSHandlerURLScheme").and_then(|s| s.as_str()) == Some("https"))
+        .and_then(|h| h.get("LSHandlerRoleAll").and_then(|s| s.as_str()).map(String::from))
+}
+
+/// A browser by the name of the program Windows registers for web addresses.
+pub fn browser_for_progid(id: &str) -> Option<(&'static str, Family, &'static [&'static str])> {
+    let id = id.to_ascii_lowercase();
+    const CHROME: &[&str] = &["Google\\Chrome\\Application\\chrome.exe"];
+    const EDGE: &[&str] = &["Microsoft\\Edge\\Application\\msedge.exe"];
+    const BRAVE: &[&str] = &["BraveSoftware\\Brave-Browser\\Application\\brave.exe"];
+    const VIVALDI: &[&str] = &["Vivaldi\\Application\\vivaldi.exe"];
+    const OPERA: &[&str] = &["Opera\\opera.exe", "Programs\\Opera\\opera.exe"];
+    const FIREFOX: &[&str] = &["Mozilla Firefox\\firefox.exe"];
+    if id.starts_with("chromehtml") { Some(("Google Chrome", Family::Chromium, CHROME)) }
+    else if id.starts_with("msedgehtm") || id.starts_with("appxq0fevzme2pys62n3e0fbqa7peapykr8v") { Some(("Microsoft Edge", Family::Chromium, EDGE)) }
+    else if id.starts_with("bravehtml") { Some(("Brave", Family::Chromium, BRAVE)) }
+    else if id.starts_with("vivaldihtm") { Some(("Vivaldi", Family::Chromium, VIVALDI)) }
+    else if id.starts_with("operastable") || id.starts_with("operahtml") { Some(("Opera", Family::Chromium, OPERA)) }
+    else if id.starts_with("firefoxurl") || id.starts_with("firefoxhtml") { Some(("Firefox", Family::Other, FIREFOX)) }
+    else { None }
+}
+
+/// The program id in the output of `reg query ... /v ProgId`.
+pub fn parse_reg_progid(out: &str) -> Option<String> {
+    out.lines().find(|l| l.contains("ProgId")).and_then(|l| l.split_whitespace().last()).map(String::from)
+}
+
+/// A browser by its desktop file name on Linux: its name and the programs that start it, in the order to try them.
+pub fn browser_for_desktop(file: &str) -> Option<(&'static str, Family, &'static [&'static str])> {
+    let f = file.trim().trim_end_matches(".desktop").to_ascii_lowercase();
+    Some(match f.as_str() {
+        "google-chrome" | "google-chrome-stable" => ("Google Chrome", Family::Chromium, &["google-chrome-stable", "google-chrome"]),
+        "chromium" | "chromium-browser" => ("Chromium", Family::Chromium, &["chromium", "chromium-browser"]),
+        "microsoft-edge" | "microsoft-edge-stable" => ("Microsoft Edge", Family::Chromium, &["microsoft-edge-stable", "microsoft-edge"]),
+        "brave-browser" | "brave" => ("Brave", Family::Chromium, &["brave-browser", "brave"]),
+        "vivaldi" | "vivaldi-stable" => ("Vivaldi", Family::Chromium, &["vivaldi-stable", "vivaldi"]),
+        "opera" => ("Opera", Family::Chromium, &["opera"]),
+        "firefox" | "firefox-esr" => ("Firefox", Family::Other, &["firefox", "firefox-esr"]),
+        _ => return None,
+    })
+}
+
+/// Whether `program` can be run from the places programs are looked for.
+fn on_path(program: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths).map(|d| d.join(program)).find(|p| p.is_file())
+}
+
+/// The browser web addresses open in, when it can be told.
+#[cfg(target_os = "macos")]
+pub fn default_browser() -> Option<Browser> {
+    let home = std::env::var_os("HOME")?;
+    let plist = Path::new(&home).join("Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist");
+    let out = std::process::Command::new("plutil").args(["-convert", "json", "-o", "-"]).arg(plist).output().ok()?;
+    let id = parse_macos_handler(&String::from_utf8_lossy(&out.stdout))?;
+    browser_for_bundle(&id)
+}
+
+#[cfg(target_os = "windows")]
+pub fn default_browser() -> Option<Browser> {
+    let out = std::process::Command::new("reg").args(["query", r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "/v", "ProgId"]).output().ok()?;
+    let id = parse_reg_progid(&String::from_utf8_lossy(&out.stdout))?;
+    let (name, family, files) = browser_for_progid(&id)?;
+    let roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(|k| std::env::var_os(k)).map(PathBuf::from).collect();
+    let exe = roots.iter().flat_map(|r| files.iter().map(move |f| r.join(f))).find(|p| p.is_file())?;
+    Some(Browser { name: name.into(), family, program: exe.to_string_lossy().into_owned() })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn default_browser() -> Option<Browser> {
+    let out = std::process::Command::new("xdg-settings").args(["get", "default-web-browser"]).output().ok()?;
+    let (name, family, programs) = browser_for_desktop(&String::from_utf8_lossy(&out.stdout))?;
+    let exe = programs.iter().find_map(|p| on_path(p))?;
+    Some(Browser { name: name.into(), family, program: exe.to_string_lossy().into_owned() })
+}
+
+// ---- starting it -----------------------------------------------------------------------------------------------
+
+/// What to run to open `url` in `browser` as a window with only the page in it, `size` wide and high, with a profile of its own at
+/// `profile`. `None` when the browser has no such window: it is then opened the ordinary way.
+pub fn app_window_command(browser: &Browser, url: &str, profile: &Path, size: (u32, u32)) -> Option<(String, Vec<String>)> {
+    if browser.family != Family::Chromium { return None; }
+    let flags = vec![
+        format!("--app={url}"),
+        format!("--user-data-dir={}", profile.display()),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--disable-extensions".into(),
+        "--disable-sync".into(),
+        "--disable-features=Translate".into(),
+        format!("--window-size={},{}", size.0, size.1),
+    ];
+    if cfg!(target_os = "macos") {
+        // A new copy of the application (`-n`), so a window of the browser the person is using is not what is asked.
+        let mut args = vec!["-n".into(), "-a".into(), browser.program.clone(), "--args".into()];
+        args.extend(flags);
+        Some(("open".into(), args))
+    } else {
+        Some((browser.program.clone(), flags))
+    }
+}
+
+fn system_opener() -> &'static str { if cfg!(target_os = "macos") { "open" } else if cfg!(target_os = "windows") { "explorer" } else { "xdg-open" } }
+
+/// Opens `url` the ordinary way, in the default browser.
+fn open_normally(url: &str) -> std::io::Result<()> { std::process::Command::new(system_opener()).arg(url).spawn().map(|_| ()) }
+
+/// Opens `url` as the best window the default browser offers. Says what it did.
+pub fn open_window(url: &str, size: (u32, u32), profile: &Path) -> String {
+    if let Some(b) = default_browser() {
+        if let Some((program, args)) = app_window_command(&b, url, profile, size) {
+            let _ = std::fs::create_dir_all(profile);
+            if std::process::Command::new(&program).args(&args).spawn().is_ok() { return format!("Preview opened in {} as an app window", b.name); }
+        } else if open_normally(url).is_ok() {
+            return format!("Preview opened in {}", b.name);
+        }
+    }
+    match open_normally(url) {
+        Ok(()) => "Preview opened in your default browser".into(),
+        Err(e) => format!("Preview is ready at {url} but could not be opened: {e}"),
+    }
+}
+
+// ---- the server ----------------------------------------------------------------------------------------------
+
+fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
+
+/// The page reloads when the number the server gives it changes.
+const RELOAD: &str = "<script>(function(){var v=null;function t(){fetch('__version',{cache:'no-store'}).then(function(r){return r.text()}).then(function(x){if(v===null)v=x;else if(x!==v)location.reload()}).catch(function(){}).then(function(){setTimeout(t,600)})}t()})()</script>";
+
+/// How long since the page last asked, before the window is taken to be closed.
+const ALIVE_MS: u64 = 3000;
+
+pub struct Server {
+    server: Arc<tiny_http::Server>,
+    dir: PathBuf,
+    pub token: String,
+    pub port: u16,
+    version: Arc<AtomicU64>,
+    seen: Arc<AtomicU64>,
+}
+
+fn mime(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("html" | "htm") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
+        Some("mp4" | "m4v") => "video/mp4",
+        Some("webm") => "video/webm",
+        Some("mp3") => "audio/mpeg",
+        Some("wav") => "audio/wav",
+        Some("ogg" | "oga") => "audio/ogg",
+        Some("m4a") => "audio/mp4",
+        Some("vtt") => "text/vtt",
+        Some("woff") => "font/woff",
+        Some("woff2") => "font/woff2",
+        Some("ttf") => "font/ttf",
+        Some("otf") => "font/otf",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("xml") => "application/xml",
+        Some("pdf") => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+/// `%20` and the like in a path; `None` for a path that is not valid.
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else { out.push(b[i]); i += 1; }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The file a request path names inside `dir`, and never one outside it.
+pub fn file_in(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = percent_decode(rel.split(['?', '#']).next().unwrap_or(""))?;
+    if rel.contains('\\') || rel.contains('\0') { return None; }
+    let mut p = dir.to_path_buf();
+    for part in rel.split('/').filter(|s| !s.is_empty()) {
+        if part == ".." || part == "." || part.contains(':') { return None; }
+        p.push(part);
+    }
+    let real = p.canonicalize().ok()?;
+    let root = dir.canonicalize().ok()?;
+    (real.starts_with(&root) && real.is_file()).then_some(real)
+}
+
+/// `bytes=a-b`, `bytes=a-` and `bytes=-n` as a start and an end (inclusive) within a file of `len` bytes.
+pub fn parse_range(h: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = h.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') || len == 0 { return None; }
+    let (a, b) = spec.split_once('-')?;
+    let (start, end) = if a.is_empty() {
+        let n: u64 = b.parse().ok()?;
+        (len.saturating_sub(n), len - 1)
+    } else {
+        let s: u64 = a.parse().ok()?;
+        (s, if b.is_empty() { len - 1 } else { b.parse::<u64>().ok()?.min(len - 1) })
+    };
+    (start <= end && start < len).then_some((start, end))
+}
+
+fn respond(rq: tiny_http::Request, status: u16, headers: Vec<(&str, String)>, body: Vec<u8>) {
+    let mut r = tiny_http::Response::from_data(body).with_status_code(status);
+    for (k, v) in headers { if let Ok(h) = tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()) { r.add_header(h); } }
+    let _ = rq.respond(r);
+}
+
+impl Server {
+    /// Starts serving the files of `dir` at an address of its own.
+    pub fn start(dir: &Path) -> std::io::Result<Server> {
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| std::io::Error::other(e.to_string()))?);
+        let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
+        let token = format!("{:016x}{:016x}", now_ms().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ std::process::id() as u64, (&server as *const _ as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ now_ms());
+        let (version, seen) = (Arc::new(AtomicU64::new(1)), Arc::new(AtomicU64::new(0)));
+        let (srv, d, t, v, s) = (server.clone(), dir.to_path_buf(), token.clone(), version.clone(), seen.clone());
+        std::thread::spawn(move || {
+            for rq in srv.incoming_requests() {
+                let (d, t, v, s) = (d.clone(), t.clone(), v.clone(), s.clone());
+                std::thread::spawn(move || handle(rq, &d, &t, &v, &s));
+            }
+        });
+        Ok(Server { server, dir: dir.to_path_buf(), token, port, version, seen })
+    }
+
+    pub fn url(&self) -> String { format!("http://127.0.0.1:{}/{}/index.html", self.port, self.token) }
+
+    /// The lesson in the folder has changed: a page that is open reloads.
+    pub fn changed(&self) { self.version.fetch_add(1, Ordering::SeqCst); }
+
+    /// Whether a page of this server has asked in the last moments, so a window is open.
+    pub fn window_open(&self) -> bool { now_ms().saturating_sub(self.seen.load(Ordering::SeqCst)) < ALIVE_MS }
+
+    pub fn dir(&self) -> &Path { &self.dir }
+
+    pub fn stop(&self) { self.server.unblock(); }
+}
+
+fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, seen: &AtomicU64) {
+    let url = rq.url().to_string();
+    let prefix = format!("/{token}/");
+    let Some(rest) = url.strip_prefix(&prefix) else { return respond(rq, 404, vec![], b"Not found".to_vec()) };
+    let no_store = ("Cache-Control", "no-store".to_string());
+    let path_part = rest.split(['?', '#']).next().unwrap_or("");
+    if path_part == "__version" {
+        seen.store(now_ms(), Ordering::SeqCst);
+        return respond(rq, 200, vec![no_store, ("Content-Type", "text/plain".into())], version.load(Ordering::SeqCst).to_string().into_bytes());
+    }
+    let rel = if path_part.is_empty() { "index.html" } else { path_part };
+    let Some(file) = file_in(dir, rel) else { return respond(rq, 404, vec![no_store], b"Not found".to_vec()) };
+    let Ok(mut f) = std::fs::File::open(&file) else { return respond(rq, 404, vec![no_store], b"Not found".to_vec()) };
+    let mut bytes = Vec::new();
+    if f.read_to_end(&mut bytes).is_err() { return respond(rq, 500, vec![no_store], b"Could not read".to_vec()); }
+    let kind = mime(&file);
+    // The lesson's own page gets the small script that reloads it; nothing else is touched.
+    if file.file_name().is_some_and(|n| n == "index.html") && file.parent().and_then(|p| p.canonicalize().ok()) == dir.canonicalize().ok() {
+        let mut html = String::from_utf8_lossy(&bytes).into_owned();
+        match html.rfind("</body>") { Some(i) => html.insert_str(i, RELOAD), None => html.push_str(RELOAD) }
+        return respond(rq, 200, vec![no_store, ("Content-Type", kind.into())], html.into_bytes());
+    }
+    let range = rq.headers().iter().find(|h| h.field.equiv("Range")).and_then(|h| parse_range(h.value.as_str(), bytes.len() as u64));
+    match range {
+        Some((a, b)) => {
+            let part = bytes[a as usize..=b as usize].to_vec();
+            respond(rq, 206, vec![no_store, ("Content-Type", kind.into()), ("Accept-Ranges", "bytes".into()), ("Content-Range", format!("bytes {a}-{b}/{}", bytes.len()))], part)
+        }
+        None => respond(rq, 200, vec![no_store, ("Content-Type", kind.into()), ("Accept-Ranges", "bytes".into())], bytes),
+    }
+}
+
+// ---- previewing --------------------------------------------------------------------------------------------------
+
+static CURRENT: Mutex<Option<Server>> = Mutex::new(None);
+
+/// Shows the lesson now in `dir`: updates the window that is open, or opens a new one. Says what it did.
+pub fn show(dir: &Path, size: (u32, u32)) -> String {
+    let mut cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = cur.as_ref() {
+        if s.dir() == dir && s.window_open() {
+            s.changed();
+            return "Preview updated".into();
+        }
+    }
+    // A window to open: a server of its own, so that what the page saved last time (its place, its answers) is not there.
+    if let Some(old) = cur.take() { old.stop(); }
+    let server = match Server::start(dir) {
+        Ok(s) => s,
+        Err(e) => return format!("Preview could not start: {e}"),
+    };
+    let msg = open_window(&server.url(), size, &std::env::temp_dir().join("brainbend-preview-profile"));
+    *cur = Some(server);
+    msg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chrome_family_gets_an_app_window_and_the_rest_do_not() {
+        let chrome = browser_for_bundle("com.google.Chrome").unwrap();
+        assert_eq!((chrome.family, chrome.name.as_str()), (Family::Chromium, "Google Chrome"));
+        for id in ["com.microsoft.edgemac", "com.brave.Browser", "org.chromium.Chromium", "com.vivaldi.vivaldi", "company.thebrowser.Browser"] {
+            assert_eq!(browser_for_bundle(id).unwrap().family, Family::Chromium, "{id}");
+        }
+        assert_eq!(browser_for_bundle("org.mozilla.firefox").unwrap().family, Family::Other);
+        assert_eq!(browser_for_bundle("com.apple.Safari").unwrap().family, Family::Other);
+        assert!(browser_for_bundle("com.example.unknown").is_none());
+        let (program, args) = app_window_command(&chrome, "http://127.0.0.1:1/x/index.html", Path::new("/tmp/prof"), (1280, 760)).unwrap();
+        assert!(args.contains(&"--app=http://127.0.0.1:1/x/index.html".to_string()) && args.contains(&"--window-size=1280,760".to_string()));
+        assert!(args.contains(&"--user-data-dir=/tmp/prof".to_string()) && args.contains(&"--disable-extensions".to_string()));
+        if cfg!(target_os = "macos") { assert_eq!(program, "open"); assert_eq!(&args[..4], ["-n", "-a", "Google Chrome", "--args"]); } else { assert_eq!(program, "Google Chrome"); }
+        let firefox = browser_for_bundle("org.mozilla.firefox").unwrap();
+        assert!(app_window_command(&firefox, "http://x", Path::new("/p"), (1, 1)).is_none(), "Firefox opens normally");
+    }
+
+    #[test]
+    fn the_default_browser_is_read_from_what_each_system_says() {
+        let json = r#"{"LSHandlers":[{"LSHandlerContentType":"public.html","LSHandlerRoleAll":"com.apple.safari"},{"LSHandlerRoleAll":"com.google.chrome","LSHandlerURLScheme":"https"},{"LSHandlerRoleAll":"com.google.chrome","LSHandlerURLScheme":"http"}]}"#;
+        assert_eq!(parse_macos_handler(json).as_deref(), Some("com.google.chrome"));
+        assert_eq!(parse_macos_handler(r#"{"LSHandlers":[]}"#), None);
+        let reg = "\r\nHKEY_CURRENT_USER\\Software\\...\\UserChoice\r\n    ProgId    REG_SZ    MSEdgeHTM\r\n";
+        assert_eq!(parse_reg_progid(reg).as_deref(), Some("MSEdgeHTM"));
+        assert_eq!(browser_for_progid("MSEdgeHTM").unwrap().1, Family::Chromium);
+        assert_eq!(browser_for_progid("ChromeHTML").unwrap().0, "Google Chrome");
+        assert_eq!(browser_for_progid("FirefoxURL-308046B0AF4A39CB").unwrap().1, Family::Other);
+        assert!(browser_for_progid("SomethingElse").is_none());
+        assert_eq!(browser_for_desktop("google-chrome.desktop\n").unwrap().1, Family::Chromium);
+        assert_eq!(browser_for_desktop("firefox.desktop").unwrap().1, Family::Other);
+        assert!(browser_for_desktop("epiphany.desktop").is_none());
+    }
+
+    #[test]
+    fn a_request_names_a_file_inside_the_folder_and_nowhere_else() {
+        let dir = std::env::temp_dir().join(format!("bb-preview-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), "<html><body>hi</body></html>").unwrap();
+        std::fs::write(dir.join("assets/a b.txt"), "x").unwrap();
+        std::fs::write(dir.parent().unwrap().join(format!("bb-secret-{}", std::process::id())), "secret").unwrap();
+        assert!(file_in(&dir, "index.html").is_some());
+        assert!(file_in(&dir, "assets/a%20b.txt").is_some(), "a space is read");
+        assert!(file_in(&dir, "../bb-secret").is_none());
+        assert!(file_in(&dir, "assets/../../x").is_none());
+        assert!(file_in(&dir, "%2e%2e/x").is_none());
+        assert!(file_in(&dir, "..\\x").is_none());
+        assert!(file_in(&dir, "C:/Windows/win.ini").is_none());
+        assert!(file_in(&dir, "missing.html").is_none());
+        assert!(file_in(&dir, "assets").is_none(), "a folder is not a file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ranges_are_read_the_way_a_browser_asks_for_them() {
+        assert_eq!(parse_range("bytes=0-99", 1000), Some((0, 99)));
+        assert_eq!(parse_range("bytes=500-", 1000), Some((500, 999)));
+        assert_eq!(parse_range("bytes=-100", 1000), Some((900, 999)));
+        assert_eq!(parse_range("bytes=900-5000", 1000), Some((900, 999)), "past the end is the end");
+        assert_eq!(parse_range("bytes=1000-", 1000), None);
+        assert_eq!(parse_range("bytes=0-1,5-6", 1000), None);
+        assert_eq!(parse_range("items=0-1", 1000), None);
+    }
+
+    #[test]
+    fn the_server_serves_the_lesson_with_a_reload_script_ranges_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("bb-preview-srv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.html"), "<html><body>hello</body></html>").unwrap();
+        std::fs::write(dir.join("clip.mp4"), (0..=255u8).collect::<Vec<u8>>()).unwrap();
+        let s = Server::start(&dir).unwrap();
+        let base = format!("http://127.0.0.1:{}/{}", s.port, s.token);
+        let get = |path: &str| ureq::get(&format!("{base}/{path}")).config().http_status_as_error(false).build().call();
+        // The page, with the script that reloads it.
+        let mut r = get("index.html").unwrap();
+        assert_eq!(r.status().as_u16(), 200);
+        assert!(r.headers().get("content-type").unwrap().to_str().unwrap().starts_with("text/html"));
+        let body = r.body_mut().read_to_string().unwrap();
+        assert!(body.contains("hello") && body.contains("__version") && body.find("<script>").unwrap() < body.find("</body>").unwrap());
+        // A file, whole and by range (what a video needs to seek).
+        assert_eq!(get("clip.mp4").unwrap().body_mut().read_to_vec().unwrap().len(), 256);
+        let r = ureq::get(&format!("{base}/clip.mp4")).header("Range", "bytes=10-19").call().unwrap();
+        assert_eq!(r.status().as_u16(), 206);
+        assert_eq!(r.headers().get("content-range").unwrap().to_str().unwrap(), "bytes 10-19/256");
+        assert_eq!(r.into_body().read_to_vec().unwrap(), (10..=19u8).collect::<Vec<u8>>());
+        // Wrong secret, outside the folder and missing all say not found.
+        let wrong = ureq::get(&format!("http://127.0.0.1:{}/not-the-token/index.html", s.port)).config().http_status_as_error(false).build().call().unwrap();
+        assert_eq!(wrong.status().as_u16(), 404);
+        assert_eq!(get("..%2f..%2fetc/passwd").unwrap().status().as_u16(), 404);
+        assert_eq!(get("nope.js").unwrap().status().as_u16(), 404);
+        // The version moves when the lesson changes, and asking for it is what says a window is open.
+        assert!(!s.window_open());
+        let v1 = get("__version").unwrap().body_mut().read_to_string().unwrap();
+        assert!(s.window_open(), "a page asked");
+        s.changed();
+        let v2 = get("__version").unwrap().body_mut().read_to_string().unwrap();
+        assert_ne!(v1, v2);
+        s.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Opens a real window in the default browser, and waits for the page to ask the server for updates (which shows it loaded and ran).
+    #[test]
+    #[ignore = "opens a browser window"]
+    fn a_real_window_opens_and_its_page_runs() {
+        let dir = std::env::temp_dir().join(format!("bb-preview-real-{}", std::process::id()));
+        let mut p = brainbend_doc::Project::new("Preview check");
+        p.sanitize();
+        brainbend_publish_html::export(&p, &dir).unwrap();
+        eprintln!("default browser: {:?}", default_browser());
+        let said = show(&dir, (1280, 760));
+        eprintln!("{said}");
+        let mut opened = false;
+        for _ in 0..60 {
+            if CURRENT.lock().unwrap().as_ref().is_some_and(|s| s.window_open()) { opened = true; break; }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        assert!(opened, "the page never asked the server for its version: {said}");
+        // Previewing again with the window open only updates it.
+        assert_eq!(show(&dir, (1280, 760)), "Preview updated");
+        // Held open for a moment when asked, so the window can be looked at.
+        if std::env::var_os("BRAINBEND_HOLD_PREVIEW").is_some() { std::thread::sleep(std::time::Duration::from_secs(8)); }
+        if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
+        let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
