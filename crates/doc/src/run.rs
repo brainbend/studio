@@ -22,6 +22,18 @@ pub struct Clip {
     cues: HashSet<String>,
 }
 
+/// What running a script did: the variables it set (by name, in order), what it printed, and why it failed if it did.
+#[derive(Clone, Debug, Default)]
+pub struct ScriptOutcome {
+    pub sets: Vec<(String, Value)>,
+    pub log: Vec<String>,
+    pub error: Option<String>,
+}
+
+/// Something that can run a lesson's JavaScript: given the code and every variable's name and value, it says what the script did. The
+/// editor supplies one (this crate has no script engine), and a run without one leaves scripts out and says so.
+pub type ScriptRunner = fn(&str, &[(String, Value)]) -> ScriptOutcome;
+
 #[derive(Clone, Debug, Default)]
 pub struct Run {
     /// Every variable's current value, by id.
@@ -47,6 +59,11 @@ pub struct Run {
     pub replayed: HashMap<String, f64>,
     /// The clips that have been played, paused or sought.
     pub media: HashMap<String, Clip>,
+    /// Runs the lesson's scripts, when the editor gave this run one.
+    pub scripts: Option<ScriptRunner>,
+    /// What scripts have printed, most recent last.
+    pub console: Vec<String>,
+    script_errors: Vec<String>,
     /// How long each file lasts (by asset key), looked up once; `None` when its header does not say.
     lengths: HashMap<String, Option<f64>>,
     left_out: Vec<String>,
@@ -201,6 +218,9 @@ impl Run {
         if let Some(b) = p.slides[slide].layers.first() { self.start_layer(&b.id, 0.0); }
         self.run_where(p, |t| matches!(t.event, Event::SlideStart));
     }
+
+    /// The scripts that failed since the last call, each as the message the engine gave.
+    pub fn take_script_errors(&mut self) -> Vec<String> { std::mem::take(&mut self.script_errors) }
 
     /// What was asked for since the last call that this run does not do (each said once, in a few words).
     pub fn take_left_out(&mut self) -> Vec<String> { std::mem::take(&mut self.left_out) }
@@ -765,8 +785,20 @@ impl Run {
             Action::JumpToSlide(id) => { if let Some(i) = p.slides.iter().position(|s| s.id == *id) { if i != self.slide { self.enter(p, i); } } }
             Action::NextSlide => self.step(p, 1),
             Action::PreviousSlide => self.step(p, -1),
-            Action::RestartCourse => { *self = Run::start(p, 0); }
-            Action::RunJavaScript(_) => self.skip("runs JavaScript"),
+            Action::RestartCourse => { let scripts = self.scripts; *self = Run::start(p, 0); self.scripts = scripts; }
+            Action::RunJavaScript(code) => match self.scripts {
+                Some(run) => {
+                    let vars: Vec<(String, Value)> = p.variables.iter().filter_map(|v| self.vars.get(&v.id).map(|x| (v.name.clone(), x.clone()))).collect();
+                    let out = run(code, &vars);
+                    // What it set goes in as it would from the player: through the variable, so what waits for the change runs.
+                    for (name, value) in out.sets { if let Some(id) = p.variables.iter().find(|v| v.name == name).map(|v| v.id.clone()) { self.set_var(p, &id, value); } }
+                    self.console.extend(out.log);
+                    let over = self.console.len().saturating_sub(200);
+                    self.console.drain(..over);
+                    if let Some(e) = out.error { self.script_errors.push(e); }
+                }
+                None => self.skip("runs JavaScript"),
+            },
             Action::SeekTimeline { target, ms } => self.seek(p, target, &t.owner, *ms),
             Action::PlayAnimation(o) => { if let Some(l) = self.layer_of(p, o) { let now = self.clock.get(&l).copied().unwrap_or(0.0); self.replayed.insert(o.clone(), now); } }
             Action::PlayMedia(o) => self.play_clip(p, o),
@@ -1433,5 +1465,33 @@ mod tests {
         r.layers.push("pop".into());
         r.click(&p, "audio");
         assert!(r.clip("audio").is_none());
+    }
+
+    #[test]
+    fn a_script_runs_through_the_runner_it_was_given_and_what_it_sets_goes_through_the_variables() {
+        // A stand-in runner: sets Score to the number of variables it was shown, prints, and fails when the code says "boom".
+        fn runner(code: &str, vars: &[(String, Value)]) -> ScriptOutcome {
+            if code == "boom" { return ScriptOutcome { error: Some("ReferenceError: boom".into()), ..Default::default() }; }
+            ScriptOutcome { sets: vec![("Score".into(), Value::Num(vars.len() as f64))], log: vec![format!("saw {}", vars.iter().map(|v| v.0.as_str()).collect::<Vec<_>>().join(","))], error: None }
+        }
+        let mut p = lesson();
+        p.slides[0].triggers = vec![
+            trig("js", Owner::Object("b".into()), Event::Click, Action::RunJavaScript("go".into())),
+            trig("w", Owner::Slide, Event::VariableChanged("score".into()), Action::SetVariable { variable: "done".into(), value: Value::Bool(true) }),
+            trig("bad", Owner::Object("c".into()), Event::Click, Action::RunJavaScript("boom".into())),
+        ];
+        let mut r = Run::start(&p, 0);
+        r.scripts = Some(runner);
+        r.click(&p, "b");
+        assert_eq!(r.vars["score"], Value::Num(3.0));
+        assert_eq!(r.vars["done"], Value::Bool(true), "what waits for the variable ran");
+        assert_eq!(r.console, ["saw Score,Name,Done"]);
+        assert!(r.take_left_out().is_empty() && r.take_script_errors().is_empty());
+        r.click(&p, "c");
+        assert_eq!(r.take_script_errors(), ["ReferenceError: boom"]);
+        // Without a runner, a script is left out and said so.
+        let mut r = Run::start(&p, 0);
+        r.click(&p, "b");
+        assert_eq!(r.take_left_out(), ["runs JavaScript"]);
     }
 }

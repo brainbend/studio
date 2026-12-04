@@ -51,6 +51,7 @@ mod mcp_images;
 mod mcp_player;
 mod svg;
 mod svg_shapes;
+mod try_js;
 mod mcp;
 mod assistant;
 mod terminal;
@@ -3431,6 +3432,8 @@ impl App {
         let Some(r) = self.try_run.as_mut() else { return };
         let left = r.take_left_out();
         if !left.is_empty() { self.try_note = states_panel::not_run_note(&left); }
+        let failed = r.take_script_errors();
+        if let Some(first) = failed.first() { self.try_note = Some(format!("A script in this lesson failed: {first}{}", if failed.len() > 1 { format!(" ({} more scripts failed too)", failed.len() - 1) } else { String::new() })); }
         let to = r.slide;
         if to != self.view.slide && to < self.project.as_ref().map_or(0, |p| p.slides.len()) {
             self.view.slide = to;
@@ -8642,7 +8645,7 @@ impl App {
             let proj = self.project.as_ref().unwrap();
             // A run begins with Try It; arriving at another slide by other means (the slide list) enters it with the variables as they are.
             match self.try_run.as_mut() {
-                None => { self.try_run = Some(brainbend_doc::run::Run::start(proj, slide_idx)); self.try_note = None; }
+                None => { let mut r = brainbend_doc::run::Run::start(proj, slide_idx); r.scripts = Some(try_js::run); self.try_run = Some(r); self.try_note = None; }
                 Some(r) if r.slide != slide_idx => { r.enter(proj, slide_idx); self.try_note = None; }
                 _ => {}
             }
@@ -8903,7 +8906,7 @@ impl App {
             painter.rect_filled(strip, 0.0, egui::Color32::from_rgb(11, 110, 105).gamma_multiply(0.92));
             let font = egui::FontId::proportional(12.5);
             painter.text(strip.center_top() + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Try It is On. Press buttons and use the lesson as a learner would: variables, conditions, jumps, layers, states, timelines and animations all run.", font.clone(), egui::Color32::WHITE);
-            painter.text(strip.center_top() + egui::vec2(0.0, 29.0), egui::Align2::CENTER_CENTER, "Video and audio keep time (no sound or picture) and JavaScript does not run. Use Preview for all functionality.", font, egui::Color32::from_white_alpha(215));
+            painter.text(strip.center_top() + egui::vec2(0.0, 29.0), egui::Align2::CENTER_CENTER, "Video and audio keep time (no sound or picture). Scripts run without the page (no document or window). Use Preview for all functionality.", font, egui::Color32::from_white_alpha(215));
             // Each video and audio clip: a play mark, how far along it is and how long it is. No sound or picture is made; the clock is what triggers use.
             let clips = self.try_media.clone();
             let mmss = |ms: f64| { let t = (ms / 1000.0).floor() as u64; format!("{}:{:02}", t / 60, t % 60) };
@@ -8977,7 +8980,7 @@ impl App {
                 match pressed_bar {
                     Some(0) => { r.previous_button(p); }
                     Some(1) => { r.next_button(p); }
-                    Some(2) => { let at = 0; *r = brainbend_doc::run::Run::start(p, at); }
+                    Some(2) => { let at = 0; *r = brainbend_doc::run::Run::start(p, at); r.scripts = Some(try_js::run); }
                     _ => {}
                 }
             }
@@ -8985,6 +8988,7 @@ impl App {
             if self.try_vars {
                 if let (Some(p), Some(r)) = (self.project.as_ref(), self.try_run.as_ref()) {
                     let shown: Vec<(String, String)> = p.variables.iter().filter(|v| !v.built_in).map(|v| (v.name.clone(), r.vars.get(&v.id).map(brainbend_doc::run::show_value).unwrap_or_default())).collect();
+                    let printed: Vec<String> = r.console.iter().rev().take(8).rev().cloned().collect();
                     egui::Area::new(egui::Id::new("try_vars")).fixed_pos(egui::pos2(area.left() + 10.0, bar.top() - 8.0)).pivot(egui::Align2::LEFT_BOTTOM).order(egui::Order::Foreground).show(ctx, |ui| {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             ui.set_min_width(180.0);
@@ -8992,6 +8996,11 @@ impl App {
                             egui::Grid::new("try_vars_grid").num_columns(2).spacing([14.0, 3.0]).show(ui, |ui| {
                                 for (name, value) in &shown { ui.label(name); ui.label(egui::RichText::new(if value.is_empty() { "(empty)".to_string() } else { value.clone() }).monospace()); ui.end_row(); }
                             });
+                            if !printed.is_empty() {
+                                ui.add_space(6.0);
+                                ui.strong("Script Output");
+                                for line in &printed { ui.label(egui::RichText::new(line).monospace().weak()); }
+                            }
                         });
                     });
                 }
@@ -17481,6 +17490,39 @@ mod tests {
         let r = h.state().try_run.as_ref().unwrap();
         assert!(r.clip("clip-obj").is_some_and(|c| c.ended && !c.playing), "it reached its end");
         assert_eq!(r.vars["done"], Value::Bool(true), "the end trigger ran");
+    }
+
+    #[test]
+    fn try_it_runs_a_buttons_script_which_sets_a_variable_prints_and_reports_a_failure() {
+        use brainbend_doc::{Value, Variable};
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let (bid, o) = {
+            let p = a.project.as_mut().unwrap();
+            p.variables.push(Variable { id: "score".into(), name: "Score".into(), initial: Value::Num(4.0), built_in: false });
+            let o = p.slides[0].layers[li].objects[oi].clone();
+            p.slides[0].triggers.push(Trigger { id: "js".into(), owner: Owner::Object(o.id.clone()), event: Event::Click, action: Action::RunJavaScript("var p = GetPlayer(); p.SetVar('Score', p.GetVar('Score') * 2); console.log('doubled');".into()), conditions: vec![] });
+            (o.id.clone(), o)
+        };
+        let _ = bid;
+        a.view.selected = None;
+        a.try_mode = true;
+        let mut h = harness(a);
+        h.run_steps(4);
+        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
+        let press = |h: &mut egui_kittest::Harness<'static, App>| click_at(h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
+        press(&mut h);
+        let r = h.state().try_run.as_ref().unwrap();
+        assert_eq!(r.vars["score"], Value::Num(8.0), "the script doubled the score");
+        assert_eq!(r.console, ["doubled"]);
+        assert!(h.state().try_note.is_none(), "{:?}", h.state().try_note);
+        // A script that fails says so in the dialog.
+        h.state_mut().project.as_mut().unwrap().slides[0].triggers[0].action = Action::RunJavaScript("document.title = 'x';".into());
+        press(&mut h);
+        let note = h.state().try_note.clone().expect("a failed script says so");
+        assert!(note.contains("script") && note.contains("document") && note.contains("Preview"), "{note}");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-script.png")).unwrap(); }
     }
 
     /// A button on the base layer, a layer over it that is showing, and Try It on with that layer already shown.
