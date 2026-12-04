@@ -726,8 +726,10 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
     }
     ui.data_mut(|d| d.insert_temp(state_id, (hsv.h, hsv.s, hsv.v, [cur.0, cur.1, cur.2])));
 
-    // The color, and how to say it: a hex code, or red, green and blue.
+    // The color, and how to say it: a hex code, or red, green and blue. These rows are exactly as wide as the picture above them.
     ui.add_space(6.0);
+    ui.scope(|ui| {
+    ui.set_width(W);
     let rgb_id = ui.id().with("rgb-mode");
     let mut rgb_mode: bool = ui.data(|d| d.get_temp(rgb_id)).unwrap_or(false);
     ui.horizontal(|ui| {
@@ -758,17 +760,23 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
     ui.add_space(4.0);
     let mut pct = (cur.3 as f32 / 255.0 * 100.0).round();
     if crate::panel::row(ui, "Opacity", "", |ui, cw| ui.add_sized([cw, crate::panel::ROW_H], egui::DragValue::new(&mut pct).range(0.0..=100.0).suffix(" %")).changed()) { cur.3 = (pct / 100.0 * 255.0).round() as u8; changed = true; }
+    });
     changed
 }
 
 /// The choices in a color menu: "none", the author's palette (when they have made one), recently used colors, and a free
 /// picker with a way to type a code, a + that adds the color to the palette and a pencil that edits the palette.
 pub(crate) fn color_popup(ui: &mut egui::Ui, cur: &mut Option<Rgba>, none_label: Option<&str>) -> bool {
+    color_popup_width(ui, cur, none_label, 232.0)
+}
+
+/// `color_popup` at a width of the caller's choosing: a menu uses the usual 232, a panel or window the width it has.
+pub(crate) fn color_popup_width(ui: &mut egui::Ui, cur: &mut Option<Rgba>, none_label: Option<&str>, width: f32) -> bool {
     let mut changed = false;
     // The menu is as wide as its picker: the swatches wrap at that width instead of stretching the menu, and every row below fits it.
-    ui.set_min_width(232.0);
-    ui.set_max_width(232.0);
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), 232.0f32));
+    ui.set_min_width(width);
+    ui.set_max_width(width);
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), width));
     if let Some(label) = none_label {
         if ui.selectable_label(cur.is_none(), label).clicked() { *cur = None; changed = true; }
     }
@@ -805,6 +813,25 @@ pub(crate) fn color_popup(ui: &mut egui::Ui, cur: &mut Option<Rgba>, none_label:
 /// Build a linear gradient: a bar to see it, markers to select, move, add and remove its colors, the angle, presets
 /// and the selected color's picker. All inline. True when anything changed.
 fn gradient_editor(ui: &mut egui::Ui, angle: &mut f32, stops: &mut Vec<(f32, Rgba)>, kind: &mut brainbend_doc::GradientKind, geom: &mut brainbend_doc::GradientGeom, slide_size: (f32, f32)) -> bool {
+    gradient_editor_in(ui, angle, stops, kind, geom, slide_size, true)
+}
+
+/// The width from here to the right edge of what can be seen: a panel's content can be a little wider than the part of it that shows.
+fn visible_width(ui: &egui::Ui) -> f32 {
+    ui.available_width().min(ui.clip_rect().right() - ui.cursor().left()).max(1.0)
+}
+
+/// The gradient of a shape: colors along a bar and an angle, without the background's shapes (radial, angular) and on-slide handles.
+pub(crate) fn shape_gradient_editor(ui: &mut egui::Ui, g: &mut brainbend_doc::Gradient, width: f32) -> bool {
+    let w = width.clamp(200.0, 720.0);
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), w));
+    let (mut kind, mut geom) = (brainbend_doc::GradientKind::Linear, brainbend_doc::GradientGeom::default());
+    let changed = gradient_editor_in(ui, &mut g.angle, &mut g.stops, &mut kind, &mut geom, (1.0, 1.0), false);
+    ui.ctx().data_mut(|d| d.remove_temp::<f32>(egui::Id::new("color-entry-width")));
+    changed
+}
+
+fn gradient_editor_in(ui: &mut egui::Ui, angle: &mut f32, stops: &mut Vec<(f32, Rgba)>, kind: &mut brainbend_doc::GradientKind, geom: &mut brainbend_doc::GradientGeom, slide_size: (f32, f32), rich: bool) -> bool {
     let mut changed = false;
     let w: f32 = ui.ctx().data(|d| d.get_temp(egui::Id::new("color-entry-width"))).unwrap_or(300.0);
     let sel_id = ui.id().with("stop");
@@ -812,27 +839,31 @@ fn gradient_editor(ui: &mut egui::Ui, angle: &mut f32, stops: &mut Vec<(f32, Rgb
     // The color being edited comes first: the project's colors, recent ones and a free picker.
     if let Some(st) = stops.get_mut(sel) {
         let mut c = Some(st.1);
-        if color_popup(ui, &mut c, None) { if let Some(n) = c { st.1 = n; changed = true; } }
+        if color_popup_width(ui, &mut c, None, w) { if let Some(n) = c { st.1 = n; changed = true; } }
     }
     ui.add_space(8.0);
     // The shape of the gradient.
-    ui.columns(4, |cols| {
+    if rich { ui.columns(4, |cols| {
         for (i, k) in brainbend_doc::GradientKind::ALL.into_iter().enumerate() {
+            cols[i].spacing_mut().button_padding.x = 2.0;
             if cols[i].add_sized([cols[i].available_width(), 22.0], egui::Button::selectable(*kind == k, k.label())).clicked() && *kind != k { *kind = k; changed = true; }
         }
-    });
+    }); }
     ui.add_space(8.0);
     // The bar, with a marker under it for each color. Click the bar to add a color; drag a marker to move it.
     let (bar_full, bar_resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
-    let bar = bar_full.shrink2(egui::vec2(8.0, 0.0));
+    // The bar runs the full width; the markers below sit inside it, and a thin tick joins each to its place on the bar.
+    let bar = bar_full;
     paint_gradient(&ui.painter_at(bar), bar, 90.0, stops);
     ui.painter().rect_stroke(bar, 3.0, egui::Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Inside);
     let (strip_full, _) = ui.allocate_exact_size(egui::vec2(w, 18.0), egui::Sense::hover());
-    let strip = strip_full.shrink2(egui::vec2(8.0, 0.0));
+    let strip = strip_full;
     let mut moved: Option<(usize, f32)> = None;
     for i in 0..stops.len() {
         let x = strip.left() + stops[i].0.clamp(0.0, 1.0) * strip.width();
-        let m = egui::Rect::from_center_size(egui::pos2(x, strip.center().y), egui::vec2(16.0, 16.0));
+        let mx = x.clamp(strip.left() + 8.5, strip.right() - 8.5);
+        ui.painter().line_segment([egui::pos2(x, strip.top() - 2.0), egui::pos2(mx, strip.top() + 2.0)], egui::Stroke::new(1.5, if sel == i { ACCENT } else { egui::Color32::from_gray(120) }));
+        let m = egui::Rect::from_center_size(egui::pos2(mx, strip.center().y + 1.0), egui::vec2(16.0, 16.0));
         let r = ui.interact(m, ui.id().with(("stop-marker", i)), egui::Sense::click_and_drag());
         if r.clicked() || r.drag_started() { sel = i; }
         if let (true, Some(p)) = (r.dragged(), r.interact_pointer_pos()) { moved = Some((i, ((p.x - strip.left()) / strip.width()).clamp(0.0, 1.0))); }
@@ -855,17 +886,17 @@ fn gradient_editor(ui: &mut egui::Ui, angle: &mut f32, stops: &mut Vec<(f32, Rgb
     if let Some(s) = selected { sel = stops.iter().position(|x| *x == s).unwrap_or(0); }
     ui.add_space(2.0);
     ui.weak("Click the bar to add a color. Drag a marker to move it.");
-    ui.weak(match *kind {
+    if rich { ui.weak(match *kind {
         brainbend_doc::GradientKind::Radial => "On the slide, drag the middle dot to move the centre and the other dot to change the size.",
         brainbend_doc::GradientKind::Angular => "On the slide, drag the middle dot to move the centre and the other dot to change where it starts.",
         _ => "On the slide, drag the two dots to set where the gradient starts and ends.",
-    });
+    }); }
     let home = {
         let mut g = brainbend_doc::GradientGeom::default();
         if matches!(*kind, brainbend_doc::GradientKind::Linear | brainbend_doc::GradientKind::Reflected) { g.line = Some(brainbend_doc::GradientGeom::fitted_line(*angle, slide_size.0, slide_size.1)); }
         g
     };
-    if *geom != home && ui.small_button("Reset Position").on_hover_text("Back to filling the slide from its middle").clicked() { *geom = home; changed = true; }
+    if rich && *geom != home && ui.small_button("Reset Position").on_hover_text("Back to filling the slide from its middle").clicked() { *geom = home; changed = true; }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label(format!("Color {} of {}", sel + 1, stops.len()));
@@ -2781,7 +2812,7 @@ fn styled_like(before: &Object, proto: &Object) -> Object {
 pub(crate) fn background_controls(ui: &mut egui::Ui, bg: &mut Option<Background>, theme: &brainbend_doc::Theme, slide_size: (f32, f32), inherits: bool, picture_name: Option<String>, want_picture: &mut bool) -> bool {
     let mut changed = false;
     // The picker takes the width the panel has, so there is no empty strip beside it.
-    let w = ui.available_width().clamp(200.0, 720.0);
+    let w = visible_width(ui).clamp(200.0, 720.0);
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), w));
     // What kind of background. A slide with none uses its layout's (or plain white on the master).
     let kind = match &*bg { None => 1, Some(Background::Solid(_)) => 1, Some(Background::Gradient { .. }) => 2, Some(Background::Image { .. }) => 3 };
@@ -2808,11 +2839,11 @@ pub(crate) fn background_controls(ui: &mut egui::Ui, bg: &mut Option<Background>
         None => {
             // Nothing set yet: offer the color picker on white. The slide changes once a color is chosen.
             let mut cur_c = Some(Rgba(255, 255, 255, 255));
-            if color_popup(ui, &mut cur_c, None) { if let Some(n) = cur_c { *bg = Some(Background::Solid(n)); changed = true; } }
+            if color_popup_width(ui, &mut cur_c, None, w) { if let Some(n) = cur_c { *bg = Some(Background::Solid(n)); changed = true; } }
         }
         Some(Background::Solid(c)) => {
             let mut cur_c = Some(*c);
-            if color_popup(ui, &mut cur_c, None) { if let Some(n) = cur_c { *c = n; changed = true; } }
+            if color_popup_width(ui, &mut cur_c, None, w) { if let Some(n) = cur_c { *c = n; changed = true; } }
         }
         Some(Background::Gradient { angle, stops, kind, geom }) => changed |= gradient_editor(ui, angle, stops, kind, geom, slide_size),
         Some(Background::Image { .. }) => {

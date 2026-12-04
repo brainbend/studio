@@ -353,8 +353,36 @@ fn panel_fill_and_line(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) 
     let is_pic = matches!(obj.kind, Kind::Image);
     let is_line = matches!(obj.kind, Kind::Line | Kind::LineUp);
     section(ui, "fill-line", "Fill and Line", true, |ui| {
+        // The width the rows have; the gradient's controls are as wide as this and no wider.
+        let body_w = ui.available_width();
         if !is_line && !is_pic { row(ui, "Style", |ui, _| quick_styles(ui, obj, changed)); }
-        if !is_line && !is_pic { row(ui, "Fill", |ui, w| { *changed |= color_field(ui, w, &mut obj.fill, Some("No fill")); }); }
+        if !is_line && !is_pic {
+            // A solid color or a gradient: the same two choices as a slide's background.
+            let has_gradient = obj.gradient.as_ref().is_some_and(|g| !g.stops.is_empty());
+            row(ui, "Fill Type", |ui, _| {
+                if let Some(k) = panel::choice(ui, &["Solid", "Gradient"], has_gradient as usize) {
+                    if k == 1 && !has_gradient {
+                        let from = obj.fill.unwrap_or(Rgba(79, 129, 189, 255));
+                        let to = Rgba((from.0 as f32 * 0.55) as u8, (from.1 as f32 * 0.55) as u8, (from.2 as f32 * 0.55) as u8, from.3);
+                        obj.gradient = Some(brainbend_doc::Gradient { angle: 180.0, stops: vec![(0.0, from), (1.0, to)] });
+                        obj.fill = Some(from);
+                        *changed = true;
+                    } else if k == 0 && has_gradient {
+                        obj.fill = obj.gradient.as_ref().and_then(|g| g.stops.first().map(|s| s.1)).or(obj.fill);
+                        obj.gradient = None;
+                        *changed = true;
+                    }
+                }
+            });
+            if has_gradient {
+                if let Some(g) = obj.gradient.as_mut() {
+                    // In a scope of its own, so the width it pins for its picker does not narrow or widen the rows below.
+                    if ui.scope(|ui| shape_gradient_editor(ui, g, body_w)).inner { obj.fill = g.stops.first().map(|s| s.1); *changed = true; }
+                }
+            } else {
+                row(ui, "Fill", |ui, w| { *changed |= color_field(ui, w, &mut obj.fill, Some("No fill")); });
+            }
+        }
         row(ui, if is_line { "Line" } else { "Outline" }, |ui, w| {
             let mut c = obj.stroke.map(|s| s.color);
             if color_field(ui, w, &mut c, Some("No outline")) {

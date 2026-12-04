@@ -14152,6 +14152,45 @@ mod tests {
         shot("props-web-items.png", &|a| add_kind(a, &|k| matches!(k, brainbend_doc::lesson::BlockKind::Items { .. })), &["Layout"]);
     }
 
+    #[test]
+    fn gui_a_shape_can_be_filled_with_a_gradient_and_back_to_a_solid() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.one_section = false;
+        a.insert_rect();
+        let mut h = harness(a);
+        h.run_steps(6);
+        let get = |h: &egui_kittest::Harness<'static, App>| h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].clone();
+        assert!(get(&h).gradient.is_none());
+        h.get_by_label("Gradient").click();
+        h.run_steps(4);
+        let o = get(&h);
+        let g = o.gradient.expect("a gradient fill");
+        assert!(g.stops.len() >= 2 && o.fill == Some(g.stops[0].1), "two colors, and the flat fill holds the first");
+        h.get_by_label("Solid").click();
+        h.run_steps(4);
+        assert!(get(&h).gradient.is_none() && get(&h).fill.is_some(), "back to a solid keeps the first color");
+    }
+
+    /// The shape's gradient controls in a tall window, so all of them show (BRAINBEND_SHOT_DIR: props-media-shape-gradient-tall.png).
+    #[test]
+    fn shot_shape_gradient_tall() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = app();
+        a.one_section = false;
+        a.insert_rect();
+        let o = &mut a.project.as_mut().unwrap().slides[0].layers[0].objects[0];
+        if std::env::var_os("SHAPE_SOLID").is_none() { o.gradient = Some(brainbend_doc::Gradient { angle: 180.0, stops: vec![(0.0, Rgba(79, 129, 189, 255)), (1.0, Rgba(40, 70, 110, 255))] }); }
+        o.fill = Some(Rgba(79, 129, 189, 255));
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1500.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
+        h.run_steps(8);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("props-media-shape-gradient-tall.png")).unwrap();
+    }
+
     /// The media lesson's Properties panel for a slide, a shape and a picture (BRAINBEND_SHOT_DIR: props-media-*.png).
     #[test]
     fn shot_media_properties_panels() {
@@ -14168,6 +14207,9 @@ mod tests {
         };
         shot("props-media-slide.png", &|a| { a.view.selected = None; }, &["Background", "Timeline", "Transition", "Navigation"]);
         shot("props-media-shape.png", &|a| { a.insert_rect(); }, &["Fill and Line", "Size and Position", "Accessibility"]);
+        shot("props-media-slide-gradient.png", &|a| { a.view.selected = None; let t = a.project.as_ref().unwrap().theme.clone(); a.project.as_mut().unwrap().slides[0].background = Some(Background::gradient(135.0, t.color(4), t.color(5))); }, &["Background"]);
+        shot("props-media-shape-gradient.png", &|a| { a.insert_rect(); let o = &mut a.project.as_mut().unwrap().slides[0].layers[0].objects[0]; o.gradient = Some(brainbend_doc::Gradient { angle: 180.0, stops: vec![(0.0, Rgba(79, 129, 189, 255)), (1.0, Rgba(40, 70, 110, 255))] }); o.fill = Some(Rgba(79, 129, 189, 255)); }, &[]);
+        shot("props-media-shape-line.png", &|a| { a.insert_rect(); }, &[]);
         shot("props-media-text.png", &|a| { a.insert_text(); }, &["Text Formatting"]);
         shot("props-media-text-paragraph.png", &|a| { a.insert_text(); }, &["Paragraph"]);
         shot("props-media-text-animation.png", &|a| { a.insert_text(); }, &["Animation"]);

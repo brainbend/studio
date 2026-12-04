@@ -89,7 +89,8 @@ pub(crate) fn choice(ui: &mut egui::Ui, labels: &[&str], current: usize) -> Opti
             if r.clicked() { chosen = Some(i); }
         }
     });
-    ui.add_space(GAP - 2.0);
+    // Space below, but only in a column: in a row it would push the row past its edge.
+    if !ui.layout().main_dir().is_horizontal() { ui.add_space(GAP - 2.0); }
     chosen
 }
 
@@ -113,8 +114,12 @@ pub(crate) fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, control: impl Fn
                 let l = ui.add(egui::Label::new(label).wrap());
                 if !tip.is_empty() { l.on_hover_text(tip); }
             });
-            let cw = ui.available_width();
-            control(ui, cw)
+            // The gap after the label comes out of the control's width, so the control ends where the panel does.
+            let cw = (ui.max_rect().right() - ui.next_widget_position().x).max(0.0);
+            ui.allocate_ui_with_layout(egui::vec2(cw, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_width(cw);
+                control(ui, cw)
+            }).inner
         }).inner
     } else {
         ui.vertical(|ui| {
