@@ -102,6 +102,7 @@ fn main() -> eframe::Result {
             font_store::start(&cc.egui_ctx);
             brainbend_spell::warm();
             install_theme(&cc.egui_ctx);
+            cc.egui_ctx.set_theme(font_store::theme_preference(&font_store::theme_choice()));
             let mut app = App::default();
             update::clean_up_after_update();
             app.recent_file = recent::list_path();
@@ -183,6 +184,12 @@ struct App {
     preview_device: String,
     /// Whether a phone or tablet frame also acts like a touch device, in the Chrome family (see `cdp`).
     preview_emulate: bool,
+    /// The look of the interface: "system" (follows the computer), "light" or "dark".
+    ui_theme: String,
+    /// The font the interface is drawn in (one of `font_store::UI_FONTS`).
+    ui_font: String,
+    /// The tools switched off in Studio Settings (by their setting key): out of the menus, command search and keys.
+    tools_hidden: Vec<String>,
     /// The slides last shown in the browser preview (by id), what the project looked like then, and what has been seen of it since: while the
     /// preview window is open, an edit that has settled is sent to it.
     preview_ids: Vec<String>,
@@ -573,7 +580,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_emulate: prefs::get_bool("preview_emulate").unwrap_or(true), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_emulate: prefs::get_bool("preview_emulate").unwrap_or(true), ui_theme: font_store::theme_choice(), ui_font: font_store::ui_font_choice(), tools_hidden: prefs::get_str("tools_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
@@ -873,6 +880,8 @@ impl Tool {
     fn title(self) -> &'static str {
         match self { Tool::Variables => "Variables", Tool::FocusOrder => "Focus Order", Tool::Spelling => "Spelling", Tool::Find => "Find and Replace", Tool::Check => "Project Check", Tool::Colors => "Brand Colors" }
     }
+    /// Whether Studio Settings has a switch for the tool. (Find and Replace stays: Edit > Find and its key are everyday commands.)
+    fn can_hide(self) -> bool { self != Tool::Find }
     fn index(self) -> usize { TOOLS.iter().position(|t| *t == self).unwrap_or(0) }
     /// The setting that remembers where the tool was left.
     fn key(self) -> &'static str {
@@ -1057,6 +1066,9 @@ fn dock_drag_overlay(ctx: &egui::Context) {
 }
 
 impl App {
+    /// Whether the tool has been switched off in Studio Settings.
+    fn tool_hidden(&self, t: Tool) -> bool { t.can_hide() && self.tools_hidden.iter().any(|k| k == t.key()) }
+
     fn is_tool_id(g: usize) -> bool { (TOOL_TAB..TOOL_TAB + TOOLS.len()).contains(&g) }
 
     fn tool_of(g: usize) -> Option<Tool> { if Self::is_tool_id(g) { TOOLS.get(g - TOOL_TAB).copied() } else { None } }
@@ -8368,7 +8380,7 @@ impl App {
         self.refresh_icons();
         if let Some(e) = self.view.start_edit.take() { self.view.editing = Some(e); }
         if let Some(t) = self.clip_out.take() { ctx.copy_text(t.clone()); self.clip_text = t; }
-        if self.project.is_some() && ctx.input(|i| i.key_pressed(egui::Key::F7)) { self.open_spelling(); }
+        if self.project.is_some() && !self.tool_hidden(Tool::Spelling) && ctx.input(|i| i.key_pressed(egui::Key::F7)) { self.open_spelling(); }
         if ctx.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::K)) { self.palette = if self.palette.is_some() { None } else { Some(palette::State::open()) }; }
         if self.project.is_some() && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) { self.run_cmd(commands::Cmd::Find); }
         self.edit_keys(ctx);
@@ -16861,6 +16873,45 @@ mod tests {
         open_bars(&h, 0, &["Hotspot"]);
         h.run_steps(8);
         assert!(h.query_all_by_label("Outline").count() > 0, "the outline tool is in the hotspot's tab");
+    }
+
+    #[test]
+    fn studio_settings_choose_the_theme_and_the_interface_font_and_switch_tools_off() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.open_file_page(backstage::FilePage::Settings);
+        let mut h = harness(a);
+        h.state_mut().view.selected = None;
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 15u8)), vec!["studio-look".to_string(), "studio-tools".to_string()]));
+        h.run_steps(6);
+        assert!(h.query_by_label("Theme").is_some() && h.query_by_label("Interface Font").is_some(), "the Appearance group");
+        assert!(h.query_by_label("Project Check").is_some() && h.query_by_label("Brand Colors").is_some() && h.query_by_label("Variables").is_some(), "a switch for each tool");
+        assert!(h.query_by_label("Find and Replace").is_none(), "Find and Replace stays: it is an everyday command");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("settings-look.png")).unwrap(); }
+        // The defaults: follow the computer, Inter, every tool on.
+        let d = h.state().settings_draft();
+        assert_eq!((d.ui_theme.as_str(), d.ui_font.as_str(), d.tools_hidden.len()), ("system", "Inter", 0));
+        // Choosing changes them.
+        let mut d = h.state().settings_draft();
+        d.ui_theme = "dark".into();
+        d.ui_font = "Lato".into();
+        d.tools_hidden = vec![Tool::Spelling.key().to_string(), Tool::Colors.key().to_string()];
+        h.state_mut().apply_settings(d);
+        h.run_steps(3);
+        assert_eq!(h.ctx.theme(), egui::Theme::Dark, "the theme was applied");
+        assert_eq!((h.state().ui_theme.as_str(), h.state().ui_font.as_str()), ("dark", "Lato"));
+        // A hidden tool is out of the menu, command search and its key; the others stay.
+        let a = h.state();
+        assert!(a.tool_hidden(Tool::Spelling) && a.tool_hidden(Tool::Colors) && !a.tool_hidden(Tool::Check) && !a.tool_hidden(Tool::Find));
+        assert!(!a.cmd_enabled(commands::Cmd::Tool(Tool::Spelling)) && !a.cmd_enabled(commands::Cmd::Tool(Tool::Colors)), "greyed out where a menu cannot drop it");
+        let labels: Vec<String> = a.palette_entries().into_iter().map(|e| e.label).collect();
+        assert!(!labels.iter().any(|l| l == "Spelling" || l == "Brand Colors"), "{labels:?}");
+        assert!(labels.iter().any(|l| l == "Project Check") && labels.iter().any(|l| l == "Variables"));
+        // Turning them back on brings them back.
+        let mut d = h.state().settings_draft();
+        d.tools_hidden.clear();
+        h.state_mut().apply_settings(d);
+        assert!(!h.state().tool_hidden(Tool::Spelling));
     }
 
     #[test]

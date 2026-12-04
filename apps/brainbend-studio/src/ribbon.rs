@@ -1232,6 +1232,11 @@ pub(crate) struct SettingsDraft {
     pub(crate) preview_device: String,
     /// Whether a phone or tablet frame also acts like a touch device, in the Chrome family.
     pub(crate) preview_emulate: bool,
+    /// "system", "light" or "dark"; and the interface font.
+    pub(crate) ui_theme: String,
+    pub(crate) ui_font: String,
+    /// The tools switched off (by their setting key).
+    pub(crate) tools_hidden: Vec<String>,
     /// The objects left off the insert bar (by name).
     pub(crate) hidden: Vec<String>,
     /// The buttons left off a web lesson's bar (by name).
@@ -1249,6 +1254,20 @@ pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
         panel::toggle(ui, &mut d.one, "Open One Section at a Time", "In the Properties panel, opening a section closes the one that was open. Turn it off to keep several open at once.");
         panel::toggle(ui, &mut d.each_tab, "Open Every Slide in a New Tab", "Otherwise a slide chosen in the slide list replaces the one in the tab. Double-click or middle-click a slide, or use its menu, to open it in a tab of its own.");
         panel::toggle(ui, &mut d.menu_bar, "Show the Menu Bar", "File, Edit, View, Window and Help along the top of the window");
+    });
+    section(ui, "studio-look", "Appearance", false, |ui| {
+        let theme_name = match d.ui_theme.as_str() { "light" => "Light", "dark" => "Dark", _ => "Same as the Computer" };
+        panel::row(ui, "Theme", "Light or dark for the app's own windows and panels. Slides are not changed.", |ui, cw| {
+            format_panel::fit_combo(ui, "ui-theme", cw, theme_name, |ui| {
+                for (key, name) in [("system", "Same as the Computer"), ("light", "Light"), ("dark", "Dark")] { if ui.selectable_label(d.ui_theme == key, name).clicked() { d.ui_theme = key.into(); } }
+            });
+        });
+        panel::row(ui, "Interface Font", "The font the app's own buttons, panels and menus are drawn in. Slide text uses the fonts you choose for it.", |ui, cw| {
+            let current = d.ui_font.clone();
+            format_panel::fit_combo(ui, "ui-font", cw, &current, |ui| {
+                for name in crate::font_store::UI_FONTS { if ui.selectable_label(d.ui_font == name, name).clicked() { d.ui_font = name.to_string(); } }
+            });
+        });
     });
     section(ui, "studio-insert", "Insert Bar", false, |ui| {
         panel::toggle(ui, &mut d.insert_bar, "Show the Insert Bar", "The row above the slide with + Add and the objects you add most");
@@ -1290,6 +1309,13 @@ pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
         if let Some(i) = panel::choice(ui, &names, usize::MAX) { d.preset = Some(crate::dock::Preset::ALL[i]); }
         ui.add_space(4.0);
         panel::note(ui, "Standard is how the app started. Tools go back to windows of their own.");
+    });
+    section(ui, "studio-tools", "Tools Shown", false, |ui| {
+        panel::note(ui, "Hide the tools you do not use. A hidden tool leaves the Tools menu, command search and its key.");
+        for t in crate::TOOLS.into_iter().filter(|t| t.can_hide()) {
+            let mut on = !d.tools_hidden.iter().any(|k| k == t.key());
+            if panel::toggle(ui, &mut on, t.title(), "") { d.tools_hidden.retain(|k| k != t.key()); if !on { d.tools_hidden.push(t.key().to_string()); } }
+        }
     });
     section(ui, "studio-shows", "Panels Shown", false, |ui| {
         panel::note(ui, "Hide what you do not use. For example, hide Properties if the AI does most of the designing.");
@@ -1666,11 +1692,14 @@ impl App {
 
     /// The settings as they are now, for the controls to change; `apply_settings` puts what they changed back.
     pub(crate) fn settings_draft(&self) -> SettingsDraft {
-        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, preview_browser: self.preview_browser.clone(), preview_app_window: self.preview_app_window, preview_device: self.preview_device.clone(), preview_emulate: self.preview_emulate, hidden: self.insert_hidden.clone(), hidden_blocks: self.lesson_hidden.clone(), panels: self.panels }
+        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, preview_browser: self.preview_browser.clone(), preview_app_window: self.preview_app_window, preview_device: self.preview_device.clone(), preview_emulate: self.preview_emulate, ui_theme: self.ui_theme.clone(), ui_font: self.ui_font.clone(), tools_hidden: self.tools_hidden.clone(), hidden: self.insert_hidden.clone(), hidden_blocks: self.lesson_hidden.clone(), panels: self.panels }
     }
 
     pub(crate) fn apply_settings(&mut self, d: SettingsDraft) {
-        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, preview_browser, preview_app_window, preview_device, preview_emulate, hidden, hidden_blocks, panels } = d;
+        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, preview_browser, preview_app_window, preview_device, preview_emulate, ui_theme, ui_font, tools_hidden, hidden, hidden_blocks, panels } = d;
+        if ui_theme != self.ui_theme { crate::prefs::set_str("ui_theme", &ui_theme); if let Some(ctx) = &self.ctx_copy { ctx.set_theme(crate::font_store::theme_preference(&ui_theme)); } self.ui_theme = ui_theme; }
+        if ui_font != self.ui_font { crate::prefs::set_str("ui_font", &ui_font); if let Some(ctx) = &self.ctx_copy { crate::font_store::set_ui_font(ctx, &ui_font); } self.ui_font = ui_font; }
+        if tools_hidden != self.tools_hidden { crate::prefs::set_str("tools_hidden", &tools_hidden.join("|")); self.tools_hidden = tools_hidden; }
         if preview_emulate != self.preview_emulate { crate::prefs::set_bool("preview_emulate", preview_emulate); self.preview_emulate = preview_emulate; }
         if preview_device != self.preview_device { crate::prefs::set_str("preview_device", &preview_device); self.preview_device = preview_device; }
         if preview_browser != self.preview_browser { crate::prefs::set_str("preview_browser", &preview_browser); self.preview_browser = preview_browser; }

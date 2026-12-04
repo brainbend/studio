@@ -50,6 +50,7 @@ impl App {
             for item in items {
                 match item {
                     Item::Do(Cmd::CommandSearch) => {}
+                    Item::Do(Cmd::Tool(t)) if self.tool_hidden(t) => {}
                     Item::Do(c) => add(self, menu, c),
                     Item::Sub(name, cmds) => { for c in cmds { add(self, &format!("{menu} > {name}"), c); } }
                     Item::Gap | Item::Gallery => {}

@@ -207,6 +207,7 @@ impl App {
         let has = self.project.is_some();
         let slides = self.editing_slides();
         match c {
+            Cmd::Tool(t) if self.tool_hidden(t) => false,
             Cmd::CommandSearch | Cmd::New | Cmd::Open | Cmd::Settings | Cmd::About | Cmd::Quit | Cmd::DarkMode | Cmd::ShowMenuBar | Cmd::ShowInsertBar | Cmd::SubmitIssue | Cmd::Community | Cmd::TogglePanel(_) | Cmd::Preset(_) => true,
             Cmd::Docs => false,
             Cmd::Tool(crate::Tool::Find) => true,
@@ -286,7 +287,9 @@ impl App {
             Cmd::ShowInsertBar => { self.show_insert_bar = !self.show_insert_bar; crate::prefs::set_bool("show_insert_bar", self.show_insert_bar); }
             Cmd::DarkMode => if let Some(ctx) = &self.ctx_copy {
                 let dark = ctx.theme() == egui::Theme::Dark;
-                ctx.set_theme(if dark { egui::ThemePreference::Light } else { egui::ThemePreference::Dark });
+                self.ui_theme = if dark { "light" } else { "dark" }.into();
+                ctx.set_theme(crate::font_store::theme_preference(&self.ui_theme));
+                crate::prefs::set_str("ui_theme", &self.ui_theme);
             },
             Cmd::CommandSearch => self.palette = Some(crate::palette::State::open()),
             Cmd::Docs => {}
@@ -378,6 +381,7 @@ impl App {
                                 }
                             });
                         }
+                        Item::Do(Cmd::Tool(t)) if self.tool_hidden(t) => {}
                         Item::Do(c) => {
                             let mut button = egui::Button::new(c.label());
                             if let Some(sc) = c.shortcut() { button = button.shortcut_text(sc); }
