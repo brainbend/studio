@@ -188,6 +188,8 @@ struct App {
     try_drag: Option<String>,
     /// The entry fields on the slide while trying, with where each is on the screen, for the text boxes laid over them.
     try_inputs: Vec<(String, egui::Rect)>,
+    /// The video and audio objects on the slide while trying, with where each is on the screen, for the clock drawn over them.
+    try_media: Vec<(String, egui::Rect)>,
     /// What the last press in Try It did that Try It does not run (a jump to another slide, say), for the banner.
     try_note: Option<String>,
     /// The States tab's viewed state is on its object for the length of a frame.
@@ -572,7 +574,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_run: None, try_hover: None, try_vars: false, try_looks: HashMap::new(), try_drag: None, try_inputs: vec![], try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_run: None, try_hover: None, try_vars: false, try_looks: HashMap::new(), try_drag: None, try_inputs: vec![], try_media: vec![], try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
@@ -8635,7 +8637,7 @@ impl App {
         // Esc closes the unsupported-action dialog first; a second Esc stops Try It.
         if try_on && ctx.input(|i| i.key_pressed(egui::Key::Escape)) { if self.try_note.is_some() { self.try_note = None; } else { self.try_mode = false; } }
         let try_on = self.try_mode;
-        if !try_on { self.try_run = None; self.try_note = None; self.try_hover = None; self.try_looks.clear(); self.try_drag = None; self.try_inputs.clear(); }
+        if !try_on { self.try_run = None; self.try_note = None; self.try_hover = None; self.try_looks.clear(); self.try_drag = None; self.try_inputs.clear(); self.try_media.clear(); }
         let (slide, shown) = if try_on {
             let proj = self.project.as_ref().unwrap();
             // A run begins with Try It; arriving at another slide by other means (the slide list) enters it with the variables as they are.
@@ -8691,6 +8693,8 @@ impl App {
                 }
             }
             self.try_inputs = inputs;
+            self.try_media = tslide.layers.iter().flat_map(|l| l.objects.iter()).filter(|o| !o.hidden && matches!(o.kind, Kind::Video | Kind::Audio))
+                .map(|o| (o.id.clone(), egui::Rect::from_min_size(origin + egui::vec2(o.x, o.y) * scale, egui::vec2(o.w, o.h) * scale))).collect();
             let layers_now = self.try_run.as_ref().map(|r| r.layers.clone()).unwrap_or_default();
             let tshown: Vec<usize> = std::iter::once(0).chain(slide.layers.iter().enumerate().skip(1).filter(|(_, l)| layers_now.contains(&l.id)).map(|(i, _)| i)).collect();
             let mut hit = resp.hover_pos().and_then(|p| hit_object(&tslide, &tshown, (p - origin) / scale, scale));
@@ -8899,7 +8903,37 @@ impl App {
             painter.rect_filled(strip, 0.0, egui::Color32::from_rgb(11, 110, 105).gamma_multiply(0.92));
             let font = egui::FontId::proportional(12.5);
             painter.text(strip.center_top() + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Try It is On. Press buttons and use the lesson as a learner would: variables, conditions, jumps, layers, states, timelines and animations all run.", font.clone(), egui::Color32::WHITE);
-            painter.text(strip.center_top() + egui::vec2(0.0, 29.0), egui::Align2::CENTER_CENTER, "Not run yet: video, audio, JavaScript. Use Preview for all functionality.", font, egui::Color32::from_white_alpha(215));
+            painter.text(strip.center_top() + egui::vec2(0.0, 29.0), egui::Align2::CENTER_CENTER, "Video and audio keep time (no sound or picture) and JavaScript does not run. Use Preview for all functionality.", font, egui::Color32::from_white_alpha(215));
+            // Each video and audio clip: a play mark, how far along it is and how long it is. No sound or picture is made; the clock is what triggers use.
+            let clips = self.try_media.clone();
+            let mmss = |ms: f64| { let t = (ms / 1000.0).floor() as u64; format!("{}:{:02}", t / 60, t % 60) };
+            for (id, rect) in clips {
+                let (pos, playing, len) = match (self.project.as_ref(), self.try_run.as_mut()) {
+                    (Some(p), Some(r)) => { let len = r.clip_len(p, &id); let c = r.clip(&id).cloned().unwrap_or_default(); (c.pos, c.playing, len) }
+                    _ => continue,
+                };
+                let h = (30.0 * scale.max(0.6)).clamp(22.0, 36.0);
+                let strip = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - h), rect.max);
+                let q = painter.with_clip_rect(rect);
+                q.rect_filled(strip, 0.0, egui::Color32::from_black_alpha(170));
+                let m = strip.left_center() + egui::vec2(h * 0.55, 0.0);
+                let d = h * 0.22;
+                if playing {
+                    q.rect_filled(egui::Rect::from_center_size(m - egui::vec2(d * 0.5, 0.0), egui::vec2(d * 0.6, d * 2.0)), 0.0, egui::Color32::WHITE);
+                    q.rect_filled(egui::Rect::from_center_size(m + egui::vec2(d * 0.5, 0.0), egui::vec2(d * 0.6, d * 2.0)), 0.0, egui::Color32::WHITE);
+                } else {
+                    q.add(egui::Shape::convex_polygon(vec![m + egui::vec2(-d * 0.7, -d), m + egui::vec2(-d * 0.7, d), m + egui::vec2(d, 0.0)], egui::Color32::WHITE, egui::Stroke::NONE));
+                }
+                let label = match len { Some(l) => format!("{} / {}", mmss(pos), mmss(l)), None => mmss(pos) };
+                let font = egui::FontId::monospace((h * 0.42).clamp(9.0, 14.0));
+                let text_w = q.layout_no_wrap(label.clone(), font.clone(), egui::Color32::WHITE).size().x;
+                q.text(egui::pos2(strip.right() - 8.0, strip.center().y), egui::Align2::RIGHT_CENTER, label, font, egui::Color32::WHITE);
+                let track = egui::Rect::from_min_max(egui::pos2(strip.left() + h * 1.1, strip.center().y - 2.0), egui::pos2((strip.right() - text_w - 18.0).max(strip.left() + h * 1.1 + 10.0), strip.center().y + 2.0));
+                q.rect_filled(track, 2.0, egui::Color32::from_white_alpha(70));
+                if let Some(l) = len.filter(|l| *l > 0.0) {
+                    q.rect_filled(egui::Rect::from_min_max(track.min, egui::pos2(track.left() + track.width() * (pos / l).clamp(0.0, 1.0) as f32, track.bottom())), 2.0, egui::Color32::WHITE);
+                }
+            }
             // The entry fields: a real text box over each, which keeps what is typed in the field's variable.
             let fields = self.try_inputs.clone();
             let mut typed = false;
@@ -17410,6 +17444,43 @@ mod tests {
         // Dragging it to the left goes the other way.
         drag(&mut h, at(c, cy - 60.0), at(c - 120.0, cy));
         assert_eq!(value(&h), 2.0, "90 degrees the other way is about 2");
+    }
+
+    #[test]
+    fn try_it_runs_an_audio_clips_clock_when_it_is_pressed_and_runs_its_end_triggers() {
+        use brainbend_doc::{Asset, Value, Variable};
+        // A WAV file that lasts 2 seconds (8000 bytes a second).
+        let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        w.extend(16u32.to_le_bytes()); w.extend([1, 0, 1, 0]); w.extend(8000u32.to_le_bytes()); w.extend(8000u32.to_le_bytes()); w.extend([1, 0, 8, 0]);
+        w.extend(b"data"); w.extend(16000u32.to_le_bytes()); w.extend(vec![0u8; 16000]);
+        let mut a = app();
+        {
+            let p = a.project.as_mut().unwrap();
+            p.assets.insert("clip".into(), Asset { name: "clip.wav".into(), mime: "audio/wav".into(), bytes: w, file: None });
+            p.variables.push(Variable { id: "done".into(), name: "Done".into(), initial: Value::Bool(false), built_in: false });
+        }
+        let mut o = Object::new("clip-obj", "Narration", Kind::Audio, 200.0, 200.0, 600.0, 120.0);
+        o.asset = Some("clip".into());
+        a.insert(o);
+        a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "end".into(), owner: Owner::Object("clip-obj".into()), event: Event::MediaEnded, action: Action::SetVariable { variable: "done".into(), value: Value::Bool(true) }, conditions: vec![] });
+        a.view.selected = None;
+        a.try_mode = true;
+        let mut h = harness(a);
+        h.run_steps(4);
+        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
+        let at = { let o = h.state().project.as_ref().unwrap().slides[0].layers.iter().flat_map(|l| l.objects.iter()).find(|o| o.id == "clip-obj").unwrap().clone(); egui::vec2(o.x + o.w / 2.0, o.y + o.h / 3.0) };
+        click_at(&mut h, origin + at * scale);
+        assert!(h.state().try_run.as_ref().unwrap().clip("clip-obj").is_some_and(|c| c.playing), "pressing the audio plays it");
+        h.run_steps(6);
+        let pos = h.state().try_run.as_ref().unwrap().clip("clip-obj").map(|c| c.pos).unwrap_or(0.0);
+        assert!(pos > 0.0, "its clock runs: {pos}");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-audio.png")).unwrap(); }
+        // Wind it to just short of the end: it runs out and its trigger runs.
+        h.state_mut().try_run.as_mut().unwrap().media.get_mut("clip-obj").unwrap().pos = 1990.0;
+        h.run_steps(8);
+        let r = h.state().try_run.as_ref().unwrap();
+        assert!(r.clip("clip-obj").is_some_and(|c| c.ended && !c.playing), "it reached its end");
+        assert_eq!(r.vars["done"], Value::Bool(true), "the end trigger ran");
     }
 
     /// A button on the base layer, a layer over it that is showing, and Try It on with that layer already shown.

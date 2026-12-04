@@ -5,10 +5,22 @@
 //! rule exists twice and the two must be kept in step. What this does not run yet (timelines, animations, media, JavaScript,
 //! the LMS) is not done silently: the run keeps a list of what was asked for and left out, for the editor to say.
 use crate::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Triggers that start triggers (a variable changes, a state changes) go no deeper than this, as in the player.
 const MAX_DEPTH: u8 = 20;
+
+/// One video or audio clip while trying: where its clock is, and whether it is running. No sound or picture is made; the clock is what
+/// triggers, cue points and "plays to the end" need.
+#[derive(Clone, Debug, Default)]
+pub struct Clip {
+    /// How far along it is, in milliseconds.
+    pub pos: f64,
+    pub playing: bool,
+    pub ended: bool,
+    /// The cue points (by trigger id) that have been passed and not yet gone back behind.
+    cues: HashSet<String>,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Run {
@@ -33,6 +45,10 @@ pub struct Run {
     ended: bool,
     /// Objects whose animations were played again by a trigger, and the time on their layer's clock when they were.
     pub replayed: HashMap<String, f64>,
+    /// The clips that have been played, paused or sought.
+    pub media: HashMap<String, Clip>,
+    /// How long each file lasts (by asset key), looked up once; `None` when its header does not say.
+    lengths: HashMap<String, Option<f64>>,
     left_out: Vec<String>,
     depth: u8,
 }
@@ -179,6 +195,7 @@ impl Run {
         self.reached.clear();
         self.step_times.clear();
         self.replayed.clear();
+        self.media.clear();
         self.steps_done = 0;
         self.ended = false;
         if let Some(b) = p.slides[slide].layers.first() { self.start_layer(&b.id, 0.0); }
@@ -238,6 +255,7 @@ impl Run {
     pub fn click(&mut self, p: &Project, id: &str) {
         let owners = self.click_owners(p, id);
         if self.slide(p).into_iter().flat_map(|s| s.layers.iter().flat_map(|l| l.objects.iter())).any(|o| o.id == id && o.check.is_some()) { self.press_check(p, id); } else { self.press_state(p, id); }
+        self.toggle_clip(p, id);
         self.run_where(p, |t| matches!(t.event, Event::Click) && matches!(&t.owner, Owner::Object(o) if owners.iter().any(|x| x == o)));
     }
 
@@ -304,6 +322,86 @@ impl Run {
         if self.can_step(p, by) { self.enter(p, (self.slide as i32 + by) as usize); }
     }
 
+    // ---- media: video and audio clocks (no sound or picture) ---------------------------------------------------
+
+    fn is_media(&self, p: &Project, id: &str) -> bool {
+        self.slide(p).into_iter().flat_map(|s| s.layers.iter().flat_map(|l| l.objects.iter())).any(|o| o.id == id && matches!(o.kind, Kind::Video | Kind::Audio))
+    }
+
+    /// How long the clip of a video or audio object lasts, when its file says.
+    pub fn clip_len(&mut self, p: &Project, id: &str) -> Option<f64> {
+        let key = self.slide(p)?.layers.iter().flat_map(|l| l.objects.iter()).find(|o| o.id == id && matches!(o.kind, Kind::Video | Kind::Audio))?.asset.clone()?;
+        if let Some(l) = self.lengths.get(&key) { return *l; }
+        let len = p.assets.get(&key).and_then(|a| crate::media::duration_ms(&a.bytes)).map(|n| n as f64);
+        self.lengths.insert(key, len);
+        len
+    }
+
+    /// Where a clip is, and whether it is running, when anything has played it.
+    pub fn clip(&self, id: &str) -> Option<&Clip> { self.media.get(id) }
+
+    fn play_clip(&mut self, p: &Project, id: &str) {
+        if !self.is_media(p, id) { return; }
+        let len = self.clip_len(p, id);
+        let c = self.media.entry(id.to_string()).or_default();
+        // Playing a clip that has finished plays it from the start.
+        if c.ended || len.is_some_and(|l| c.pos >= l) { c.pos = 0.0; c.ended = false; c.cues.clear(); }
+        c.playing = true;
+    }
+
+    fn pause_layer_media(&mut self, p: &Project, layer: &str) {
+        let ids: Vec<String> = self.slide(p).and_then(|s| s.layers.iter().find(|l| l.id == layer)).map(|l| l.objects.iter().map(|o| o.id.clone()).collect()).unwrap_or_default();
+        for id in ids { if let Some(c) = self.media.get_mut(&id) { c.playing = false; } }
+    }
+
+    /// Pressing a clip works its controls: audio with controls, and video when the player has a play button, play and pause it.
+    fn toggle_clip(&mut self, p: &Project, id: &str) {
+        let Some(o) = self.slide(p).into_iter().flat_map(|s| s.layers.iter().flat_map(|l| l.objects.iter())).find(|o| o.id == id) else { return };
+        let controlled = match o.kind { Kind::Audio => o.media.controls, Kind::Video => p.player.controls.play_pause, _ => false };
+        if !controlled { return; }
+        if self.media.get(id).is_some_and(|c| c.playing) { if let Some(c) = self.media.get_mut(id) { c.playing = false; } } else { self.play_clip(p, id); }
+    }
+
+    /// Cue points: "media reaches" runs once each time playback passes the time, and again after going back behind it.
+    fn cue_check(&mut self, p: &Project, id: &str) {
+        let Some(c) = self.media.get(id) else { return };
+        let pos = c.pos;
+        let cues: Vec<Trigger> = self.slide(p).map(|s| s.triggers.iter().filter(|t| matches!(&t.owner, Owner::Object(o) if o == id) && matches!(t.event, Event::MediaReaches(_))).cloned().collect()).unwrap_or_default();
+        for t in cues {
+            let Event::MediaReaches(at) = t.event else { continue };
+            let at = at as f64;
+            let fired = self.media.get(id).is_some_and(|c| c.cues.contains(&t.id));
+            if pos >= at && !fired {
+                if let Some(c) = self.media.get_mut(id) { c.cues.insert(t.id.clone()); }
+                if self.holds(&t) { self.run_one(p, &t); }
+            } else if pos < at - 250.0 && fired {
+                if let Some(c) = self.media.get_mut(id) { c.cues.remove(&t.id); }
+            }
+        }
+    }
+
+    /// The running clips move on by `ms`: cue points are passed, and a clip that gets to its end stops (or goes round again when it loops).
+    fn advance_media(&mut self, p: &Project, ms: f64) {
+        let playing: Vec<String> = self.media.iter().filter(|(_, c)| c.playing).map(|(id, _)| id.clone()).collect();
+        for id in playing {
+            let len = self.clip_len(p, &id);
+            let looped = self.slide(p).into_iter().flat_map(|s| s.layers.iter().flat_map(|l| l.objects.iter())).find(|o| o.id == id).is_some_and(|o| o.media.looped);
+            let Some(c) = self.media.get_mut(&id) else { continue };
+            c.pos += ms;
+            let mut ended = false;
+            if let Some(l) = len {
+                if c.pos >= l {
+                    if looped && l > 0.0 { c.pos %= l; c.cues.retain(|_| false); } else { c.pos = l; c.playing = false; c.ended = true; ended = true; }
+                }
+            }
+            self.cue_check(p, &id);
+            if ended {
+                if let Some(c) = self.media.get_mut(&id) { c.cues.clear(); }
+                self.run_where(p, |t| matches!(t.event, Event::MediaEnded) && matches!(&t.owner, Owner::Object(o) if *o == id));
+            }
+        }
+    }
+
     // ---- time: the layers' timelines, click steps and what hangs on them ---------------------------------
 
     fn start_layer(&mut self, id: &str, from: f64) {
@@ -329,8 +427,11 @@ impl Run {
         if self.clock.contains_key(&id) {
             self.start_layer(&id, ms as f64);
             if self.slide(p).and_then(|s| s.layers.first()).is_some_and(|b| b.id == id) { self.ended = false; }
-        } else if self.slide(p).is_some_and(|s| s.layers.iter().flat_map(|l| l.objects.iter()).any(|o| o.id == id)) {
-            self.skip("moves a video or audio to a time");
+        } else if self.is_media(p, &id) {
+            let c = self.media.entry(id.clone()).or_default();
+            c.pos = ms as f64;
+            c.ended = false;
+            self.cue_check(p, &id);
         }
     }
 
@@ -343,12 +444,19 @@ impl Run {
         let total = slide.layers.first().and_then(|l| l.duration_ms).unwrap_or(0) as f64;
         let auto = slide.auto_advance;
         let order: Vec<String> = std::iter::once(base.clone()).chain(self.layers.iter().cloned()).collect();
+        self.advance_media(p, ms);
         for id in order {
             if self.slide(p).map(|s| s.id.as_str()) != Some(here.as_str()) { return; }   // a trigger moved on to another slide
             let Some(now) = self.clock.get(&id).copied() else { continue };
             let (from, to) = (self.reached.get(&id).copied().unwrap_or(-1.0), now + ms);
             self.clock.insert(id.clone(), to);
             self.reached.insert(id.clone(), to);
+            // Media set to start by itself starts when its turn on this layer's timeline comes.
+            let autos: Vec<String> = self.slide(p).and_then(|s| s.layers.iter().find(|l| l.id == id)).map(|l| l.objects.iter()
+                .filter(|o| matches!(o.kind, Kind::Video | Kind::Audio) && o.media.autoplay)
+                .filter(|o| { let st = o.timing.map_or(0.0, |t| t.start_ms as f64); st > from && st <= to })
+                .map(|o| o.id.clone()).collect()).unwrap_or_default();
+            for o in autos { self.play_clip(p, &o); }
             let is_base = id == base;
             let due: Vec<Trigger> = self.slide(p).map(|s| s.triggers.iter().filter(|t| {
                 matches!(&t.event, Event::TimelineReaches(at) if { let at = *at as f64; at > from && at <= to })
@@ -496,6 +604,7 @@ impl Run {
     /// Whether anything is still going to change by itself: a timeline running toward its end, or an object whose turn has not come.
     pub fn busy(&self, p: &Project) -> bool {
         let Some(slide) = self.slide(p) else { return false };
+        if self.media.values().any(|c| c.playing) { return true; }
         for l in slide.layers.iter().filter(|l| self.clock.contains_key(&l.id)) {
             let now = self.clock.get(&l.id).copied().unwrap_or(0.0);
             if l.duration_ms.is_some_and(|d| (d as f64) > now) { return true; }
@@ -613,7 +722,7 @@ impl Run {
         let Some(slide) = self.slide(p) else { return };
         let Some(l) = slide.layers.iter().skip(1).find(|l| l.id == id) else { return };
         if self.layers.iter().any(|x| x == id) { return; }
-        if l.hide_others { let gone: Vec<String> = std::mem::take(&mut self.layers); for g in gone { self.clock.remove(&g); self.reached.remove(&g); self.reset_layer(p, &g); } }
+        if l.hide_others { let gone: Vec<String> = std::mem::take(&mut self.layers); for g in gone { self.clock.remove(&g); self.reached.remove(&g); self.pause_layer_media(p, &g); self.reset_layer(p, &g); } }
         self.layers.push(id.to_string());
         self.start_layer(id, 0.0);
         let id = id.to_string();
@@ -625,6 +734,7 @@ impl Run {
         self.layers.retain(|x| x != id);
         self.clock.remove(id);
         self.reached.remove(id);
+        self.pause_layer_media(p, id);
         self.reset_layer(p, id);
     }
 
@@ -659,7 +769,9 @@ impl Run {
             Action::RunJavaScript(_) => self.skip("runs JavaScript"),
             Action::SeekTimeline { target, ms } => self.seek(p, target, &t.owner, *ms),
             Action::PlayAnimation(o) => { if let Some(l) = self.layer_of(p, o) { let now = self.clock.get(&l).copied().unwrap_or(0.0); self.replayed.insert(o.clone(), now); } }
-            Action::PlayMedia(_) | Action::PauseMedia(_) | Action::StopMedia(_) => self.skip("plays or stops a video or audio"),
+            Action::PlayMedia(o) => self.play_clip(p, o),
+            Action::PauseMedia(o) => { if let Some(c) = self.media.get_mut(o) { c.playing = false; } }
+            Action::StopMedia(o) => { if self.is_media(p, o) { let c = self.media.entry(o.clone()).or_default(); c.playing = false; c.pos = 0.0; c.ended = false; c.cues.clear(); } }
             Action::CompleteCourse => self.skip("completes the course in an LMS"),
             Action::ExitCourse => self.skip("exits the course"),
             Action::OpenUrl(_) => self.skip("opens a web page"),
@@ -870,13 +982,13 @@ mod tests {
         let mut p = lesson();
         p.slides[0].triggers = vec![
             trig("1", Owner::Object("b".into()), Event::Click, Action::RunJavaScript("x".into())),
-            trig("2", Owner::Object("b".into()), Event::Click, Action::PlayMedia("m".into())),
+            trig("2", Owner::Object("b".into()), Event::Click, Action::OpenUrl("https://example.com".into())),
             trig("3", Owner::Object("c".into()), Event::Click, Action::RunJavaScript("y".into())),
         ];
         let mut r = Run::start(&p, 0);
         r.click(&p, "b");
         r.click(&p, "c");
-        assert_eq!(r.take_left_out(), ["runs JavaScript", "plays or stops a video or audio"]);
+        assert_eq!(r.take_left_out(), ["runs JavaScript", "opens a web page"]);
         assert!(r.take_left_out().is_empty());
         r.vars.insert("score".into(), Value::Num(12.0));
         assert_eq!(r.fill(&p, "Hi %Name%, you have %Score% points, 100% sure, %Nope%."), "Hi Ann, you have 12 points, 100% sure, %Nope%.");
@@ -1190,5 +1302,136 @@ mod tests {
         assert_eq!((r.states.get("b"), r.states.get("c").map(String::as_str)), (None, Some("Selected")), "choosing c cleared b");
         r.click(&q, "c");
         assert_eq!(r.states.get("c").map(String::as_str), Some("Selected"), "a radio button cannot be unchosen by pressing it");
+    }
+
+    /// A WAV file that lasts `ms` (8000 bytes a second).
+    fn wav(ms: u32) -> Vec<u8> {
+        let n = 8 * ms;
+        let mut w = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+        w.extend(16u32.to_le_bytes());
+        w.extend([1, 0, 1, 0]);
+        w.extend(8000u32.to_le_bytes());
+        w.extend(8000u32.to_le_bytes());
+        w.extend([1, 0, 8, 0]);
+        w.extend(b"data");
+        w.extend(n.to_le_bytes());
+        w.extend(vec![0u8; n as usize]);
+        w
+    }
+
+    /// The lesson with object "c" an audio clip of `ms` (with controls), and a place to put triggers.
+    fn with_clip(ms: u32) -> Project {
+        let mut p = lesson();
+        p.assets.insert("clip".into(), Asset { name: "clip.wav".into(), mime: "audio/wav".into(), bytes: wav(ms), file: None });
+        let o = &mut p.slides[0].layers[0].objects[1];
+        o.kind = Kind::Audio;
+        o.asset = Some("clip".into());
+        o.media.controls = true;
+        p
+    }
+
+    #[test]
+    fn a_clip_plays_pauses_stops_and_seeks_and_runs_to_its_end() {
+        let mut p = with_clip(2000);
+        p.slides[0].triggers = vec![
+            trig("play", Owner::Object("b".into()), Event::Click, Action::PlayMedia("c".into())),
+            trig("end", Owner::Object("c".into()), Event::MediaEnded, Action::SetVariable { variable: "done".into(), value: Value::Bool(true) }),
+        ];
+        let mut r = Run::start(&p, 0);
+        assert_eq!(r.clip_len(&p, "c"), Some(2000.0));
+        assert!(r.clip("c").is_none());
+        r.click(&p, "b");
+        assert!(r.clip("c").unwrap().playing);
+        r.advance(&p, 700.0);
+        assert_eq!(r.clip("c").unwrap().pos, 700.0);
+        // Pausing holds it; playing goes on from there.
+        p.slides[0].triggers[0].action = Action::PauseMedia("c".into());
+        r.click(&p, "b");
+        r.advance(&p, 500.0);
+        assert_eq!(r.clip("c").unwrap().pos, 700.0);
+        p.slides[0].triggers[0].action = Action::PlayMedia("c".into());
+        r.click(&p, "b");
+        r.advance(&p, 1000.0);
+        assert_eq!(r.vars["done"], Value::Bool(false));
+        r.advance(&p, 500.0);
+        let c = r.clip("c").unwrap();
+        assert!(!c.playing && c.ended && c.pos == 2000.0, "it reached the end and stopped");
+        assert_eq!(r.vars["done"], Value::Bool(true), "the trigger waiting for the end ran");
+        // Playing it again starts from the top; stopping winds it back.
+        r.click(&p, "b");
+        assert!(r.clip("c").unwrap().playing && r.clip("c").unwrap().pos == 0.0);
+        p.slides[0].triggers[0].action = Action::StopMedia("c".into());
+        r.advance(&p, 300.0);
+        r.click(&p, "b");
+        assert!(!r.clip("c").unwrap().playing && r.clip("c").unwrap().pos == 0.0);
+        // Seek Timeline on a clip moves it.
+        p.slides[0].triggers[0].action = Action::SeekTimeline { target: "c".into(), ms: 1500 };
+        r.click(&p, "b");
+        assert_eq!(r.clip("c").unwrap().pos, 1500.0);
+    }
+
+    #[test]
+    fn cue_points_run_once_each_time_the_clip_passes_them_and_again_after_going_back() {
+        let mut p = with_clip(5000);
+        p.slides[0].triggers = vec![
+            trig("cue", Owner::Object("c".into()), Event::MediaReaches(1000), Action::AdjustVariable { variable: "score".into(), op: AdjustOp::Add, value: Value::Num(1.0) }),
+            trig("play", Owner::Object("b".into()), Event::Click, Action::PlayMedia("c".into())),
+            trig("back", Owner::Slide, Event::KeyPress("r".into()), Action::SeekTimeline { target: "c".into(), ms: 0 }),
+        ];
+        let mut r = Run::start(&p, 0);
+        r.click(&p, "b");
+        r.advance(&p, 900.0);
+        assert_eq!(r.vars["score"], Value::Num(0.0));
+        r.advance(&p, 200.0);
+        assert_eq!(r.vars["score"], Value::Num(1.0), "passed 1 s");
+        r.advance(&p, 1000.0);
+        assert_eq!(r.vars["score"], Value::Num(1.0), "once");
+        r.key(&p, "r");
+        r.advance(&p, 1200.0);
+        assert_eq!(r.vars["score"], Value::Num(2.0), "after going back and passing it again");
+    }
+
+    #[test]
+    fn a_looped_clip_goes_round_without_ending_and_autoplay_starts_with_the_timeline() {
+        let mut p = with_clip(1000);
+        p.slides[0].layers[0].objects[1].media.looped = true;
+        p.slides[0].layers[0].objects[1].media.autoplay = true;
+        timed(&mut p.slides[0].layers[0].objects[1], 500, None);
+        p.slides[0].triggers = vec![trig("end", Owner::Object("c".into()), Event::MediaEnded, Action::SetVariable { variable: "done".into(), value: Value::Bool(true) })];
+        let mut r = Run::start(&p, 0);
+        r.advance(&p, 16.0);
+        assert!(r.clip("c").is_none(), "its turn on the timeline has not come");
+        r.advance(&p, 600.0);
+        assert!(r.clip("c").unwrap().playing, "it started by itself at 0.5 s");
+        r.advance(&p, 1400.0);
+        let c = r.clip("c").unwrap();
+        assert!(c.playing && c.pos < 1000.0, "it went round: {}", c.pos);
+        assert_eq!(r.vars["done"], Value::Bool(false), "a looping clip never ends");
+    }
+
+    #[test]
+    fn hiding_a_layer_pauses_its_clips_and_pressing_audio_with_controls_plays_it() {
+        let mut p = with_clip(3000);
+        let mut a = p.slides[0].layers[0].objects.remove(1);
+        a.id = "audio".into();
+        p.slides[0].layers[1].objects.push(a);
+        p.slides[0].triggers = vec![trig("h", Owner::Object("b".into()), Event::Click, Action::HideLayer("pop".into()))];
+        let mut r = Run::start(&p, 0);
+        r.layers.push("pop".into());
+        r.clock.insert("pop".into(), 0.0);
+        r.click(&p, "audio");
+        assert!(r.clip("audio").unwrap().playing, "pressing the audio's controls plays it");
+        r.click(&p, "audio");
+        assert!(!r.clip("audio").unwrap().playing, "and pauses it");
+        r.click(&p, "audio");
+        assert!(r.clip("audio").unwrap().playing, "playing again");
+        r.click(&p, "b");
+        assert!(!r.clip("audio").unwrap().playing, "hiding its layer paused it");
+        // Without controls, pressing does nothing to it.
+        p.slides[0].layers[1].objects[0].media.controls = false;
+        let mut r = Run::start(&p, 0);
+        r.layers.push("pop".into());
+        r.click(&p, "audio");
+        assert!(r.clip("audio").is_none());
     }
 }
