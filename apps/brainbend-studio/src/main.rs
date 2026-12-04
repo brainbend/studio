@@ -51,6 +51,7 @@ mod mcp_images;
 mod mcp_player;
 mod svg;
 mod svg_shapes;
+mod cdp;
 mod preview;
 mod mcp;
 mod assistant;
@@ -180,6 +181,8 @@ struct App {
     preview_app_window: bool,
     /// The size Preview starts in: a device's key (see `preview::DEVICES`), or empty for the whole window.
     preview_device: String,
+    /// Whether a phone or tablet frame also acts like a touch device, in the Chrome family (see `cdp`).
+    preview_emulate: bool,
     /// The slides last shown in the browser preview (by id), what the project looked like then, and what has been seen of it since: while the
     /// preview window is open, an edit that has settled is sent to it.
     preview_ids: Vec<String>,
@@ -570,7 +573,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_emulate: prefs::get_bool("preview_emulate").unwrap_or(true), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
@@ -2941,7 +2944,7 @@ impl App {
                 self.preview_fp = fingerprint;
                 self.preview_seen = fingerprint;
                 // Under test nothing is opened.
-                self.status = if cfg!(test) { "Preview exported".to_string() } else { preview::show(&dir, size, &self.preview_browser, self.preview_app_window, &self.preview_device) };
+                self.status = if cfg!(test) { "Preview exported".to_string() } else { preview::show(&dir, size, &self.preview_browser, self.preview_app_window, &self.preview_device, self.preview_emulate) };
             }
             Err(e) => self.status = format!("Preview failed: {e}"),
         }
@@ -16872,6 +16875,8 @@ mod tests {
         assert!(h.query_by_label("Browser").is_some(), "the Browser row is in the Preview group");
         assert!(h.query_by_label("Open as an App Window").is_some());
         assert!(h.query_by_label("Default Size").is_some(), "the size a preview opens at");
+        assert!(h.query_by_label("Act Like a Phone or Tablet").is_some(), "the switch for emulation");
+        assert!(h.query_by_label_contains("A Chromium browser (Chrome, Edge or Brave) is best for Preview").is_some(), "the note that says which browser is best");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("settings-preview.png")).unwrap(); }
         // What is chosen is kept.
         let mut d = h.state().settings_draft();
@@ -16879,8 +16884,10 @@ mod tests {
         d.preview_browser = "Firefox".into();
         d.preview_app_window = false;
         d.preview_device = "tablet".into();
+        d.preview_emulate = false;
         h.state_mut().apply_settings(d);
         assert_eq!((h.state().preview_browser.as_str(), h.state().preview_app_window, h.state().preview_device.as_str()), ("Firefox", false, "tablet"));
+        assert!(!h.state().preview_emulate && h.state().settings_draft().preview_emulate == false, "the emulation switch is kept too");
         let again = h.state().settings_draft();
         assert_eq!((again.preview_browser.as_str(), again.preview_app_window, again.preview_device.as_str()), ("Firefox", false, "tablet"), "and shown again as chosen");
     }

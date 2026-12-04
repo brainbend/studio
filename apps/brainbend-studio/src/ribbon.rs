@@ -1230,6 +1230,8 @@ pub(crate) struct SettingsDraft {
     pub(crate) preview_app_window: bool,
     /// The size Preview starts in (a device's key, or empty for the whole window).
     pub(crate) preview_device: String,
+    /// Whether a phone or tablet frame also acts like a touch device, in the Chrome family.
+    pub(crate) preview_emulate: bool,
     /// The objects left off the insert bar (by name).
     pub(crate) hidden: Vec<String>,
     /// The buttons left off a web lesson's bar (by name).
@@ -1266,6 +1268,11 @@ pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
                 for b in installed { if ui.selectable_label(d.preview_browser == b.name, &b.name).clicked() { d.preview_browser = b.name.clone(); } }
             });
         });
+        panel::note(ui, "A Chromium browser (Chrome, Edge or Brave) is best for Preview. It opens as an app window, and can make the Phone and Tablet sizes act like touch screens.");
+        let effective = crate::preview::choose_browser(&d.preview_browser, installed, default.cloned());
+        if let Some(b) = effective.as_ref().filter(|b| b.family != crate::preview::Family::Chromium) {
+            panel::note(ui, &format!("{} opens a normal window and does not act like a phone or tablet. Choose a Chromium browser above for those.", b.name));
+        }
         let size_name = crate::preview::DEVICES.iter().find(|x| x.0 == d.preview_device).map_or("Full Window".to_string(), |x| format!("{} ({} × {})", x.1, x.2.0, x.2.1));
         panel::row(ui, "Default Size", "The size a new preview opens at. The bar across the top of the preview window changes it at any time: pick a device, turn it, or fit it to the window.", |ui, cw| {
             format_panel::fit_combo(ui, "preview-size", cw, &size_name, |ui| {
@@ -1273,8 +1280,8 @@ pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
                 for (key, name, (w, h)) in crate::preview::DEVICES { if ui.selectable_label(d.preview_device == key, format!("{name} ({w} × {h})")).clicked() { d.preview_device = key.to_string(); } }
             });
         });
-        panel::toggle(ui, &mut d.preview_app_window, "Open as an App Window", "In Chrome, Edge, Brave and the other browsers that have them, the preview opens in a window with no address bar, tabs or extensions. Turn it off for a normal window.");
-        panel::note(ui, "Firefox and Safari always open a normal window. If the browser chosen cannot be found, the default browser is used.");
+        panel::toggle(ui, &mut d.preview_app_window, "Open as an App Window", "In Chrome, Edge, Brave and the other Chromium browsers, the preview opens in a window with no address bar, tabs or extensions. Turn it off for a normal window.");
+        panel::toggle(ui, &mut d.preview_emulate, "Act Like a Phone or Tablet", "In a Chromium browser's app window, the Phone and Tablet sizes also behave like touch screens: the page is told it is a phone or tablet, and styles for touch screens apply. A phone's pixel density and its page scaling are not copied.");
     });
     section(ui, "studio-layout", "Window Layout", false, |ui| {
         panel::note(ui, "Drag a tab to move it: onto another group, to the edge of a group for a new row or column, to the left or top edge of the slide for a panel there, or out of the app for a window. Right-click a tab for the same moves from a menu.");
@@ -1659,11 +1666,12 @@ impl App {
 
     /// The settings as they are now, for the controls to change; `apply_settings` puts what they changed back.
     pub(crate) fn settings_draft(&self) -> SettingsDraft {
-        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, preview_browser: self.preview_browser.clone(), preview_app_window: self.preview_app_window, preview_device: self.preview_device.clone(), hidden: self.insert_hidden.clone(), hidden_blocks: self.lesson_hidden.clone(), panels: self.panels }
+        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, preview_browser: self.preview_browser.clone(), preview_app_window: self.preview_app_window, preview_device: self.preview_device.clone(), preview_emulate: self.preview_emulate, hidden: self.insert_hidden.clone(), hidden_blocks: self.lesson_hidden.clone(), panels: self.panels }
     }
 
     pub(crate) fn apply_settings(&mut self, d: SettingsDraft) {
-        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, preview_browser, preview_app_window, preview_device, hidden, hidden_blocks, panels } = d;
+        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, preview_browser, preview_app_window, preview_device, preview_emulate, hidden, hidden_blocks, panels } = d;
+        if preview_emulate != self.preview_emulate { crate::prefs::set_bool("preview_emulate", preview_emulate); self.preview_emulate = preview_emulate; }
         if preview_device != self.preview_device { crate::prefs::set_str("preview_device", &preview_device); self.preview_device = preview_device; }
         if preview_browser != self.preview_browser { crate::prefs::set_str("preview_browser", &preview_browser); self.preview_browser = preview_browser; }
         if preview_app_window != self.preview_app_window { crate::prefs::set_bool("preview_app_window", preview_app_window); self.preview_app_window = preview_app_window; }

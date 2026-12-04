@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How a browser can be asked for a window with only the page in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,9 +204,9 @@ pub fn choose_browser(choice: &str, installed: &[Browser], default: Option<Brows
 
 /// What to run to open `url` in `browser` as a window with only the page in it, `size` wide and high, with a profile of its own at
 /// `profile`. `None` when the browser has no such window: it is then opened the ordinary way.
-pub fn app_window_command(browser: &Browser, url: &str, profile: &Path, size: (u32, u32)) -> Option<(String, Vec<String>)> {
+pub fn app_window_command(browser: &Browser, url: &str, profile: &Path, size: (u32, u32), control: bool) -> Option<(String, Vec<String>)> {
     if browser.family != Family::Chromium { return None; }
-    let flags = vec![
+    let mut flags = vec![
         format!("--app={url}"),
         format!("--user-data-dir={}", profile.display()),
         "--no-first-run".into(),
@@ -216,6 +216,8 @@ pub fn app_window_command(browser: &Browser, url: &str, profile: &Path, size: (u
         "--disable-features=Translate".into(),
         format!("--window-size={},{}", size.0, size.1),
     ];
+    // A control port of its own (chosen by the browser, reachable from this computer only), so the lesson's frame can be made to act like a phone.
+    if control { flags.push("--remote-debugging-port=0".into()); }
     if cfg!(target_os = "macos") {
         // A new copy of the application (`-n`), so a window of the browser the person is using is not what is asked.
         let mut args = vec!["-n".into(), "-a".into(), browser.program.clone(), "--args".into()];
@@ -236,26 +238,32 @@ fn system_opener() -> &'static str { if cfg!(target_os = "macos") { "open" } els
 /// Opens `url` the ordinary way, in the default browser.
 fn open_normally(url: &str) -> std::io::Result<()> { std::process::Command::new(system_opener()).arg(url).spawn().map(|_| ()) }
 
+/// The browser a preview opens in: the one chosen, else the default.
+pub fn browser_for(choice: &str) -> Option<Browser> { choose_browser(choice, installed_browsers(), default_browser_cached().cloned()) }
+
 /// Opens `url` in the browser chosen (by name; empty for the default browser): as a window with only the page in it when `app_window` is on and
-/// the browser has one, otherwise as an ordinary window. Says what it did.
-pub fn open_window(url: &str, size: (u32, u32), profile: &Path, choice: &str, app_window: bool) -> String {
-    let browser = choose_browser(choice, installed_browsers(), default_browser_cached().cloned());
+/// the browser has one (with a control port when `control` asks), otherwise as an ordinary window. Says what it did, and whether it opened
+/// as an app window.
+pub fn open_window(url: &str, size: (u32, u32), profile: &Path, choice: &str, app_window: bool, control: bool) -> (String, bool) {
+    let browser = browser_for(choice);
     if let Some(b) = &browser {
-        let app = if app_window { app_window_command(b, url, profile, size) } else { None };
+        let app = if app_window { app_window_command(b, url, profile, size, control) } else { None };
         if let Some((program, args)) = app {
             let _ = std::fs::create_dir_all(profile);
-            if std::process::Command::new(&program).args(&args).spawn().is_ok() { return format!("Preview opened in {} as an app window", b.name); }
+            // A control port written by an earlier window is not this one's.
+            let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
+            if std::process::Command::new(&program).args(&args).spawn().is_ok() { return (format!("Preview opened in {} as an app window", b.name), true); }
         } else if choice.is_empty() && b.family == Family::Other {
             // The default browser, with no special window to ask for: the system opens it as it would any address.
-            if open_normally(url).is_ok() { return format!("Preview opened in {}", b.name); }
+            if open_normally(url).is_ok() { return (format!("Preview opened in {}", b.name), false); }
         } else {
             let (program, args) = normal_command(b, url);
-            if std::process::Command::new(&program).args(&args).spawn().is_ok() { return format!("Preview opened in {}", b.name); }
+            if std::process::Command::new(&program).args(&args).spawn().is_ok() { return (format!("Preview opened in {}", b.name), false); }
         }
     }
     match open_normally(url) {
-        Ok(()) => "Preview opened in your default browser".into(),
-        Err(e) => format!("Preview is ready at {url} but could not be opened: {e}"),
+        Ok(()) => ("Preview opened in your default browser".into(), false),
+        Err(e) => (format!("Preview is ready at {url} but could not be opened: {e}"), false),
     }
 }
 
@@ -318,7 +326,7 @@ body.full #frame{width:100%;height:100%;border-radius:0;box-shadow:none;transfor
 <label>Zoom <select id="fit"><option value="fit">Fit</option><option value="100">100%</option></select></label>
 <span id="size" aria-live="polite"></span>
 </div>
-<div id="stage"><div id="holder"><iframe id="frame" src="index.html" title="The lesson" allow="fullscreen; autoplay" allowfullscreen></iframe></div></div>
+<div id="stage"><div id="holder"><iframe id="frame" title="The lesson" allow="fullscreen; autoplay" allowfullscreen></iframe></div></div>
 <script>
 (function(){
 var D=%DEVICES%;
@@ -327,6 +335,10 @@ var $=function(i){return document.getElementById(i)};
 // A phone or a tablet starts upright and a laptop or a desktop on its side: which way a device is taller than wide.
 function natural(dev){var d=D[dev];return d[0]>d[1]}
 function dims(dev,land){var d=D[dev],a=Math.max(d[0],d[1]),b=Math.min(d[0],d[1]);return land?[a,b]:[b,a]}
+// With emulation the lesson is served from the other name of this computer, so the browser gives its frame a process of its own that it can set apart.
+var EMU=q.get('emulate')==='1';
+var LESSON=EMU?'http://localhost:'+location.port+location.pathname.replace(/shell\.html$/,'index.html'):'index.html';
+function tell(){return EMU?fetch('__device?d='+encodeURIComponent(st.dev),{cache:'no-store'}).catch(function(){}):Promise.resolve()}
 var dev0=D[q.get('device')]?q.get('device'):'full';
 var st={dev:dev0,land:q.get('o')==='l'?true:q.get('o')==='p'?false:(dev0==='full'?false:natural(dev0)),fit:q.get('fit')==='100'?'100':'fit'};
 function apply(){
@@ -346,12 +358,14 @@ function apply(){
   }
   try{history.replaceState(null,'','?device='+st.dev+(full?'':'&o='+(st.land?'l':'p'))+(st.fit==='100'?'&fit=100':''))}catch(e){}
 }
-$('dev').addEventListener('change',function(){st.dev=this.value;st.land=st.dev==='full'?false:natural(st.dev);apply()});
+$('dev').addEventListener('change',function(){st.dev=this.value;st.land=st.dev==='full'?false:natural(st.dev);apply();if(EMU)tell().then(function(){try{$('frame').contentWindow.postMessage('bb-reload','*')}catch(e){}})});
 $('fit').addEventListener('change',function(){st.fit=this.value;apply()});
 $('port').addEventListener('click',function(){st.land=false;apply()});
 $('land').addEventListener('click',function(){st.land=true;apply()});
 addEventListener('resize',apply);
 apply();
+// The lesson loads once the browser has been told which device this is (so it starts as a phone, not as a computer that is then changed).
+tell().then(function(){$('frame').src=LESSON});
 })();
 </script></body></html>"#;
 
@@ -369,7 +383,7 @@ fn now_ms() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_m
 const HEAD: &str = "<script>(function(){try{var k='bb-preview-place',s=sessionStorage.getItem(k);if(s){var p=JSON.parse(s);sessionStorage.removeItem(k);if(typeof p.slide==='number')window.__bbPreviewSlide=p.slide;if(typeof p.y==='number'&&p.y>0)addEventListener('load',function(){setTimeout(function(){scrollTo(0,p.y)},60)})}}catch(e){}})()</script>";
 
 /// The page reloads when the number the server gives it changes, saving its place first.
-const RELOAD: &str = "<script>(function(){var v=null;function save(){try{var el=document.getElementById('stage'),n=el&&el.dataset?parseInt(el.dataset.slide,10):NaN;sessionStorage.setItem('bb-preview-place',JSON.stringify({slide:isNaN(n)?null:n,y:window.scrollY||0}))}catch(e){}}function t(){fetch('__version',{cache:'no-store'}).then(function(r){return r.text()}).then(function(x){if(v===null)v=x;else if(x!==v){save();location.reload()}}).catch(function(){}).then(function(){setTimeout(t,600)})}t()})()</script>";
+const RELOAD: &str = "<script>(function(){var v=null;function save(){try{var el=document.getElementById('stage'),n=el&&el.dataset?parseInt(el.dataset.slide,10):NaN;sessionStorage.setItem('bb-preview-place',JSON.stringify({slide:isNaN(n)?null:n,y:window.scrollY||0}))}catch(e){}}addEventListener('message',function(e){if(e.data==='bb-reload'&&e.origin==='http://127.0.0.1:'+location.port){save();location.reload()}});function t(){fetch('__version',{cache:'no-store'}).then(function(r){return r.text()}).then(function(x){if(v===null)v=x;else if(x!==v){save();location.reload()}}).catch(function(){}).then(function(){setTimeout(t,600)})}t()})()</script>";
 
 /// How long since the page last asked, before the window is taken to be closed.
 const ALIVE_MS: u64 = 3000;
@@ -384,8 +398,10 @@ pub struct Server {
     /// How many times the lesson's page has been asked for (a reload is one more); the tests read it.
     #[cfg_attr(not(test), allow(dead_code))]
     loads: Arc<AtomicU64>,
-    /// The browser and window kind it was opened with: a different choice needs a window of its own.
-    launch: Mutex<(String, bool, String)>,
+    /// The browser, window kind, device and emulation it was opened with: a different choice needs a window of its own.
+    launch: Mutex<(String, bool, String, bool)>,
+    /// Set when the lesson's frame is to act like the device (see `cdp`).
+    emu: Option<Arc<crate::cdp::Shared>>,
 }
 
 fn mime(path: &Path) -> &'static str {
@@ -469,30 +485,30 @@ fn respond(rq: tiny_http::Request, status: u16, headers: Vec<(&str, String)>, bo
 }
 
 impl Server {
-    /// Starts serving the files of `dir` at an address of its own.
-    pub fn start(dir: &Path) -> std::io::Result<Server> {
+    /// Starts serving the files of `dir` at an address of its own. `emu` is shared with whatever sets the browser's frame up as a device.
+    pub fn start(dir: &Path, emu: Option<Arc<crate::cdp::Shared>>) -> std::io::Result<Server> {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| std::io::Error::other(e.to_string()))?);
         let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
         let token = format!("{:016x}{:016x}", now_ms().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ std::process::id() as u64, (&server as *const _ as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ now_ms());
         let (version, seen, loads) = (Arc::new(AtomicU64::new(1)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
         let dir = Arc::new(Mutex::new(dir.to_path_buf()));
-        let (srv, d, t, v, s, l) = (server.clone(), dir.clone(), token.clone(), version.clone(), seen.clone(), loads.clone());
+        let (srv, d, t, v, s, l, e) = (server.clone(), dir.clone(), token.clone(), version.clone(), seen.clone(), loads.clone(), emu.clone());
         std::thread::spawn(move || {
             for rq in srv.incoming_requests() {
-                let (d, t, v, s, l) = (d.clone(), t.clone(), v.clone(), s.clone(), l.clone());
-                std::thread::spawn(move || { let now = d.lock().unwrap_or_else(|e| e.into_inner()).clone(); handle(rq, &now, &t, &v, &s, &l) });
+                let (d, t, v, s, l, e) = (d.clone(), t.clone(), v.clone(), s.clone(), l.clone(), e.clone());
+                std::thread::spawn(move || { let now = d.lock().unwrap_or_else(|x| x.into_inner()).clone(); handle(rq, &now, &t, &v, &s, &l, &e) });
             }
         });
-        Ok(Server { server, dir, token, port, version, seen, loads, launch: Mutex::new((String::new(), true, String::new())) })
+        Ok(Server { server, dir, token, port, version, seen, loads, launch: Mutex::new((String::new(), true, String::new(), false)), emu })
     }
 
     #[cfg(test)]
     pub fn url(&self) -> String { format!("http://127.0.0.1:{}/{}/index.html", self.port, self.token) }
 
     /// The address to open: the page with the device bar, holding the lesson in a frame of the device's size (or filling the window for no device).
-    pub fn url_for(&self, device: &str) -> String {
+    pub fn url_for(&self, device: &str, emulate: bool) -> String {
         let device = if device_size(device).is_some() { device } else { "full" };
-        format!("http://127.0.0.1:{}/{}/shell.html?device={device}", self.port, self.token)
+        format!("http://127.0.0.1:{}/{}/shell.html?device={device}{}", self.port, self.token, if emulate { "&emulate=1" } else { "" })
     }
 
     /// The lesson in the folder has changed: a page that is open reloads.
@@ -508,13 +524,16 @@ impl Server {
     /// Serves a new folder from now on (a lesson written whole beside the old one, so a page never reads half of each).
     pub fn serve(&self, dir: &Path) { *self.dir.lock().unwrap_or_else(|e| e.into_inner()) = dir.to_path_buf(); }
 
-    pub fn stop(&self) { self.server.unblock(); }
+    pub fn stop(&self) {
+        if let Some(e) = &self.emu { e.stop.store(true, Ordering::SeqCst); e.changed.notify_all(); }
+        self.server.unblock();
+    }
 
     #[cfg(test)]
     pub fn page_loads(&self) -> u64 { self.loads.load(Ordering::SeqCst) }
 }
 
-fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, seen: &AtomicU64, loads: &AtomicU64) {
+fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, seen: &AtomicU64, loads: &AtomicU64, emu: &Option<Arc<crate::cdp::Shared>>) {
     let url = rq.url().to_string();
     let prefix = format!("/{token}/");
     let Some(rest) = url.strip_prefix(&prefix) else { return respond(rq, 404, vec![], b"Not found".to_vec()) };
@@ -523,6 +542,13 @@ fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, 
     if path_part == "__version" {
         seen.store(now_ms(), Ordering::SeqCst);
         return respond(rq, 200, vec![no_store, ("Content-Type", "text/plain".into())], version.load(Ordering::SeqCst).to_string().into_bytes());
+    }
+    // The page says which device its frame is, and waits until the browser has been set up as that device (or a moment passes).
+    if path_part == "__device" {
+        let device = rest.split_once("d=").map(|(_, d)| d.split('&').next().unwrap_or("")).unwrap_or("");
+        let device = if device_size(device).is_some() { device } else { "full" };
+        let set = emu.as_ref().is_some_and(|e| e.ask(device, Duration::from_millis(3000)));
+        return respond(rq, 200, vec![no_store, ("Content-Type", "text/plain".into())], if set { b"set".to_vec() } else { b"not set".to_vec() });
     }
     if path_part == "shell.html" { return respond(rq, 200, vec![no_store, ("Content-Type", "text/html; charset=utf-8".into())], shell_html().into_bytes()); }
     let rel = if path_part.is_empty() { "index.html" } else { path_part };
@@ -565,6 +591,16 @@ pub fn next_dir() -> PathBuf {
     dir
 }
 
+/// A profile folder for a browser window of its own (so its flags are always the ones asked for, and nothing a window left behind is in it).
+/// The few before it are kept; the older ones are removed.
+pub fn next_profile() -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let base = std::env::temp_dir();
+    if n >= 3 { let _ = std::fs::remove_dir_all(base.join(format!("brainbend-preview-profile-{}-{}", std::process::id(), n - 3))); }
+    base.join(format!("brainbend-preview-profile-{}-{n}", std::process::id()))
+}
+
 /// Whether a preview window is open: a page of it has asked the server for updates lately.
 pub fn window_open() -> bool { CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.window_open()) }
 
@@ -577,27 +613,39 @@ pub fn update(dir: &Path) -> bool {
     }
 }
 
-/// The same, but only when the window that is open was opened the way `choice` and `app_window` ask for now.
-fn update_same_window(dir: &Path, choice: &str, app_window: bool, device: &str) -> bool {
-    let same = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| *s.launch.lock().unwrap_or_else(|e| e.into_inner()) == (choice.to_string(), app_window, device.to_string()));
+/// The same, but only when the window that is open was opened the way the choices ask for now.
+fn update_same_window(dir: &Path, choice: &str, app_window: bool, device: &str, emulate: bool) -> bool {
+    let same = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| *s.launch.lock().unwrap_or_else(|e| e.into_inner()) == (choice.to_string(), app_window, device.to_string(), emulate));
     same && update(dir)
 }
 
-/// Shows the lesson now in `dir`: updates the window that is open, or opens a new one in the browser chosen. Says what it did.
-pub fn show(dir: &Path, size: (u32, u32), choice: &str, app_window: bool, device: &str) -> String {
-    if update_same_window(dir, choice, app_window, device) { return "Preview updated".into(); }
+/// Shows the lesson now in `dir`: updates the window that is open, or opens a new one in the browser chosen. With `emulate`, a browser of the
+/// Chrome family (opened as an app window) makes the frame of a phone or a tablet act like one. Says what it did.
+pub fn show(dir: &Path, size: (u32, u32), choice: &str, app_window: bool, device: &str, emulate: bool) -> String {
+    if update_same_window(dir, choice, app_window, device, emulate) { return "Preview updated".into(); }
     let mut cur = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
     // A window to open: a server of its own, so that what the page saved last time (its place, its answers) is not there.
     if let Some(old) = cur.take() { old.stop(); }
-    let server = match Server::start(dir) {
+    let can_emulate = emulate && app_window && browser_for(choice).is_some_and(|b| b.family == Family::Chromium);
+    let shared = can_emulate.then(|| crate::cdp::Shared::new(device));
+    let server = match Server::start(dir, shared.clone()) {
         Ok(s) => s,
         Err(e) => return format!("Preview could not start: {e}"),
     };
-    *server.launch.lock().unwrap_or_else(|e| e.into_inner()) = (choice.to_string(), app_window, device.to_string());
-    let msg = open_window(&server.url_for(device), window_size(size, device), &std::env::temp_dir().join("brainbend-preview-profile"), choice, app_window);
+    *server.launch.lock().unwrap_or_else(|e| e.into_inner()) = (choice.to_string(), app_window, device.to_string(), emulate);
+    let profile = next_profile();
+    let (mut msg, as_app) = open_window(&server.url_for(device, can_emulate), window_size(size, device), &profile, choice, app_window, can_emulate);
+    if let (Some(shared), true) = (shared, as_app) {
+        let (port, token) = (server.port, server.token.clone());
+        std::thread::spawn(move || { let _ = crate::cdp::run(&profile, port, &token, shared); });
+        if device_size(device).is_some() && emulate_matters(device) { msg.push_str(", acting like a touch device"); }
+    }
     *cur = Some(server);
     msg
 }
+
+/// Whether a device is one the browser is made to act like (a phone or a tablet).
+fn emulate_matters(device: &str) -> bool { crate::cdp::emulation_for(device).touch_points > 0 }
 
 #[cfg(test)]
 mod tests {
@@ -616,12 +664,12 @@ mod tests {
         assert_eq!(browser_for_bundle("org.mozilla.firefox").unwrap().family, Family::Other);
         assert_eq!(browser_for_bundle("com.apple.Safari").unwrap().family, Family::Other);
         assert!(browser_for_bundle("com.example.unknown").is_none());
-        let (program, args) = app_window_command(&chrome, "http://127.0.0.1:1/x/index.html", Path::new("/tmp/prof"), (1280, 760)).unwrap();
+        let (program, args) = app_window_command(&chrome, "http://127.0.0.1:1/x/index.html", Path::new("/tmp/prof"), (1280, 760), false).unwrap();
         assert!(args.contains(&"--app=http://127.0.0.1:1/x/index.html".to_string()) && args.contains(&"--window-size=1280,760".to_string()));
         assert!(args.contains(&"--user-data-dir=/tmp/prof".to_string()) && args.contains(&"--disable-extensions".to_string()));
         if cfg!(target_os = "macos") { assert_eq!(program, "open"); assert_eq!(&args[..4], ["-n", "-a", "Google Chrome", "--args"]); } else { assert_eq!(program, "Google Chrome"); }
         let firefox = browser_for_bundle("org.mozilla.firefox").unwrap();
-        assert!(app_window_command(&firefox, "http://x", Path::new("/p"), (1, 1)).is_none(), "Firefox opens normally");
+        assert!(app_window_command(&firefox, "http://x", Path::new("/p"), (1, 1), false).is_none(), "Firefox opens normally");
     }
 
     #[test]
@@ -677,7 +725,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("index.html"), "<html><body>hello</body></html>").unwrap();
         std::fs::write(dir.join("clip.mp4"), (0..=255u8).collect::<Vec<u8>>()).unwrap();
-        let s = Server::start(&dir).unwrap();
+        let s = Server::start(&dir, None).unwrap();
         let base = format!("http://127.0.0.1:{}/{}", s.port, s.token);
         let get = |path: &str| ureq::get(&format!("{base}/{path}")).config().http_status_as_error(false).build().call();
         // The page, with the script that reloads it.
@@ -718,7 +766,7 @@ mod tests {
         p.sanitize();
         brainbend_publish_html::export(&p, &dir).unwrap();
         eprintln!("default browser: {:?}", default_browser());
-        let said = show(&dir, (1280, 760), "", true, "");
+        let said = show(&dir, (1280, 760), "", true, "", false);
         eprintln!("{said}");
         let mut opened = false;
         for _ in 0..60 {
@@ -733,7 +781,7 @@ mod tests {
         p2.name = "Preview check, edited".into();
         let dir2 = next_dir();
         brainbend_publish_html::export(&p2, &dir2).unwrap();
-        assert_eq!(show(&dir2, (1280, 760), "", true, ""), "Preview updated");
+        assert_eq!(show(&dir2, (1280, 760), "", true, "", false), "Preview updated");
         let mut reloaded = false;
         for _ in 0..40 { if loads() > before { reloaded = true; break; } std::thread::sleep(std::time::Duration::from_millis(250)); }
         assert!(reloaded, "the open window did not reload after the update");
@@ -750,7 +798,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let (a, b) = (root.join("a"), root.join("b"));
         for (d, t) in [(&a, "first"), (&b, "second")] { std::fs::create_dir_all(d).unwrap(); std::fs::write(d.join("index.html"), format!("<html><head></head><body>{t}</body></html>")).unwrap(); }
-        let s = Server::start(&a).unwrap();
+        let s = Server::start(&a, None).unwrap();
         let page = || ureq::get(&s.url()).call().unwrap().body_mut().read_to_string().unwrap();
         let first = page();
         assert!(first.contains("first") && !first.contains("second"));
@@ -810,7 +858,7 @@ mod tests {
             let mut p = brainbend_doc::Project::new("Choice check");
             p.sanitize();
             brainbend_publish_html::export(&p, &dir).unwrap();
-            let said = show(&dir, (1100, 700), choice, true, "");
+            let said = show(&dir, (1100, 700), choice, true, "", false);
             eprintln!("{choice}: {said}");
             assert!(said.contains(choice), "{said}");
             let mut opened = false;
@@ -829,13 +877,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("index.html"), "<html><body>lesson</body></html>").unwrap();
-        let s = Server::start(&dir).unwrap();
-        assert!(s.url_for("").ends_with("/shell.html?device=full") && s.url_for("nonsense").ends_with("/shell.html?device=full"), "no device: the whole window, still with the bar");
-        let phone = s.url_for("phone");
+        let s = Server::start(&dir, None).unwrap();
+        assert!(s.url_for("", false).ends_with("/shell.html?device=full") && s.url_for("nonsense", false).ends_with("/shell.html?device=full"), "no device: the whole window, still with the bar");
+        let phone = s.url_for("phone", false);
         assert!(phone.contains("/shell.html?device=phone"));
         let base = phone.split("/shell.html").next().unwrap().to_string();
         let page = ureq::get(&format!("{base}/shell.html")).call().unwrap().body_mut().read_to_string().unwrap();
-        assert!(page.contains("<iframe id=\"frame\" src=\"index.html\""), "the lesson is the frame");
+        assert!(page.contains("<iframe id=\"frame\""), "the lesson is the frame");
+        assert!(page.contains("$('frame').src=LESSON") && page.contains("'index.html'"), "which loads the lesson once the device is known");
+        assert!(page.contains("__device?d=") && page.contains("bb-reload") && page.contains("emulate"), "and asks the server to set the device up when it changes");
         for (key, label, (w, h)) in DEVICES { assert!(page.contains(&format!("\"{key}\":[{w},{h}]")) && page.contains(label), "{label}"); }
         assert!(page.contains("Full Window") && page.contains("Zoom") && !page.contains("%DEVICES%"));
         assert!(page.contains("aria-label=\"Portrait\"") && page.contains("aria-label=\"Landscape\"") && page.contains("aria-pressed") && !page.contains("Rotate"), "two buttons that show which way it is, not a Rotate button");
@@ -869,10 +919,10 @@ mod tests {
         let mut p = brainbend_doc::Project::new_web_lesson("Device check", brainbend_doc::ProjectKind::WebLesson);
         p.sanitize();
         brainbend_publish_html::export(&p, &dir).unwrap();
-        let s = Server::start(&dir).unwrap();
+        let s = Server::start(&dir, None).unwrap();
         let profile = std::env::temp_dir().join(format!("bb-preview-pic-profile-{}", std::process::id()));
         for (name, query, window) in [("full", "device=full", "1100,760"), ("phone", "device=phone", "560,1000"), ("phone-landscape", "device=phone&o=l", "1100,560"), ("tablet", "device=tablet", "760,1000"), ("tablet-landscape", "device=tablet&o=l", "1200,800"), ("laptop", "device=laptop", "1100,760"), ("desktop-fit", "device=desktop", "1100,760"), ("desktop-portrait", "device=desktop&o=p", "1100,760")] {
-            let url = format!("{}?{query}", s.url_for("phone").split('?').next().unwrap());
+            let url = format!("{}?{query}", s.url_for("phone", false).split('?').next().unwrap());
             let file = std::path::Path::new(&out).join(format!("preview-device-{name}.png"));
             let status = std::process::Command::new(&program).args(["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", &format!("--user-data-dir={}", profile.display()), &format!("--window-size={window}"), "--virtual-time-budget=4000", &format!("--screenshot={}", file.display()), &url]).output().unwrap();
             assert!(file.exists(), "{name}: no picture ({:?})", String::from_utf8_lossy(&status.stderr));
@@ -891,7 +941,7 @@ mod tests {
         let mut p = brainbend_doc::Project::new("Device window check");
         p.sanitize();
         brainbend_publish_html::export(&p, &dir).unwrap();
-        let said = show(&dir, (1280, 760), "", true, "phone");
+        let said = show(&dir, (1280, 760), "", true, "phone", false);
         eprintln!("{said}");
         let mut opened = false;
         for _ in 0..60 { if window_open() { opened = true; break; } std::thread::sleep(std::time::Duration::from_millis(500)); }
@@ -902,11 +952,11 @@ mod tests {
         let mut p2 = p.clone();
         p2.name = "Device window check, edited".into();
         brainbend_publish_html::export(&p2, &dir2).unwrap();
-        assert_eq!(show(&dir2, (1280, 760), "", true, "phone"), "Preview updated", "the same device keeps the same window");
+        assert_eq!(show(&dir2, (1280, 760), "", true, "phone", false), "Preview updated", "the same device keeps the same window");
         for _ in 0..40 { if loads() > before { break; } std::thread::sleep(std::time::Duration::from_millis(250)); }
         assert!(loads() > before, "the frame did not reload");
         // A different device is a window of its own.
-        assert_ne!(show(&dir2, (1280, 760), "", true, "tablet"), "Preview updated");
+        assert_ne!(show(&dir2, (1280, 760), "", true, "tablet", false), "Preview updated");
         if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
         let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
         let _ = std::fs::remove_dir_all(&dir);
@@ -935,7 +985,7 @@ mod tests {
         let profile = std::env::temp_dir().join("brainbend-preview-profile");
         let _ = std::fs::remove_dir_all(&profile);
         let size = whole_window_size(true, (1920.0, 1080.0));
-        eprintln!("{}", show(&dir, size, "", true, ""));
+        eprintln!("{}", show(&dir, size, "", true, "", false));
         let mut up = false;
         for _ in 0..60 { if window_open() { up = true; break; } std::thread::sleep(std::time::Duration::from_millis(500)); }
         assert!(up);
@@ -956,5 +1006,59 @@ mod tests {
         eprintln!("asked for {size:?} + bar; the browser gave {found:?}");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(found.iter().any(|(w, h)| w > h), "no recorded window is wider than tall: {found:?}");
+    }
+
+    /// With emulation on, a real Chrome window's lesson frame acts like a phone (a touch screen, a mobile user agent) while the page around it
+    /// does not, and choosing a computer takes it away again.
+    #[test]
+    #[ignore = "opens a browser window"]
+    fn a_real_phone_frame_acts_like_a_touch_screen_and_a_desktop_frame_does_not() {
+        use crate::cdp::Cdp;
+        let _turn = ONE_WINDOW_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("bb-preview-emu-{}", std::process::id()));
+        let mut p = brainbend_doc::Project::new("Emulation check");
+        p.sanitize();
+        brainbend_publish_html::export(&p, &dir).unwrap();
+        let said = show(&dir, (1280, 760), "Google Chrome", true, "phone", true);
+        eprintln!("{said}");
+        assert!(said.contains("touch device"), "{said}");
+        let mut up = false;
+        for _ in 0..80 { if window_open() { up = true; break; } std::thread::sleep(Duration::from_millis(500)); }
+        assert!(up, "the lesson never loaded in the frame: {said}");
+        // Our own connection to the browser, to look at what each page sees.
+        let tmp = std::env::temp_dir();
+        let profile = std::fs::read_dir(&tmp).unwrap().flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&format!("brainbend-preview-profile-{}-", std::process::id())))).filter(|p| p.join("DevToolsActivePort").exists()).max_by_key(|p| std::fs::metadata(p.join("DevToolsActivePort")).and_then(|m| m.modified()).ok()).expect("a profile with a control port");
+        let (port, path) = crate::cdp::parse_active_port(&std::fs::read_to_string(profile.join("DevToolsActivePort")).unwrap()).unwrap();
+        let mut cdp = Cdp::connect(port, &path).unwrap();
+        let see = |cdp: &mut Cdp, kind: &str| -> serde_json::Value {
+            let t = cdp.call("Target.getTargets", serde_json::json!({}), None).unwrap();
+            let target = t["targetInfos"].as_array().unwrap().iter().find(|x| x["type"] == kind && x["url"].as_str().unwrap_or("").contains(if kind == "iframe" { "index.html" } else { "shell.html" })).expect("the target").clone();
+            let a = cdp.call("Target.attachToTarget", serde_json::json!({ "targetId": target["targetId"], "flatten": true }), None).unwrap();
+            let s = a["sessionId"].as_str().unwrap().to_string();
+            let r = cdp.call("Runtime.evaluate", serde_json::json!({ "expression": "JSON.stringify({ua: navigator.userAgent, touch: navigator.maxTouchPoints, coarse: matchMedia('(pointer: coarse)').matches, hoverNone: matchMedia('(hover: none)').matches})", "returnByValue": true }), Some(&s)).unwrap();
+            serde_json::from_str(r["result"]["value"].as_str().unwrap()).unwrap()
+        };
+        let frame = see(&mut cdp, "iframe");
+        eprintln!("phone frame: {frame}");
+        assert!(frame["ua"].as_str().unwrap().contains("iPhone") && frame["coarse"] == true && frame["hoverNone"] == true && frame["touch"] == 5, "the frame acts like a phone: {frame}");
+        let page = see(&mut cdp, "page");
+        assert!(page["coarse"] == false && !page["ua"].as_str().unwrap().contains("iPhone"), "the page around it is untouched: {page}");
+        // The bar chooses Desktop: the same request the page makes.
+        let (server_port, token) = { let c = CURRENT.lock().unwrap(); let s = c.as_ref().unwrap(); (s.port, s.token.clone()) };
+        let reply = ureq::get(&format!("http://127.0.0.1:{server_port}/{token}/__device?d=desktop")).call().unwrap().body_mut().read_to_string().unwrap();
+        assert_eq!(reply, "set", "the browser was set up as the new device before the answer");
+        // The page asks the frame to reload so it starts over as that device.
+        let t = cdp.call("Target.getTargets", serde_json::json!({}), None).unwrap();
+        let shell = t["targetInfos"].as_array().unwrap().iter().find(|x| x["type"] == "page" && x["url"].as_str().unwrap_or("").contains("shell.html")).unwrap().clone();
+        let a = cdp.call("Target.attachToTarget", serde_json::json!({ "targetId": shell["targetId"], "flatten": true }), None).unwrap();
+        let s = a["sessionId"].as_str().unwrap().to_string();
+        cdp.call("Runtime.evaluate", serde_json::json!({ "expression": "document.getElementById('frame').contentWindow.postMessage('bb-reload','*')" }), Some(&s)).unwrap();
+        std::thread::sleep(Duration::from_millis(2500));
+        let frame = see(&mut cdp, "iframe");
+        eprintln!("desktop frame: {frame}");
+        assert!(frame["ua"].as_str().unwrap().contains("Mozilla") && !frame["ua"].as_str().unwrap().contains("iPhone") && frame["coarse"] == false && frame["touch"] == 0, "back to a computer: {frame}");
+        if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
+        let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
