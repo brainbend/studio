@@ -237,7 +237,7 @@ impl Run {
     /// A press on object `id`: a button changes state as it would (a tab in a set is selected, a visited one marked), then its click triggers run.
     pub fn click(&mut self, p: &Project, id: &str) {
         let owners = self.click_owners(p, id);
-        self.press_state(p, id);
+        if self.slide(p).into_iter().flat_map(|s| s.layers.iter().flat_map(|l| l.objects.iter())).any(|o| o.id == id && o.check.is_some()) { self.press_check(p, id); } else { self.press_state(p, id); }
         self.run_where(p, |t| matches!(t.event, Event::Click) && matches!(&t.owner, Owner::Object(o) if owners.iter().any(|x| x == o)));
     }
 
@@ -551,6 +551,62 @@ impl Run {
         } else if has("Visited") && (current == "Normal" || current == o.initial_state) {
             self.set_state(p, id, "Visited");
         }
+    }
+
+    /// A check box is ticked and unticked by pressing it; a radio button is chosen (never unchosen) and clears the others of its group.
+    fn press_check(&mut self, p: &Project, id: &str) {
+        let Some(slide) = self.slide(p) else { return };
+        let all: Vec<&Object> = slide.layers.iter().flat_map(|l| l.objects.iter()).collect();
+        let Some(o) = all.iter().find(|o| o.id == id) else { return };
+        let Some(ck) = &o.check else { return };
+        let now = self.states.get(id).cloned().unwrap_or_else(|| if o.initial_state.is_empty() { "Normal".into() } else { o.initial_state.clone() });
+        if now == "Disabled" { return; }
+        let Some(group) = ck.radio.clone() else {
+            self.set_state(p, id, if now == "Selected" { "Normal" } else { "Selected" });
+            return;
+        };
+        let others: Vec<String> = all.iter().filter(|x| x.id != id && x.check.as_ref().is_some_and(|c| c.radio.as_deref() == Some(group.as_str()))).filter(|x| self.state_of(x) == "Selected").map(|x| x.id.clone()).collect();
+        for other in others { self.set_state(p, &other, "Normal"); }
+        self.set_state(p, id, "Selected");
+    }
+
+    /// The state an object is in: where a trigger or a press left it, else the one it starts in.
+    pub fn state_of(&self, o: &Object) -> String {
+        self.states.get(&o.id).cloned().unwrap_or_else(|| if o.initial_state.is_empty() { "Normal".into() } else { o.initial_state.clone() })
+    }
+
+    // ---- controls: sliders, dials and entry fields set variables ----------------------------------------------
+
+    /// The variable, range and step of a slider or dial, or the variable of an entry field.
+    fn control(&self, p: &Project, id: &str) -> Option<(String, f32, f32, f32)> {
+        let o = self.slide(p)?.layers.iter().flat_map(|l| l.objects.iter()).find(|o| o.id == id)?;
+        if let Kind::Slider(sl) = &o.kind { return Some((sl.variable.clone(), sl.min, sl.max, sl.step)); }
+        if let Some(d) = &o.dial { return Some((d.variable.clone(), d.min, d.max, d.step)); }
+        if let Kind::Input(f) = &o.kind { return Some((f.variable.clone(), f.min, f.max, f.step)); }
+        None
+    }
+
+    /// The number a slider or a dial stands at: its variable's value, else its lowest.
+    pub fn control_value(&self, p: &Project, id: &str) -> Option<f32> {
+        let (var, min, ..) = self.control(p, id)?;
+        match self.vars.get(&var) { Some(Value::Num(n)) if n.is_finite() => Some(*n as f32), Some(_) | None => Some(min) }
+    }
+
+    /// Sets a slider's or a dial's number, kept to its range and its step (it does nothing without a variable to set).
+    pub fn set_control(&mut self, p: &Project, id: &str, value: f32) {
+        let Some((var, min, max, step)) = self.control(p, id) else { return };
+        if !self.vars.contains_key(&var) { return; }
+        self.set_var(p, &var, Value::Num(snap_value(min, max, step, value) as f64));
+    }
+
+    /// What is typed into an entry field goes to its variable (a number field takes it once it reads as a number).
+    pub fn type_text(&mut self, p: &Project, id: &str, text: &str) {
+        let Some(o) = self.slide(p).and_then(|s| s.layers.iter().flat_map(|l| l.objects.iter()).find(|o| o.id == id)) else { return };
+        let Kind::Input(f) = &o.kind else { return };
+        if !self.vars.contains_key(&f.variable) { return; }
+        let var = f.variable.clone();
+        if f.numeric { if let Ok(n) = text.trim().parse::<f64>() { if n.is_finite() { self.set_var(p, &var, Value::Num(n)); } } }
+        else { self.set_var(p, &var, Value::Text(text.to_string())); }
     }
 
     fn show_layer(&mut self, p: &Project, id: &str) {
@@ -1072,5 +1128,67 @@ mod tests {
         r.advance(&p, 5000.0);
         let l = r.look(&p, &o);
         assert!(near(l.dx, 100.0) && near(l.dy, 200.0), "it stays where the path ends: {l:?}");
+    }
+
+    #[test]
+    fn sliders_and_dials_set_their_variable_within_range_and_step_and_entry_fields_keep_what_is_typed() {
+        let mut p = lesson();
+        let mut sl = Slider::new();
+        sl.variable = "score".into(); sl.min = 0.0; sl.max = 10.0; sl.step = 2.0;
+        p.slides[0].layers[0].objects[0].kind = Kind::Slider(sl);
+        p.slides[0].layers[0].objects[1].dial = Some(Dial { variable: "score".into(), min: 0.0, max: 100.0, step: 5.0, sweep: 270.0, pivot: (0.0, 0.0) });
+        let mut num = InputField::text("name");
+        num.numeric = false;
+        let mut p2 = p.clone();
+        p2.slides[0].layers[0].objects[1].kind = Kind::Input(num);
+        let mut r = Run::start(&p, 0);
+        assert_eq!(r.control_value(&p, "b"), Some(0.0));
+        r.set_control(&p, "b", 7.3);
+        assert_eq!(r.vars["score"], Value::Num(8.0), "snapped to the step");
+        r.set_control(&p, "b", 99.0);
+        assert_eq!(r.vars["score"], Value::Num(10.0), "kept to the range");
+        assert_eq!(r.control_value(&p, "b"), Some(10.0));
+        r.set_control(&p, "c", 50.0);
+        assert_eq!(r.vars["score"], Value::Num(50.0), "a dial has its own range");
+        // A control fires the triggers waiting for its variable to change.
+        p.slides[0].triggers = vec![trig("w", Owner::Slide, Event::VariableChanged("score".into()), Action::SetVariable { variable: "done".into(), value: Value::Bool(true) })];
+        let mut r = Run::start(&p, 0);
+        r.set_control(&p, "b", 4.0);
+        assert_eq!(r.vars["done"], Value::Bool(true));
+        // A text entry keeps what is typed; a number entry takes a number once it reads as one.
+        let mut r = Run::start(&p2, 0);
+        r.type_text(&p2, "c", "Bea");
+        assert_eq!(r.vars["name"], Value::Text("Bea".into()));
+        let mut p3 = p2.clone();
+        if let Kind::Input(f) = &mut p3.slides[0].layers[0].objects[1].kind { f.variable = "score".into(); f.numeric = true; }
+        let mut r = Run::start(&p3, 0);
+        r.type_text(&p3, "c", "12");
+        r.type_text(&p3, "c", "1x");
+        assert_eq!(r.vars["score"], Value::Num(12.0), "text that is not a number leaves the last number");
+    }
+
+    #[test]
+    fn a_check_box_ticks_and_unticks_and_a_radio_button_clears_the_others_of_its_group() {
+        let mut p = lesson();
+        p.slides[0].layers[0].objects[0].check = Some(Check::new());
+        let mut radio = Check::new();
+        radio.radio = Some("g".into());
+        for id in ["b", "c"] { let o = p.slides[0].layers[0].objects.iter_mut().find(|o| o.id == id).unwrap(); o.initial_state = "Normal".into(); }
+        p.slides[0].triggers = vec![trig("t", Owner::Slide, Event::StateChanged("b".into(), "Selected".into()), Action::SetVariable { variable: "done".into(), value: Value::Bool(true) })];
+        let mut r = Run::start(&p, 0);
+        r.click(&p, "b");
+        assert_eq!(r.states.get("b").map(String::as_str), Some("Selected"));
+        assert_eq!(r.vars["done"], Value::Bool(true), "ticking it ran the trigger waiting for that");
+        r.click(&p, "b");
+        assert_eq!(r.states.get("b"), None, "pressed again, it is back to Normal");
+        // Radio buttons.
+        let mut q = lesson();
+        for id in ["b", "c"] { let o = q.slides[0].layers[0].objects.iter_mut().find(|o| o.id == id).unwrap(); o.check = Some(radio.clone()); o.initial_state = "Normal".into(); }
+        let mut r = Run::start(&q, 0);
+        r.click(&q, "b");
+        r.click(&q, "c");
+        assert_eq!((r.states.get("b"), r.states.get("c").map(String::as_str)), (None, Some("Selected")), "choosing c cleared b");
+        r.click(&q, "c");
+        assert_eq!(r.states.get("c").map(String::as_str), Some("Selected"), "a radio button cannot be unchosen by pressing it");
     }
 }
