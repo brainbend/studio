@@ -1782,12 +1782,25 @@ impl App {
                     use brainbend_doc::{Transition, TransitionKind};
                     let sl = proj.slide_mut(slide_idx);
                     let cur = sl.transition;
-                    let mut opts: Vec<(Option<TransitionKind>, &str)> = vec![(None, "None")];
-                    opts.extend(TransitionKind::ALL.iter().map(|k| (Some(*k), k.label())));
                     let now = (sl.fade_ms > 0).then_some(cur.kind);
-                    ribbon::format_panel::row(ui, "Effect", |ui, w| {
-                        if let Some(v) = ribbon::format_panel::pick(ui, "slide-transition", w, now.map(|k| k.label()).unwrap_or("None"), &opts, Some(now)) {
-                            match v {
+                    // Each effect is a small drawing of what it does; None is first.
+                    type A<'a> = crate::panel::Art<'a>;
+                    let arts: [(Option<TransitionKind>, &str, &str, A); 9] = [
+                        (None, "None", "The next slide just appears", &crate::panel::art::tr_none),
+                        (Some(TransitionKind::Fade), "Fade", "One slide fades into the next", &crate::panel::art::tr_fade),
+                        (Some(TransitionKind::Push), "Push", "The new slide pushes the old one out", &crate::panel::art::tr_push),
+                        (Some(TransitionKind::Wipe), "Wipe", "An edge moves across and uncovers the new slide", &crate::panel::art::tr_wipe),
+                        (Some(TransitionKind::Split), "Split", "The new slide opens from the middle, or closes in from the edges", &crate::panel::art::tr_split),
+                        (Some(TransitionKind::Cover), "Cover", "The new slide slides over the old one", &crate::panel::art::tr_cover),
+                        (Some(TransitionKind::Uncover), "Uncover", "The old slide slides away and shows the new one", &crate::panel::art::tr_uncover),
+                        (Some(TransitionKind::Zoom), "Zoom", "The new slide grows from the middle", &crate::panel::art::tr_zoom),
+                        (Some(TransitionKind::Dissolve), "Dissolve", "The new slide appears in scattered pieces", &crate::panel::art::tr_dissolve),
+                    ];
+                    let tiles: Vec<crate::panel::Tile> = arts.iter().map(|(_, l, tip, art)| crate::panel::Tile { label: l, tip, art: *art }).collect();
+                    let at = arts.iter().position(|a| a.0 == now).unwrap_or(0);
+                    crate::panel::stack(ui, "Effect", "", |ui| {
+                        if let Some(i) = crate::panel::picker(ui, &tiles, at) {
+                            match arts[i].0 {
                                 None => sl.fade_ms = 0,
                                 Some(k) => { sl.transition = Transition::of(k); if sl.fade_ms == 0 { sl.fade_ms = 500; } }
                             }
@@ -14167,9 +14180,30 @@ mod tests {
         let o = get(&h);
         let g = o.gradient.expect("a gradient fill");
         assert!(g.stops.len() >= 2 && o.fill == Some(g.stops[0].1), "two colors, and the flat fill holds the first");
-        h.get_by_label("Solid").click();
+        h.query_all_by_label("Solid").next().expect("the Fill Type choice").click();
         h.run_steps(4);
         assert!(get(&h).gradient.is_none() && get(&h).fill.is_some(), "back to a solid keeps the first color");
+    }
+
+    /// The slide's transition tiles in a tall window, with an effect chosen (BRAINBEND_SHOT_DIR: props-media-transition-tall.png).
+    #[test]
+    fn shot_transition_tiles_tall() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = app();
+        a.view.selected = None;
+        {
+            let sl = &mut a.project.as_mut().unwrap().slides[0];
+            sl.fade_ms = 600;
+            sl.transition = brainbend_doc::Transition::of(brainbend_doc::TransitionKind::Push);
+        }
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1300.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 1u8)), vec!["transition".to_string()]));
+        h.run_steps(8);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("props-media-transition-tall.png")).unwrap();
     }
 
     /// The shape's gradient controls in a tall window, so all of them show (BRAINBEND_SHOT_DIR: props-media-shape-gradient-tall.png).
@@ -17072,7 +17106,8 @@ mod tests {
         h.run_steps(3);
         h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 1u8)), vec!["transition".to_string()]));
         h.run_steps(8);
-        let shown = |h: &egui_kittest::Harness<'_, App>, v: &str| h.query_all_by_role(egui::accesskit::Role::ComboBox).any(|c| c.accesskit_node().value().as_deref() == Some(v));
+        // The effects are tiles; the chosen one is the one that reads as selected.
+        let shown = |h: &egui_kittest::Harness<'_, App>, v: &str| h.query_all_by_role_and_label(egui::accesskit::Role::RadioButton, v).any(|c| c.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True));
         assert!(shown(&h, "None") && h.query_by_label("Options").is_none(), "a slide with no transition says None and has no options");
         {
             let sl = &mut h.state_mut().project.as_mut().unwrap().slides[0];
@@ -17080,7 +17115,7 @@ mod tests {
             sl.transition = brainbend_doc::Transition::of(brainbend_doc::TransitionKind::Split);
         }
         h.run_steps(4);
-        assert!(shown(&h, "Split"), "the drop-down names the kind");
+        assert!(shown(&h, "Split"), "the tile of the kind is the chosen one");
         assert!(h.query_by_label("Options").is_some() && h.query_by_label("Duration").is_some(), "its options and duration follow");
     }
 

@@ -308,6 +308,98 @@ pub(crate) mod art {
         }
     }
 
+    fn dashed_line(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, on: f32, off: f32, w: f32) {
+        let y = r.center().y;
+        let mut x = r.left() + 3.0;
+        while x < r.right() - 3.0 {
+            let x1 = (x + on).min(r.right() - 3.0);
+            p.line_segment([egui::pos2(x, y), egui::pos2(x1, y)], egui::Stroke::new(w, ink));
+            x += on + off;
+        }
+    }
+    /// An unbroken line.
+    pub fn line_solid(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { dashed_line(p, r, ink, 1000.0, 0.0, 2.5); }
+    /// A line of dots.
+    pub fn line_dotted(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { dashed_line(p, r, ink, 2.5, 3.5, 2.5); }
+    /// A line of dashes.
+    pub fn line_dashed(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { dashed_line(p, r, ink, 8.0, 4.0, 2.5); }
+
+    /// No transition: a slide with a stroke through it.
+    pub fn tr_none(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink.gamma_multiply(0.6));
+        p.line_segment([r.left_bottom() + egui::vec2(3.0, -3.0), r.right_top() + egui::vec2(-3.0, 3.0)], egui::Stroke::new(1.5, ink));
+    }
+    /// One slide dissolving into the next: a frame with a fading fill.
+    pub fn tr_fade(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink);
+        let n = 6;
+        for i in 0..n {
+            let x0 = r.left() + 2.0 + (r.width() - 4.0) * i as f32 / n as f32;
+            let x1 = r.left() + 2.0 + (r.width() - 4.0) * (i + 1) as f32 / n as f32;
+            p.rect_filled(egui::Rect::from_min_max(egui::pos2(x0, r.top() + 2.0), egui::pos2(x1, r.bottom() - 2.0)), 0.0, ink.gamma_multiply(0.12 + 0.6 * i as f32 / n as f32));
+        }
+    }
+    /// The new slide pushes the old one along.
+    pub fn tr_push(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        let h = r.height();
+        let (a, b) = (egui::Rect::from_min_size(r.min, egui::vec2(r.width() * 0.46, h)), egui::Rect::from_min_size(egui::pos2(r.right() - r.width() * 0.46, r.top()), egui::vec2(r.width() * 0.46, h)));
+        frame(p, a, ink.gamma_multiply(0.6));
+        p.rect_filled(b.shrink(1.0), 2.0, ink.gamma_multiply(0.5));
+        p.line_segment([egui::pos2(a.right() + 2.0, r.center().y), egui::pos2(b.left() - 2.0, r.center().y)], egui::Stroke::new(1.5, ink));
+    }
+    /// An edge moving across and uncovering the new slide.
+    pub fn tr_wipe(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink);
+        let x = r.left() + r.width() * 0.55;
+        p.rect_filled(egui::Rect::from_min_max(r.min + egui::vec2(2.0, 2.0), egui::pos2(x, r.bottom() - 2.0)), 0.0, ink.gamma_multiply(0.5));
+        p.line_segment([egui::pos2(x, r.top() + 1.0), egui::pos2(x, r.bottom() - 1.0)], egui::Stroke::new(1.5, ink));
+    }
+    /// Opening from the middle.
+    pub fn tr_split(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink);
+        let mid = r.center().x;
+        p.rect_filled(egui::Rect::from_min_max(egui::pos2(mid - r.width() * 0.18, r.top() + 2.0), egui::pos2(mid + r.width() * 0.18, r.bottom() - 2.0)), 0.0, ink.gamma_multiply(0.5));
+        for d in [-1.0f32, 1.0] {
+            let x = mid + d * r.width() * 0.3;
+            p.line_segment([egui::pos2(x, r.center().y), egui::pos2(x + d * 5.0, r.center().y)], egui::Stroke::new(1.5, ink));
+        }
+    }
+    /// A slide sliding over another.
+    pub fn tr_cover(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink.gamma_multiply(0.6));
+        let top = egui::Rect::from_min_max(egui::pos2(r.left() + r.width() * 0.3, r.top() + 3.0), egui::pos2(r.right() - 1.0, r.bottom() - 3.0));
+        p.rect_filled(top, 2.0, ink.gamma_multiply(0.45));
+        p.rect_stroke(top, 2.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+    }
+    /// A slide sliding away to show another.
+    pub fn tr_uncover(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        p.rect_filled(r.shrink(1.0), 2.0, ink.gamma_multiply(0.2));
+        let top = egui::Rect::from_min_max(egui::pos2(r.left() - 0.0, r.top() + 3.0), egui::pos2(r.right() - r.width() * 0.35, r.bottom() - 3.0));
+        p.rect_filled(top, 2.0, ink.gamma_multiply(0.45));
+        p.rect_stroke(top, 2.0, egui::Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+        frame(p, r, ink.gamma_multiply(0.6));
+    }
+    /// Growing from the middle.
+    pub fn tr_zoom(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink.gamma_multiply(0.6));
+        p.rect_stroke(r.shrink2(egui::vec2(r.width() * 0.2, r.height() * 0.2)), 1.0, egui::Stroke::new(1.0, ink.gamma_multiply(0.8)), egui::StrokeKind::Inside);
+        p.rect_filled(r.shrink2(egui::vec2(r.width() * 0.34, r.height() * 0.32)), 1.0, ink.gamma_multiply(0.55));
+    }
+    /// Scattered pieces.
+    pub fn tr_dissolve(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
+        frame(p, r, ink.gamma_multiply(0.6));
+        let mut k: u32 = 7;
+        for gx in 0..8 {
+            for gy in 0..4 {
+                k = k.wrapping_mul(1103515245).wrapping_add(12345);
+                if (k >> 16) % 3 != 0 {
+                    let c = egui::pos2(r.left() + 4.0 + gx as f32 * (r.width() - 8.0) / 7.0, r.top() + 4.0 + gy as f32 * (r.height() - 8.0) / 3.0);
+                    p.rect_filled(egui::Rect::from_center_size(c, egui::vec2(2.5, 2.5)), 0.0, ink.gamma_multiply(0.75));
+                }
+            }
+        }
+    }
+
     /// A column of entries at the left of the page.
     pub fn nav_sidebar(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
         frame(p, r, ink);

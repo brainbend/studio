@@ -392,11 +392,10 @@ fn panel_fill_and_line(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) 
         });
         if let Some(st) = obj.stroke.as_mut() {
             row(ui, "Thickness", |ui, w| { *changed |= number(ui, w, &mut st.width, 0.5..=40.0, " px"); });
-            row(ui, "Pattern", |ui, w| {
-                let opts = [(LineDash::Solid, "Solid"), (LineDash::Dotted, "Dotted"), (LineDash::Dashed, "Dashed")];
-                let shown = opts.iter().find(|o| o.0 == obj.dash).map(|o| o.1).unwrap_or("Solid");
-                if let Some(d) = pick(ui, "pf-dash", w, shown, &opts, Some(obj.dash)) { obj.dash = d; *changed = true; }
-            });
+            let opts = [(LineDash::Solid, "Solid", "An unbroken line", &panel::art::line_solid as panel::Art), (LineDash::Dotted, "Dotted", "A line of dots", &panel::art::line_dotted), (LineDash::Dashed, "Dashed", "A line of dashes", &panel::art::line_dashed)];
+            let tiles: Vec<panel::Tile> = opts.iter().map(|(_, l, tip, art)| panel::Tile { label: l, tip, art: *art }).collect();
+            let cur = opts.iter().position(|o| o.0 == obj.dash).unwrap_or(0);
+            panel::stack(ui, "Pattern", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { obj.dash = opts[i].0; *changed = true; } });
         }
     });
 }
