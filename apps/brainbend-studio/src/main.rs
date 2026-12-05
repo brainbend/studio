@@ -436,6 +436,9 @@ enum Pending {
 
 /// Recovery copies live outside the project so they survive crashes: `~/.brainbend-studio/recovery.brainbend`.
 fn recovery_path() -> Option<PathBuf> {
+    // A test gets a file of its own (each test runs on a thread of its own), so tests never write over each other, nor over the real
+    // recovery copy of a Studio that is open on the same computer.
+    if cfg!(test) { return Some(std::env::temp_dir().join(format!("brainbend-test-recovery-{}-{:?}", std::process::id(), std::thread::current().id())).join("recovery.brainbend")); }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".brainbend-studio").join("recovery.brainbend"))
 }
