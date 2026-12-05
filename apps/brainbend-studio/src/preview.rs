@@ -330,17 +330,21 @@ body.full #frame{width:100%;height:100%;border-radius:0;box-shadow:none;transfor
 <script>
 (function(){
 var D=%DEVICES%;
+// The way up each device was last turned to (l or p), kept in Studio's settings so the next preview starts that way too.
+var R=%ORIENT%;
 var q=new URLSearchParams(location.search);
 var $=function(i){return document.getElementById(i)};
 // A phone or a tablet starts upright and a laptop or a desktop on its side: which way a device is taller than wide.
 function natural(dev){var d=D[dev];return d[0]>d[1]}
+function start(dev){return R[dev]==='l'?true:R[dev]==='p'?false:natural(dev)}
+function remember(){if(st.dev==='full')return;R[st.dev]=st.land?'l':'p';fetch('__orient?d='+encodeURIComponent(st.dev)+'&o='+R[st.dev],{cache:'no-store'}).catch(function(){})}
 function dims(dev,land){var d=D[dev],a=Math.max(d[0],d[1]),b=Math.min(d[0],d[1]);return land?[a,b]:[b,a]}
 // With emulation the lesson is served from the other name of this computer, so the browser gives its frame a process of its own that it can set apart.
 var EMU=q.get('emulate')==='1';
 var LESSON=EMU?'http://localhost:'+location.port+location.pathname.replace(/shell\.html$/,'index.html'):'index.html';
 function tell(){return EMU?fetch('__device?d='+encodeURIComponent(st.dev),{cache:'no-store'}).catch(function(){}):Promise.resolve()}
 var dev0=D[q.get('device')]?q.get('device'):'full';
-var st={dev:dev0,land:q.get('o')==='l'?true:q.get('o')==='p'?false:(dev0==='full'?false:natural(dev0)),fit:q.get('fit')==='100'?'100':'fit'};
+var st={dev:dev0,land:q.get('o')==='l'?true:q.get('o')==='p'?false:(dev0==='full'?false:start(dev0)),fit:q.get('fit')==='100'?'100':'fit'};
 function apply(){
   var full=st.dev==='full',f=$('frame'),h=$('holder'),s=$('stage');
   document.body.classList.toggle('full',full);
@@ -358,10 +362,10 @@ function apply(){
   }
   try{history.replaceState(null,'','?device='+st.dev+(full?'':'&o='+(st.land?'l':'p'))+(st.fit==='100'?'&fit=100':''))}catch(e){}
 }
-$('dev').addEventListener('change',function(){st.dev=this.value;st.land=st.dev==='full'?false:natural(st.dev);apply();if(EMU)tell().then(function(){try{$('frame').contentWindow.postMessage('bb-reload','*')}catch(e){}})});
+$('dev').addEventListener('change',function(){st.dev=this.value;st.land=st.dev==='full'?false:start(st.dev);apply();if(EMU)tell().then(function(){try{$('frame').contentWindow.postMessage('bb-reload','*')}catch(e){}})});
 $('fit').addEventListener('change',function(){st.fit=this.value;apply()});
-$('port').addEventListener('click',function(){st.land=false;apply()});
-$('land').addEventListener('click',function(){st.land=true;apply()});
+$('port').addEventListener('click',function(){st.land=false;apply();remember()});
+$('land').addEventListener('click',function(){st.land=true;apply();remember()});
 addEventListener('resize',apply);
 apply();
 // The lesson loads once the browser has been told which device this is (so it starts as a phone, not as a computer that is then changed).
@@ -372,7 +376,45 @@ tell().then(function(){$('frame').src=LESSON});
 /// The shell with the devices filled in.
 fn shell_html() -> String {
     let devices = DEVICES.iter().map(|(k, _, (w, h))| format!("\"{k}\":[{w},{h}]")).collect::<Vec<_>>().join(",");
-    SHELL.replace("%DEVICES%", &format!("{{{devices}}}"))
+    let orient = remembered_orientations().iter().filter(|(k, _)| device_size(k).is_some()).map(|(k, land)| format!("\"{k}\":\"{}\"", if *land { 'l' } else { 'p' })).collect::<Vec<_>>().join(",");
+    SHELL.replace("%DEVICES%", &format!("{{{devices}}}")).replace("%ORIENT%", &format!("{{{orient}}}"))
+}
+
+/// The setting that remembers which way up each device was turned: `tablet:l|phone:p`.
+const ORIENT_KEY: &str = "preview_orientations";
+
+/// Reads `tablet:l|phone:p` as (device, on its side).
+fn parse_orientations(text: &str) -> Vec<(String, bool)> {
+    text.split('|').filter_map(|part| {
+        let (k, o) = part.split_once(':')?;
+        match o { "l" => Some((k.to_string(), true)), "p" => Some((k.to_string(), false)), _ => None }
+    }).collect()
+}
+
+fn format_orientations(all: &[(String, bool)]) -> String {
+    all.iter().map(|(k, land)| format!("{k}:{}", if *land { 'l' } else { 'p' })).collect::<Vec<_>>().join("|")
+}
+
+/// What was remembered, in the setting.
+fn remembered_orientations() -> Vec<(String, bool)> { crate::prefs::get_str(ORIENT_KEY).map(|t| parse_orientations(&t)).unwrap_or_default() }
+
+/// The old list with `device` turned `land`ward or upright.
+fn with_orientation(mut all: Vec<(String, bool)>, device: &str, land: bool) -> Vec<(String, bool)> {
+    all.retain(|(k, _)| k != device);
+    all.push((device.to_string(), land));
+    all
+}
+
+/// Remembers that `device` was turned on its side (or upright), for the next preview.
+fn remember_orientation(device: &str, land: bool) {
+    if device_size(device).is_none() { return; }
+    crate::prefs::set_str(ORIENT_KEY, &format_orientations(&with_orientation(remembered_orientations(), device, land)));
+}
+
+/// The value of `key` in the query of a request path (`__orient?d=tablet&o=l`).
+fn query_value<'a>(rest: &'a str, key: &str) -> Option<&'a str> {
+    let query = rest.split_once('?')?.1.split('#').next()?;
+    query.split('&').find_map(|kv| kv.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
 }
 
 // ---- the server ----------------------------------------------------------------------------------------------
@@ -549,6 +591,11 @@ fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, 
         let device = if device_size(device).is_some() { device } else { "full" };
         let set = emu.as_ref().is_some_and(|e| e.ask(device, Duration::from_millis(3000)));
         return respond(rq, 200, vec![no_store, ("Content-Type", "text/plain".into())], if set { b"set".to_vec() } else { b"not set".to_vec() });
+    }
+    // The page says it turned the device on its side or upright: it is remembered for the next preview.
+    if path_part == "__orient" {
+        if let (Some(d), Some(o)) = (query_value(rest, "d"), query_value(rest, "o")) { remember_orientation(d, o == "l"); }
+        return respond(rq, 200, vec![no_store, ("Content-Type", "text/plain".into())], b"ok".to_vec());
     }
     if path_part == "shell.html" { return respond(rq, 200, vec![no_store, ("Content-Type", "text/html; charset=utf-8".into())], shell_html().into_bytes()); }
     let rel = if path_part.is_empty() { "index.html" } else { path_part };
@@ -872,6 +919,20 @@ mod tests {
     }
 
     #[test]
+    fn the_way_each_device_was_turned_is_kept_as_a_short_list_and_read_back() {
+        assert_eq!(parse_orientations("tablet:l|phone:p"), vec![("tablet".to_string(), true), ("phone".to_string(), false)]);
+        assert_eq!(parse_orientations(""), vec![]);
+        assert_eq!(parse_orientations("tablet:x|nonsense|laptop:p"), vec![("laptop".to_string(), false)], "what is not understood is left out");
+        let all = with_orientation(vec![("tablet".into(), false), ("phone".into(), false)], "tablet", true);
+        assert_eq!(format_orientations(&all), "phone:p|tablet:l", "a device has one entry, the newest");
+        assert_eq!(parse_orientations(&format_orientations(&all)), all);
+        assert_eq!(query_value("__orient?d=tablet&o=l", "o"), Some("l"));
+        assert_eq!(query_value("__orient?d=tablet&o=l", "d"), Some("tablet"));
+        assert_eq!(query_value("__orient", "d"), None);
+        assert_eq!(query_value("__orient?d=tablet", "o"), None);
+    }
+
+    #[test]
     fn the_server_gives_a_page_that_holds_the_lesson_in_a_frame_of_the_devices_size() {
         let dir = std::env::temp_dir().join(format!("bb-preview-shell-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -887,7 +948,10 @@ mod tests {
         assert!(page.contains("$('frame').src=LESSON") && page.contains("'index.html'"), "which loads the lesson once the device is known");
         assert!(page.contains("__device?d=") && page.contains("bb-reload") && page.contains("emulate"), "and asks the server to set the device up when it changes");
         for (key, label, (w, h)) in DEVICES { assert!(page.contains(&format!("\"{key}\":[{w},{h}]")) && page.contains(label), "{label}"); }
-        assert!(page.contains("Full Window") && page.contains("Zoom") && !page.contains("%DEVICES%"));
+        assert!(page.contains("Full Window") && page.contains("Zoom") && !page.contains("%DEVICES%") && !page.contains("%ORIENT%"));
+        assert!(page.contains("__orient?d=") && page.contains("function start(dev)"), "the bar reports which way a device is turned, and starts a device the way it was last");
+        let reply = ureq::get(&format!("{base}/__orient?d=tablet&o=l")).call().unwrap().body_mut().read_to_string().unwrap();
+        assert_eq!(reply, "ok");
         assert!(page.contains("aria-label=\"Portrait\"") && page.contains("aria-label=\"Landscape\"") && page.contains("aria-pressed") && !page.contains("Rotate"), "two buttons that show which way it is, not a Rotate button");
         // The page is the bar and nothing of the lesson: the lesson (with its reload script) is its own page.
         assert!(!page.contains("lesson</body>"));
