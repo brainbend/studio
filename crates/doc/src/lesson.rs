@@ -363,6 +363,26 @@ pub struct WebLesson {
     /// The lesson's logo: on the title page and in the bar at the top of each section.
     #[serde(default)]
     pub logo: Option<String>,
+    /// How round the corners of cards, images and fields are, in pixels (0 to `CORNER_MAX`). A new lesson has the 4 px corner of Studio's own screens.
+    /// A lesson saved before this setting existed reads as 18 with pill buttons, the look it was published with.
+    #[serde(default = "old_corner_radius")]
+    pub corner_radius: u32,
+    /// Buttons, chips and badges are pills. Off, they take the corner radius too.
+    #[serde(default = "default_true")]
+    pub pill_buttons: bool,
+}
+
+fn old_corner_radius() -> u32 { 18 }
+
+/// The largest corner radius a lesson can have.
+pub const CORNER_MAX: u32 = 40;
+
+/// Ready-made corner choices: (key, label, corner radius, pill buttons).
+pub const CORNER_PRESETS: [(&str, &str, u32, bool); 3] = [("square", "Square", 0, false), ("subtle", "Subtle", 4, false), ("rounded", "Rounded", 18, true)];
+
+/// The corner choice with this key or label.
+pub fn corner_preset(k: &str) -> Option<(u32, bool)> {
+    CORNER_PRESETS.iter().find(|p| p.0 == k.trim() || p.1.eq_ignore_ascii_case(k.trim())).map(|p| (p.2, p.3))
 }
 
 /// The navigation of a published web lesson. (Whether it shows at all is `WebLesson::show_menu`.)
@@ -425,6 +445,11 @@ impl ProgressStyle {
 }
 
 impl WebLesson {
+    /// How much of the usual rounding is kept: every corner size in the published page is multiplied by this.
+    pub fn corner_scale(&self) -> f32 { self.corner_radius.min(CORNER_MAX) as f32 / 18.0 }
+    /// The corner of a button, chip or badge as CSS: a pill, or the lesson's corner radius.
+    pub fn button_corner_css(&self) -> String { if self.pill_buttons { "999px".into() } else { format!("{}px", self.corner_radius.min(CORNER_MAX)) } }
+
     /// Bring an older file up to date: a logo kept on the cover becomes the lesson's.
     pub fn migrate(&mut self) {
         if let Some(c) = self.cover.as_mut() {
@@ -456,6 +481,8 @@ impl WebLesson {
             header_style: HeaderStyle::default(),
             animate_blocks: false,
             logo: None,
+            corner_radius: 4,
+            pill_buttons: false,
         }
     }
 

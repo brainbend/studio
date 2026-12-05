@@ -542,6 +542,16 @@ pub(crate) mod art {
         p.add(egui::Shape::line(pts, egui::Stroke::new(3.0, ink)));
     }
     /// Complete or not, and nothing more.
+    /// A card and a button drawn with the given corner radius (the corner-style tiles).
+    fn corners(p: &egui::Painter, r: egui::Rect, ink: egui::Color32, radius: f32, pill: f32) {
+        let card = egui::Rect::from_min_size(r.min + egui::vec2(4.0, 4.0), egui::vec2(r.width() - 8.0, r.height() * 0.58));
+        p.rect_stroke(card, radius, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+        let btn = egui::Rect::from_min_size(egui::pos2(card.min.x, card.max.y + 5.0), egui::vec2(r.width() * 0.42, 9.0));
+        p.rect_filled(btn, pill.min(4.5), ink.gamma_multiply(0.6));
+    }
+    pub fn corners_square(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { corners(p, r, ink, 0.0, 0.0); }
+    pub fn corners_subtle(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { corners(p, r, ink, 3.0, 1.5); }
+    pub fn corners_rounded(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { corners(p, r, ink, 9.0, 4.5); }
     pub fn progress_status(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
         let c = r.center();
         p.circle_stroke(c, 11.0, egui::Stroke::new(2.0, ink));

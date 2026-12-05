@@ -135,10 +135,12 @@ pub(crate) fn build_web(project: &Project, lms: Lms) -> Result<Vec<(String, Vec<
         .map(|p| mix(text, page, p as f32 / 100.0))
         .find(|c| worst(*c, &[page, soft]) >= 4.5)
         .unwrap_or(text);
+    let corner_scale = format!("{:.3}", lesson.corner_scale());
     let vars = format!(
-        "--text:{};--page:{};--dark:{};--on-dark:{};--light:{};--accent:{};--accent-fill:{};--on-accent:{};--accent2:{};--on-accent2:{};--accent-text:{};--eyebrow:{};--muted:{};--heading-font:{};--body-font:{}",
+        "--text:{};--page:{};--dark:{};--on-dark:{};--light:{};--accent:{};--accent-fill:{};--on-accent:{};--accent2:{};--on-accent2:{};--accent-text:{};--eyebrow:{};--muted:{};--heading-font:{};--body-font:{};--rs:{};--r-pill:{}",
         hex(text), hex(page), hex(dark), hex(on_dark), hex(t.color(3)), hex(primary), hex(accent_fill), hex(on_accent), hex(secondary), on(secondary),
-        hex(accent_text), hex(eyebrow), hex(muted), quote_font(&t.heading_font), quote_font(&t.body_font)
+        hex(accent_text), hex(eyebrow), hex(muted), quote_font(&t.heading_font), quote_font(&t.body_font),
+        corner_scale, lesson.button_corner_css()
     );
     let mut value = serde_json::json!({
         "name": project.name,
@@ -211,6 +213,37 @@ mod tests {
         // On a dark page it is lightened instead.
         let dark = Rgba(0x10, 0x14, 0x1c, 255);
         assert!(contrast_ratio(readable_on(navy, &[dark], 4.5), dark) >= 4.5);
+    }
+
+    #[test]
+    fn the_corner_setting_changes_how_round_a_published_lesson_is() {
+        let page = |radius: u32, pills: bool| {
+            let mut p = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
+            let l = p.lesson.as_mut().unwrap();
+            (l.corner_radius, l.pill_buttons) = (radius, pills);
+            p.sanitize();
+            let files = crate::build(&p, Lms::None).unwrap();
+            String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap()
+        };
+        // A new lesson has the small corner of Studio's own screens; one saved before the setting existed keeps the look it had.
+        let fresh = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
+        assert_eq!((fresh.lesson.as_ref().unwrap().corner_radius, fresh.lesson.as_ref().unwrap().pill_buttons), (4, false));
+        let mut old = serde_json::to_value(fresh.lesson.as_ref().unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("corner_radius");
+        old.as_object_mut().unwrap().remove("pill_buttons");
+        let old: brainbend_doc::lesson::WebLesson = serde_json::from_value(old).unwrap();
+        assert_eq!((old.corner_radius, old.pill_buttons), (18, true));
+        assert!(page(18, true).contains("--rs:1.000;--r-pill:999px"));
+        assert!(page(4, false).contains("--rs:0.222;--r-pill:4px"));
+        assert!(page(0, false).contains("--rs:0.000;--r-pill:0px"));
+        assert!(page(500, false).contains("--rs:2.222;--r-pill:40px"), "a radius past the limit is held to it");
+        // Every rounded corner in the page's styles follows the setting; only circles and zero corners are fixed.
+        for css in [include_str!("web.css"), include_str!("question.css")] {
+            for part in css.split("border-radius:").skip(1) {
+                let v = part.split([';', '}']).next().unwrap();
+                assert!(v == "0" || v == "50%" || v.contains("var(--rs,1)") || v.contains("var(--r-pill,"), "a corner that ignores the setting: border-radius:{v}");
+            }
+        }
     }
 
     #[test]

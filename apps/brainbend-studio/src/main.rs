@@ -14184,6 +14184,38 @@ mod tests {
     }
 
     #[test]
+    fn gui_the_corner_style_is_in_project_settings_and_the_ai_can_set_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        assert_eq!((a.lesson_ref().corner_radius, a.lesson_ref().pill_buttons), (4, false), "a new lesson has the small corner of Studio's own screens");
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "corners": "square" })).unwrap();
+        assert_eq!((a.lesson_ref().corner_radius, a.lesson_ref().pill_buttons), (0, false));
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "corners": "subtle", "corner_radius": 12, "pill_buttons": true })).unwrap();
+        assert_eq!((a.lesson_ref().corner_radius, a.lesson_ref().pill_buttons), (12, true), "a radius given with a preset adjusts it");
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "corners": "pointy" })).is_err(), "an unknown corner style is refused");
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "corner_radius": 99 })).is_err(), "a radius past the limit is refused");
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Corners").is_some(), "the group is in Project Settings");
+    }
+
+    /// `lesson-corner-settings.png` in BRAINBEND_SHOT_DIR: the Corners group of a web lesson's Project Settings, open.
+    #[test]
+    fn shot_lesson_corner_settings() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.lesson_mut().corner_radius = 10;
+        let mut h = harness(a);
+        h.run_steps(4);
+        h.get_by_label("Corners").click();
+        h.run_steps(4);
+        h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("lesson-corner-settings.png")).unwrap();
+    }
+
+    #[test]
     fn gui_the_navigation_options_are_in_project_settings_and_the_ai_can_set_them() {
         use egui_kittest::kittest::Queryable;
         let mut a = App::default();
