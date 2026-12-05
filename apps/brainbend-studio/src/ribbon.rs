@@ -116,6 +116,7 @@ pub(crate) fn icon_text(c: char, size: f32) -> egui::RichText {
 pub const RIBBON_RADIUS: f32 = 4.0;
 
 /// The height of the title bar: the 24-point row and the margin above and below it (see `title_bar`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const TITLE_BAR_HEIGHT: f32 = 24.0 + 2.0 * 8.0;
 
 /// Make ordinary buttons flat: no background or outline until hovered, like the Office ribbon.

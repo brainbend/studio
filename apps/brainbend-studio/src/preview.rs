@@ -32,6 +32,7 @@ pub struct Browser {
 // ---- finding the default browser --------------------------------------------------------------------------------
 
 /// A browser by the identifier macOS gives its application.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn browser_for_bundle(id: &str) -> Option<Browser> {
     let (name, family) = match id.to_ascii_lowercase().as_str() {
         "com.google.chrome" => ("Google Chrome", Family::Chromium),
@@ -53,6 +54,7 @@ pub fn browser_for_bundle(id: &str) -> Option<Browser> {
 }
 
 /// The application that handles web addresses, from macOS's launch services settings as JSON.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn parse_macos_handler(json: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     v.get("LSHandlers")?.as_array()?.iter()
