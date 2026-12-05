@@ -835,7 +835,7 @@ mod tests {
         // Held open for a moment when asked, so the window can be looked at.
         if std::env::var_os("BRAINBEND_HOLD_PREVIEW").is_some() { std::thread::sleep(std::time::Duration::from_secs(8)); }
         if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
-        let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
+        close_this_runs_windows(false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -912,7 +912,7 @@ mod tests {
             for _ in 0..60 { if window_open() { opened = true; break; } std::thread::sleep(std::time::Duration::from_millis(500)); }
             assert!(opened, "{choice}: the page never asked the server for its version");
             if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
-            let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
+            close_this_runs_windows(false);
             std::thread::sleep(std::time::Duration::from_secs(2));
             *CURRENT.lock().unwrap() = None;
         }
@@ -1022,7 +1022,7 @@ mod tests {
         // A different device is a window of its own.
         assert_ne!(show(&dir2, (1280, 760), "", true, "tablet", false), "Preview updated");
         if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
-        let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
+        close_this_runs_windows(false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1037,6 +1037,15 @@ mod tests {
         assert_eq!(whole_window_size(false, (1920.0, 1080.0)), (1280, 760), "16:9 slides keep their shape");
     }
 
+    /// Closes the browser windows this test run opened, and only those: their profile folders carry this process's number, so a Studio
+    /// that is open at the same time (with a Preview window of its own) is left alone. `polite` lets the browser write what it keeps on closing.
+    fn close_this_runs_windows(polite: bool) {
+        let pattern = format!("brainbend-preview-profile-{}-", std::process::id());
+        let mut cmd = std::process::Command::new("pkill");
+        if polite { cmd.arg("-TERM"); }
+        let _ = cmd.args(["-f", &pattern]).status();
+    }
+
     /// Opens a real Full Window preview of a web lesson and reads back the size the browser gave the window (from its profile, written when it closes).
     #[test]
     #[ignore = "opens a browser window"]
@@ -1046,8 +1055,6 @@ mod tests {
         let mut p = brainbend_doc::Project::new_web_lesson("Size check", brainbend_doc::ProjectKind::WebLesson);
         p.sanitize();
         brainbend_publish_html::export(&p, &dir).unwrap();
-        let profile = std::env::temp_dir().join("brainbend-preview-profile");
-        let _ = std::fs::remove_dir_all(&profile);
         let size = whole_window_size(true, (1920.0, 1080.0));
         eprintln!("{}", show(&dir, size, "", true, "", false));
         let mut up = false;
@@ -1055,8 +1062,12 @@ mod tests {
         assert!(up);
         std::thread::sleep(std::time::Duration::from_secs(2));
         if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
-        let _ = std::process::Command::new("pkill").args(["-TERM", "-f", "brainbend-preview-profile"]).status();
+        close_this_runs_windows(true);
         std::thread::sleep(std::time::Duration::from_secs(4));
+        // Every window has a profile folder of its own (see `next_profile`): this one is the newest of this run.
+        let profile = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().map(|e| e.path())
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&format!("brainbend-preview-profile-{}-", std::process::id()))))
+            .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()).expect("the window's profile folder");
         let prefs = std::fs::read_to_string(profile.join("Default/Preferences")).unwrap_or_default();
         let v: serde_json::Value = serde_json::from_str(&prefs).unwrap_or_default();
         let mut found = vec![];
@@ -1122,7 +1133,7 @@ mod tests {
         eprintln!("desktop frame: {frame}");
         assert!(frame["ua"].as_str().unwrap().contains("Mozilla") && !frame["ua"].as_str().unwrap().contains("iPhone") && frame["coarse"] == false && frame["touch"] == 0, "back to a computer: {frame}");
         if let Some(s) = CURRENT.lock().unwrap().as_ref() { s.stop(); }
-        let _ = std::process::Command::new("pkill").args(["-f", "brainbend-preview-profile"]).status();
+        close_this_runs_windows(false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
