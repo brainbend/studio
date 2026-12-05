@@ -11,3 +11,13 @@ authors = ["BrainBend"]
 [profile.release]
 lto = "thin"
 opt-level = 3
+
+# Clippy opinions about the shape of the code that do not suit it: GUI functions take many inputs, tables of function pointers and
+# nested collections are written out where they are used, index loops that walk several arrays at once read better than iterators,
+# a data model's enum has one large case, and tests build an object from its default and then set the few fields they care about.
+[workspace.lints.clippy]
+type_complexity = "allow"
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+large_enum_variant = "allow"
+field_reassign_with_default = "allow"

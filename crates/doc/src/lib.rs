@@ -38,7 +38,7 @@ impl Rgba {
         let t = text.trim().to_ascii_lowercase();
         let inner = t.strip_prefix("rgb(").and_then(|r| r.strip_suffix(')')).unwrap_or(&t);
         if inner.contains(',') || inner.contains(' ') && !inner.starts_with('#') && inner.chars().all(|c| c.is_ascii_digit() || c == ' ') {
-            let parts: Vec<&str> = inner.split(|c| c == ',' || c == ' ').filter(|p| !p.is_empty()).collect();
+            let parts: Vec<&str> = inner.split([',', ' ']).filter(|p| !p.is_empty()).collect();
             if parts.len() != 3 { return None; }
             let n: Vec<u8> = parts.iter().map(|p| p.trim().parse::<u8>().ok()).collect::<Option<_>>()?;
             return Some(Rgba(n[0], n[1], n[2], 255));
@@ -658,6 +658,12 @@ impl MarkerInfo {
     }
 }
 
+impl Default for MarkerInfo {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A data-entry field. Its look comes from the object's own style (font, text color), fill and outline.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -705,6 +711,12 @@ impl WebObject {
     pub fn safe_url(&self) -> Option<&str> {
         let u = self.url.trim();
         (u.starts_with("https://") || u.starts_with("http://")).then_some(u)
+    }
+}
+
+impl Default for WebObject {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

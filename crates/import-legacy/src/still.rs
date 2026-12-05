@@ -17,7 +17,8 @@ pub fn video_still_from_file(path: &Path) -> Option<Vec<u8>> {
     std::fs::create_dir_all(&dir).ok()?;
     let output = dir.join("still.jpg");
     let result = (|| {
-        for seek in [seek.as_str()] {
+        {
+            let seek = seek.as_str();
             let _ = std::fs::remove_file(&output);
             let ok = brainbend_video::quiet_command(&ffmpeg)
                 .args(["-nostdin", "-loglevel", "error", "-y", "-ss", seek, "-i"]).arg(path)
@@ -55,7 +56,8 @@ pub fn video_still_at(bytes: &[u8], secs: f64) -> Option<Vec<u8>> {
     let (input, output) = (dir.join("clip"), dir.join("still.jpg"));
     let result = (|| {
         std::fs::write(&input, bytes).ok()?;
-        for seek in [seek.as_str()] {
+        {
+            let seek = seek.as_str();
             let _ = std::fs::remove_file(&output);
             let ok = brainbend_video::quiet_command(&ffmpeg)
                 .args(["-nostdin", "-loglevel", "error", "-y", "-ss", seek, "-i"]).arg(&input)

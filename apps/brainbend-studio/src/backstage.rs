@@ -516,18 +516,6 @@ fn draw_watermark(ui: &egui::Ui, area: egui::Rect, content: egui::Rect) {
     ui.painter().image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::from_white_alpha(60));
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn both_kinds_of_lesson_can_be_created() {
-        for t in &TEMPLATES {
-            assert!(t.available, "{} is on offer", t.kind.label());
-        }
-    }
-}
-
 /// What the lesson completes on, as a sentence: the author's rules, or the ones it uses when none were chosen.
 pub(crate) fn completion_summary(p: &Project) -> String {
     use brainbend_doc::CompletionRules;
@@ -586,5 +574,17 @@ pub(crate) fn completion_group(ui: &mut egui::Ui, p: &mut Project, changed: &mut
     if custom {
         ui.add_space(panel::GAP);
         if panel::button(ui, "Reset to Default", "Go back to the way the lesson completed before this was set").clicked() { p.completion = None; *changed = true; }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_kinds_of_lesson_can_be_created() {
+        for t in &TEMPLATES {
+            assert!(t.available, "{} is on offer", t.kind.label());
+        }
     }
 }

@@ -398,7 +398,7 @@ pub(crate) mod art {
         for gx in 0..8 {
             for gy in 0..4 {
                 k = k.wrapping_mul(1103515245).wrapping_add(12345);
-                if (k >> 16) % 3 != 0 {
+                if !(k >> 16).is_multiple_of(3) {
                     let c = egui::pos2(r.left() + 4.0 + gx as f32 * (r.width() - 8.0) / 7.0, r.top() + 4.0 + gy as f32 * (r.height() - 8.0) / 3.0);
                     p.rect_filled(egui::Rect::from_center_size(c, egui::vec2(2.5, 2.5)), 0.0, ink.gamma_multiply(0.75));
                 }

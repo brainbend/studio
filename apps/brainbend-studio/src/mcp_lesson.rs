@@ -452,7 +452,10 @@ impl App {
         let n = match existing {
             Some(n) => {
                 match (&mut l.sections[i].blocks[n].kind, video) {
-                    (BlockKind::Video { asset: a2, caption: c2, .. }, true) | (BlockKind::Audio { asset: a2, caption: c2 }, false) => { if asset.is_some() { *a2 = asset; } if !caption.is_empty() { *c2 = caption.into(); } }
+                    (BlockKind::Video { asset: a2, caption: c2, .. }, true) | (BlockKind::Audio { asset: a2, caption: c2 }, false) => {
+                        if asset.is_some() { *a2 = asset; }
+                        if !caption.is_empty() { *c2 = caption.into(); }
+                    }
                     _ => return Err(format!("That block is not a {} block. Leave out `block` to add a new one.", if video { "video" } else { "audio" })),
                 }
                 n

@@ -165,7 +165,7 @@ const KNOWN: &[Known] = &[
 /// The browsers found, given a way to tell whether a place exists (so it can be tried without a computer that has them).
 fn installed_with(exists: &dyn Fn(&Path) -> bool) -> Vec<Browser> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let win_roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(|k| std::env::var_os(k)).map(PathBuf::from).collect();
+    let win_roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(std::env::var_os).map(PathBuf::from).collect();
     let path_dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     KNOWN.iter().filter_map(|k| {
         let program = if cfg!(target_os = "macos") {

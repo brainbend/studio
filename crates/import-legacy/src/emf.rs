@@ -200,7 +200,7 @@ impl Renderer {
         let (tp, b) = (tp.min(b), tp.max(b));
         if t == 43 { return self.rect_path(l, tp, r, b); }
         // Four Bézier arcs (or a rounded box); k is the usual circle constant.
-        const K: f32 = 0.552_284_75;
+        const K: f32 = 0.552_284_8;
         let (rx, ry) = if t == 42 { ((r - l) / 2.0, (b - tp) / 2.0) } else { ((cw / 2.0).clamp(0.0, (r - l) / 2.0), (ch / 2.0).clamp(0.0, (b - tp) / 2.0)) };
         let mut pb = PathBuilder::new();
         let m = |x: f32, y: f32| self.pt(x, y);
@@ -496,11 +496,11 @@ impl Renderer {
                 };
                 let s = self.pt(start.0, start.1);
                 pb.move_to(s.0, s.1);
-                for c in rest.chunks_exact(3) {
+                for c in rest.as_chunks::<3>().0 {
                     let (a, b, e) = (self.pt(c[0].0, c[0].1), self.pt(c[1].0, c[1].1), self.pt(c[2].0, c[2].1));
                     pb.cubic_to(a.0, a.1, b.0, b.1, e.0, e.1);
                 }
-                if let Some(last) = rest.chunks_exact(3).last() { self.cur = last[2]; }
+                if let Some(last) = rest.as_chunks::<3>().0.iter().last() { self.cur = last[2]; }
             }
             6 => {
                 let s = self.pt(self.cur.0, self.cur.1);
@@ -560,7 +560,7 @@ impl Renderer {
                 // it where the mask is black.
                 paired = true;
                 let opaque_when_white = mrop == SRCPAINT;
-                for (px, m) in dib.rgba.chunks_exact_mut(4).zip(mask.rgba.chunks_exact(4)) {
+                for (px, m) in dib.rgba.as_chunks_mut::<4>().0.iter_mut().zip(mask.rgba.as_chunks::<4>().0.iter()) {
                     let white = m[0] as u32 + m[1] as u32 + m[2] as u32 > 382;
                     px[3] = if white == opaque_when_white { 255 } else { 0 };
                 }
@@ -570,7 +570,7 @@ impl Renderer {
         if !paired && rop != 0xCC0020 { self.skipped.insert("unusual bitmap operations"); }
         self.drew = true;
         let Some(mut pix) = Pixmap::new(dib.w, dib.h) else { return };
-        for (dst, src) in pix.pixels_mut().iter_mut().zip(dib.rgba.chunks_exact(4)) {
+        for (dst, src) in pix.pixels_mut().iter_mut().zip(dib.rgba.as_chunks::<4>().0.iter()) {
             let a = src[3] as u32;
             let pm = |c: u8| ((c as u32 * a + 127) / 255) as u8;
             *dst = tiny_skia::PremultipliedColorU8::from_rgba(pm(src[0]), pm(src[1]), pm(src[2]), src[3]).unwrap_or(tiny_skia::PremultipliedColorU8::TRANSPARENT);
@@ -650,7 +650,7 @@ fn decode_dib(bmi: &[u8], bits: &[u8], src: (i32, i32, i32, i32)) -> Option<Dib>
             let x = sx + col;
             let px = match bit_count {
                 1 => palette.get(((line[x / 8] >> (7 - x % 8)) & 1) as usize).copied().unwrap_or([0, 0, 0]),
-                4 => palette.get(((line[x / 2] >> if x % 2 == 0 { 4 } else { 0 }) & 15) as usize).copied().unwrap_or([0, 0, 0]),
+                4 => palette.get(((line[x / 2] >> if x.is_multiple_of(2) { 4 } else { 0 }) & 15) as usize).copied().unwrap_or([0, 0, 0]),
                 8 => palette.get(line[x] as usize).copied().unwrap_or([0, 0, 0]),
                 24 => [line[x * 3 + 2], line[x * 3 + 1], line[x * 3]],
                 // 16 bits are 5-5-5 unless the header lists its own channel masks.
@@ -750,7 +750,7 @@ pub(crate) fn blank_emf(w: i32, h: i32) -> Vec<u8> {
     d[0..4].copy_from_slice(&1u32.to_le_bytes());
     d[4..8].copy_from_slice(&108u32.to_le_bytes());
     for (k, v) in [0, 0, w - 1, h - 1].iter().enumerate() {
-        d[8 + k * 4..12 + k * 4].copy_from_slice(&(*v as i32).to_le_bytes());
+        d[8 + k * 4..12 + k * 4].copy_from_slice(&(*v).to_le_bytes());
     }
     d[40..44].copy_from_slice(b" EMF");
     d.extend_from_slice(&14u32.to_le_bytes());

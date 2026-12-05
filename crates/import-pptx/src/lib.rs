@@ -401,7 +401,7 @@ pub fn import<R: Read + Seek>(reader: R, name: &str) -> Result<Project, String> 
             if mi > 0 {
                 // Another master's look is copied into the layout, since a project has one master.
                 let mut objs: Vec<Object> = if l.show_master { m.objects.iter().filter(|o| o.placeholder.is_none()).cloned().collect() } else { vec![] };
-                objs.extend(l.objects.drain(..));
+                objs.append(&mut l.objects);
                 l.objects = objs;
                 if l.background.is_none() { l.background = m.background.clone(); }
                 l.show_master = false;

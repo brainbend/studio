@@ -320,7 +320,7 @@ impl App {
         edit.slide = si;
         edit.target = (li, oi);
         // The mode's code works on `App::pano.edit`: the window's session is put there while it is drawn, and taken back after.
-        let saved = std::mem::replace(&mut self.pano.edit, Some(edit));
+        let saved = self.pano.edit.replace(edit);
         // (The bar for what goes on the picture is part of the editing mode's own screen.)
         let alive = self.pano_edit_ui(ui, ctx);
         let back = std::mem::replace(&mut self.pano.edit, saved);

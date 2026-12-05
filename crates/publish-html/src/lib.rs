@@ -386,6 +386,13 @@ fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+/// `:root` custom properties for the player's colors, font and text size.
+fn player_vars(p: &brainbend_doc::PlayerSettings) -> String {
+    // The two bundled faces come first in the stack so a font that is not installed falls back to them.
+    let font = format!("\"{}\",\"Open Sans\",Montserrat,Arial,sans-serif", p.font.replace(['"', '\\', '<', '>', ';', '{', '}'], ""));
+    format!("{};--p-font:{};--p-scale:{}", p.palette().css_vars(), font, p.font_scale.clamp(70, 160) as f32 / 100.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -607,11 +614,4 @@ mod tests {
         assert_eq!(html.matches("</script>").count(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
-}
-
-/// `:root` custom properties for the player's colors, font and text size.
-fn player_vars(p: &brainbend_doc::PlayerSettings) -> String {
-    // The two bundled faces come first in the stack so a font that is not installed falls back to them.
-    let font = format!("\"{}\",\"Open Sans\",Montserrat,Arial,sans-serif", p.font.replace(['"', '\\', '<', '>', ';', '{', '}'], ""));
-    format!("{};--p-font:{};--p-scale:{}", p.palette().css_vars(), font, p.font_scale.clamp(70, 160) as f32 / 100.0)
 }

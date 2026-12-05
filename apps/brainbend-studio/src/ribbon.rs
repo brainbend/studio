@@ -966,7 +966,7 @@ fn quick_styles(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
                     if let Some(st) = look.stroke { ui.painter().rect_stroke(r, 4.0, egui::Stroke::new((st.width * 0.6).max(1.0), color(st.color)), egui::StrokeKind::Inside); }
                     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Abc", egui::FontId::proportional(12.0), color(look.text));
                     if resp.hovered() { ui.painter().rect_stroke(rect, 5.0, egui::Stroke::new(2.0, primary(ui)), egui::StrokeKind::Inside); }
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &format!("{name}, {}", brainbend_doc::master::THEME_COLOR_NAMES[col + 4])));
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name}, {}", brainbend_doc::master::THEME_COLOR_NAMES[col + 4])));
                     if resp.on_hover_text(format!("{name}, {}", brainbend_doc::master::THEME_COLOR_NAMES[col + 4])).clicked() {
                         obj.fill = Some(look.fill);
                         obj.stroke = look.stroke;
@@ -2325,7 +2325,7 @@ impl App {
                 ui.painter().rect(b, 3.0, color(ck.box_fill), egui::Stroke::new(1.5, color(ck.box_line.unwrap_or(ck.tick))), egui::StrokeKind::Inside);
                 let at = |x: f32, y: f32| b.min + egui::vec2(x, y) * side / 20.0;
                 ui.painter().add(egui::Shape::line(vec![at(4.5, 10.5), at(8.0, 14.0), at(15.5, 6.0)], egui::Stroke::new((2.2 * side / 20.0).max(1.5), color(ck.tick))));
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &format!("Check box, {}", Check::LOOKS[n])));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Check box, {}", Check::LOOKS[n])));
                 if resp.on_hover_text(format!("Check box, {}", Check::LOOKS[n])).clicked() { check = Some(n); }
             }
         });
@@ -2338,7 +2338,7 @@ impl App {
                 let side = (ck.size * 0.55).clamp(18.0, 40.0);
                 ui.painter().circle(rect.center(), side / 2.0, color(ck.box_fill), egui::Stroke::new(1.5, color(ck.box_line.unwrap_or(ck.tick))));
                 ui.painter().circle_filled(rect.center(), side / 4.0, color(ck.tick));
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &format!("Radio button, {}", Check::LOOKS[n])));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Radio button, {}", Check::LOOKS[n])));
                 if resp.on_hover_text(format!("Radio button, {}", Check::LOOKS[n])).clicked() { radio = Some(n); }
             }
         });

@@ -716,7 +716,7 @@ pub fn export(project: &Project) -> Result<(Vec<u8>, Vec<String>), String> {
         let tree = part.tree(&objects, false);
         let timing = anim::timing_xml(&objects, slide.layers[0].duration_ms, &part.spids, sw, sh).unwrap_or_default();
         let transition = transition_xml(slide.fade_ms, slide.transition);
-        if slide.notes.trim().is_empty() == false {
+        if !slide.notes.trim().is_empty() {
             part.rels.add("notesSlide", &format!("../notesSlides/notesSlide{n}.xml"), false);
         }
         let show = if hidden_slides.contains(&slide.id) { " show=\"0\"" } else { "" };

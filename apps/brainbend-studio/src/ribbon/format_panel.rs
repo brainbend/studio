@@ -463,7 +463,7 @@ fn panel_animation(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
         let had_exit = obj.exit.is_some();
         let exit_changed = effect_rows(ui, "pa-exit", "Exit", &mut obj.exit, &mut obj.click_steps.exit, false);
         // An exit plays when the object leaves, so an object that stays to the end of the timeline is given an end to leave at.
-        if exit_changed && !had_exit && obj.exit.is_some() && obj.click_steps.exit == 0 && obj.timing.map_or(true, |t| t.dur_ms.is_none()) {
+        if exit_changed && !had_exit && obj.exit.is_some() && obj.click_steps.exit == 0 && obj.timing.is_none_or(|t| t.dur_ms.is_none()) {
             let start = obj.timing.map_or(0, |t| t.start_ms);
             obj.timing = Some(Timing { start_ms: start, dur_ms: Some(2000) });
         }

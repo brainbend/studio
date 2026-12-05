@@ -14,3 +14,6 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 [dev-dependencies]
 brainbend-import-pptx = { path = "../import-pptx" }
 roxmltree = "0.20"
+
+[lints]
+workspace = true

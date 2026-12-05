@@ -486,7 +486,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.strong("360° IMAGE");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| expand_buttons(ui));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), expand_buttons);
             });
             ui.add_space(2.0);
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 3u8));

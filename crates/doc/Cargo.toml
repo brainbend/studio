@@ -17,3 +17,6 @@ json-patch = { version = "4", optional = true }
 [features]
 # A JSON Schema of the document model, for telling an AI tool what can be set (see the MCP controller).
 schema = ["dep:schemars", "dep:jsonschema", "dep:json-patch"]
+
+[lints]
+workspace = true

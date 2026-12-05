@@ -112,7 +112,7 @@ fn lower_shapes(slides: &mut [Slide], slide: usize, swap: &Swap) {
     let Some(part) = &swap.edit else { return };
     let Some(layer) = slides.get_mut(slide).and_then(|s| s.layers.get_mut(part.layer)) else { return };
     let Some((ox, oy)) = layer.objects.iter().find(|o| o.id == swap.id).map(|o| (o.x, o.y)) else { return };
-    let (own, shapes): (Vec<Object>, Vec<Object>) = std::mem::take(&mut layer.objects).into_iter().partition(|o| part.base.iter().any(|b| *b == o.id));
+    let (own, shapes): (Vec<Object>, Vec<Object>) = std::mem::take(&mut layer.objects).into_iter().partition(|o| part.base.contains(&o.id));
     layer.objects = own;
     let Some(st) = layer.objects.iter_mut().find(|o| o.id == swap.id).and_then(|o| o.states.iter_mut().find(|s| s.name == swap.viewed)) else { return };
     st.extras = shapes.into_iter().map(|mut e| { e.x -= ox; e.y -= oy; e }).collect();

@@ -2042,7 +2042,7 @@ impl App {
                     let mut next = p.theme.clone();
                     while next.colors.len() < 10 { next.colors.push(Rgba(0, 0, 0, 255)); }
                     next.colors[i] = items[i].2;
-                    if let Some(l) = p.lesson.as_mut() { if i == 4 { l.primary = None; } if i == 5 { l.secondary = None; } }
+                    if let Some(l) = p.lesson.as_mut() { if i == 4 { l.primary = None; } else if i == 5 { l.secondary = None; } }
                     p.set_theme(next.named());
                     changed = true;
                 }

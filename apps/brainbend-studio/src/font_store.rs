@@ -92,7 +92,7 @@ pub(super) fn theme_preference(choice: &str) -> egui::ThemePreference {
 
 /// The font data for an interface font, if it is available.
 fn ui_font_data(name: &str) -> Option<egui::FontData> {
-    brainbend_fonts::lookup(name).and_then(|f| f.face_for(false, false).and_then(|face| data_for(face)))
+    brainbend_fonts::lookup(name).and_then(|f| f.face_for(false, false).and_then(data_for))
 }
 
 /// Draws the interface in another family, now. (The fonts egui comes with stay behind it for the symbols it lacks.)

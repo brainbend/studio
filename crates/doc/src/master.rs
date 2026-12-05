@@ -603,6 +603,67 @@ fn recolor_through_json<T: serde::Serialize + serde::de::DeserializeOwned>(value
     match serde_json::from_value::<T>(json) { Ok(back) => { *value = back; n } Err(_) => 0 }
 }
 
+/// The id of the master's stand-in slide. A layout's is `m:` and its id.
+pub const MASTER_STAND_IN: &str = "m:master";
+/// The scene the stand-ins belong to (they are not in the project's list of scenes).
+pub const LAYOUT_SCENE: &str = "master-scene";
+
+impl Project {
+    /// Whether the master and the layouts are open as editable slides.
+    pub fn layouts_open(&self) -> bool { !self.layout_slides.is_empty() }
+
+    /// Open the master and the layouts as slides the editor can work on: slide 0 of them is the master, then one per layout. Their slides come after
+    /// the project's own in the numbering (`slide`, `slide_mut`). A no-op while they are open.
+    pub fn open_layouts(&mut self) {
+        if self.layouts_open() || self.slides.is_empty() { return; }
+        let (w, h) = (self.slides[0].width, self.slides[0].height);
+        let stand_in = |id: String, name: &str, bg: &Option<Background>, objects: &[Object], layout: Option<String>| {
+            let mut s = Slide::new(&id, name, w, h);
+            s.background = bg.clone();
+            s.layers[0].objects = objects.to_vec();
+            s.layout = layout;
+            s.scene = LAYOUT_SCENE.into();
+            s
+        };
+        let mut v = vec![stand_in(MASTER_STAND_IN.into(), "Layout Master", &self.master.background, &self.master.objects, None)];
+        for l in &self.layouts { v.push(stand_in(format!("m:{}", l.id), &l.name, &l.background, &l.objects, Some(l.id.clone()))); }
+        self.layout_slides = v;
+    }
+
+    /// Copy what has been done to the stand-ins into the master and the layouts, and carry the changes over to the slides that use a layout (as
+    /// leaving the Layout Builder always did). A stand-in that has gone is a layout that was deleted; one that is new is a layout that was added.
+    /// Returns whether anything changed. Does nothing while the stand-ins are not open.
+    pub fn sync_layouts(&mut self) -> bool {
+        if !self.layouts_open() { return false; }
+        let master = Master { background: self.layout_slides[0].background.clone(), objects: self.layout_slides[0].layers[0].objects.clone() };
+        let layouts: Vec<SlideLayout> = self.layout_slides[1..].iter().filter_map(|s| {
+            let id = s.layout.clone()?;
+            let show_master = self.layouts.iter().find(|l| l.id == id).is_none_or(|l| l.show_master);
+            Some(SlideLayout { id, name: s.name.clone(), background: s.background.clone(), objects: s.layers[0].objects.clone(), show_master })
+        }).collect();
+        let key = |m: &Master, l: &[SlideLayout]| serde_json::to_string(&(m, l)).unwrap_or_default();
+        if key(&master, &layouts) == key(&self.master, &self.layouts) { return false; }
+        for s in self.slides.iter_mut() {
+            let Some(id) = s.layout.clone() else { continue };
+            match (layouts.iter().find(|l| l.id == id), self.layouts.iter().find(|l| l.id == id)) {
+                (Some(new), Some(old)) => propagate(old, new, s),
+                (None, _) => s.layout = None,
+                _ => {}
+            }
+        }
+        self.layouts = layouts;
+        self.master = master;
+        true
+    }
+
+    /// Close the stand-ins, after copying what is in them into the master and the layouts.
+    pub fn close_layouts(&mut self) -> bool {
+        let changed = self.sync_layouts();
+        self.layout_slides.clear();
+        changed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -882,66 +943,5 @@ mod tests {
         assert!(!json.contains("m:master"), "stand-ins are not in the file");
         assert!(!p.close_layouts());
         assert!(!p.layouts_open() && p.slide_count() == p.slides.len());
-    }
-}
-
-/// The id of the master's stand-in slide. A layout's is `m:` and its id.
-pub const MASTER_STAND_IN: &str = "m:master";
-/// The scene the stand-ins belong to (they are not in the project's list of scenes).
-pub const LAYOUT_SCENE: &str = "master-scene";
-
-impl Project {
-    /// Whether the master and the layouts are open as editable slides.
-    pub fn layouts_open(&self) -> bool { !self.layout_slides.is_empty() }
-
-    /// Open the master and the layouts as slides the editor can work on: slide 0 of them is the master, then one per layout. Their slides come after
-    /// the project's own in the numbering (`slide`, `slide_mut`). A no-op while they are open.
-    pub fn open_layouts(&mut self) {
-        if self.layouts_open() || self.slides.is_empty() { return; }
-        let (w, h) = (self.slides[0].width, self.slides[0].height);
-        let stand_in = |id: String, name: &str, bg: &Option<Background>, objects: &[Object], layout: Option<String>| {
-            let mut s = Slide::new(&id, name, w, h);
-            s.background = bg.clone();
-            s.layers[0].objects = objects.to_vec();
-            s.layout = layout;
-            s.scene = LAYOUT_SCENE.into();
-            s
-        };
-        let mut v = vec![stand_in(MASTER_STAND_IN.into(), "Layout Master", &self.master.background, &self.master.objects, None)];
-        for l in &self.layouts { v.push(stand_in(format!("m:{}", l.id), &l.name, &l.background, &l.objects, Some(l.id.clone()))); }
-        self.layout_slides = v;
-    }
-
-    /// Copy what has been done to the stand-ins into the master and the layouts, and carry the changes over to the slides that use a layout (as
-    /// leaving the Layout Builder always did). A stand-in that has gone is a layout that was deleted; one that is new is a layout that was added.
-    /// Returns whether anything changed. Does nothing while the stand-ins are not open.
-    pub fn sync_layouts(&mut self) -> bool {
-        if !self.layouts_open() { return false; }
-        let master = Master { background: self.layout_slides[0].background.clone(), objects: self.layout_slides[0].layers[0].objects.clone() };
-        let layouts: Vec<SlideLayout> = self.layout_slides[1..].iter().filter_map(|s| {
-            let id = s.layout.clone()?;
-            let show_master = self.layouts.iter().find(|l| l.id == id).is_none_or(|l| l.show_master);
-            Some(SlideLayout { id, name: s.name.clone(), background: s.background.clone(), objects: s.layers[0].objects.clone(), show_master })
-        }).collect();
-        let key = |m: &Master, l: &[SlideLayout]| serde_json::to_string(&(m, l)).unwrap_or_default();
-        if key(&master, &layouts) == key(&self.master, &self.layouts) { return false; }
-        for s in self.slides.iter_mut() {
-            let Some(id) = s.layout.clone() else { continue };
-            match (layouts.iter().find(|l| l.id == id), self.layouts.iter().find(|l| l.id == id)) {
-                (Some(new), Some(old)) => propagate(old, new, s),
-                (None, _) => s.layout = None,
-                _ => {}
-            }
-        }
-        self.layouts = layouts;
-        self.master = master;
-        true
-    }
-
-    /// Close the stand-ins, after copying what is in them into the master and the layouts.
-    pub fn close_layouts(&mut self) -> bool {
-        let changed = self.sync_layouts();
-        self.layout_slides.clear();
-        changed
     }
 }

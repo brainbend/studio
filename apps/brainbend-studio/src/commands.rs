@@ -174,7 +174,7 @@ impl Cmd {
             Cmd::Tool(crate::Tool::Check) => return Some("F7".into()),
             _ => return None,
         };
-        Some(if cfg!(target_os = "macos") { format!("⌘{}", key.replace("⇧", "⇧")) } else { format!("Ctrl+{}", key.replace('⇧', "Shift+")) })
+        Some(if cfg!(target_os = "macos") { format!("⌘{key}") } else { format!("Ctrl+{}", key.replace('⇧', "Shift+")) })
     }
 }
 

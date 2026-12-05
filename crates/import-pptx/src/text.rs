@@ -100,9 +100,7 @@ pub fn parse_run_props(n: Node, theme: &ThemeData) -> RunProps {
     r.baseline = attr_f(n, "baseline").map(|v| v / 1000.0);
     r.cap_all = n.attribute("cap").map(|v| v == "all");
     r.link_rid = child(n, "hlinkClick").and_then(|c| c.attributes().find(|a| a.name() == "id" && a.namespace().is_some()).map(|a| a.value().to_string()));
-    if let Some(f) = parse_fill(n) {
-        if let FillSpec::Solid(c) = f { r.color = Some(c); }
-    }
+    if let Some(FillSpec::Solid(c)) = parse_fill(n) { r.color = Some(c); }
     r.font = child(n, "latin").and_then(|l| l.attribute("typeface")).and_then(|f| resolve_font(f, theme));
     r
 }

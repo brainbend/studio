@@ -850,7 +850,7 @@ fn load_dock(web: bool) -> dock::Layout {
     let mut l = prefs::get_str(dock_key(web)).and_then(|s| dock::Layout::from_json(&s)).unwrap_or_default();
     let mut start = HashMap::new();
     for t in TOOLS { if prefs::get_bool(t.key()).unwrap_or(false) { start.insert(TOOL_TAB + t.index(), dock::Edge::Right); } }
-    for g in PANEL_IDS { start.insert(g, if g == P_SLIDES { dock::Edge::Left } else if g == P_PROJECT { dock::Edge::Left } else if g >= P_TIMELINE { dock::Edge::Bottom } else { dock::Edge::Right }); }
+    for g in PANEL_IDS { start.insert(g, if g == P_SLIDES || g == P_PROJECT { dock::Edge::Left } else if g >= P_TIMELINE { dock::Edge::Bottom } else { dock::Edge::Right }); }
     start.insert(dock::LAYERS, dock::Edge::Right);
     let all: Vec<usize> = PANEL_IDS.iter().copied().chain([dock::LAYERS]).chain(TOOLS.iter().map(|t| TOOL_TAB + t.index())).collect();
     l.include(&all, &start);
@@ -982,8 +982,8 @@ fn spot_at(ctx: &egui::Context, pos: egui::Pos2) -> Option<(dock::Spot, egui::Re
         // Like the top strip, the bottom one runs along the slide area, not the whole window.
         let canvas: Option<egui::Rect> = ctx.data(|d| d.get_temp(egui::Id::new("canvas-rect")));
         let bottom = canvas.map(|c| egui::Rect::from_min_max(egui::pos2(c.left(), c.bottom() - EDGE_STRIP), c.max)).unwrap_or_else(|| egui::Rect::from_min_max(egui::pos2(root.left(), root.bottom() - EDGE_STRIP), root.max));
-        if right.contains(pos) && over.map_or(true, |g| g.edge == Edge::Right) { return Some((Spot::EdgeEnd(Edge::Right), right)); }
-        if bottom.contains(pos) && over.map_or(true, |g| g.edge == Edge::Bottom) { return Some((Spot::EdgeEnd(Edge::Bottom), bottom)); }
+        if right.contains(pos) && over.is_none_or(|g| g.edge == Edge::Right) { return Some((Spot::EdgeEnd(Edge::Right), right)); }
+        if bottom.contains(pos) && over.is_none_or(|g| g.edge == Edge::Bottom) { return Some((Spot::EdgeEnd(Edge::Bottom), bottom)); }
     }
     // The left and top edges of the slide area: a new column on its left, a new row above it.
     if let Some(canvas) = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("canvas-rect"))) {
@@ -1655,7 +1655,7 @@ impl App {
                         let salt = format!("g{gid}");
                         let mut cur = *current;
                         if let Some((f, t)) = doc_tabs::panel_tabs_movable(ui, &labels, &mut cur, &salt) { self.move_in_group(*gid, f, t); }
-                        if cur != *current { self.dock.group_mut(*gid).map(|g| g.current = cur); self.sync_current_out_to(cur); self.save_dock(); }
+                        if cur != *current { if let Some(g) = self.dock.group_mut(*gid) { g.current = cur; } self.sync_current_out_to(cur); self.save_dock(); }
                         // The buttons on the tab, and the tab let go somewhere else.
                         if let Some(g) = ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(("tab-closed", salt.as_str())))) { self.close_panel_tab(g); }
                         if let Some(k) = ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(("tab-tear", salt.as_str())))) { if let Some(&(g, _)) = labels.get(k) { self.begin_tear(ctx, g); } }
@@ -1895,7 +1895,7 @@ impl App {
                     if let Some(sc) = proj.scenes.iter_mut().find(|c| c.id == scene_id) {
                         let mut on = sc.bank.is_some();
                         if crate::panel::toggle(ui, &mut on, "Show a Random Selection of This Scene's Questions", "Each attempt draws different question slides from this scene, so two learners (or two tries) do not see the same quiz. The score counts only the questions shown.") {
-                            sc.bank = if on { Some(Bank { draw: (questions as u32).min(5).max(1), shuffle: false }) } else { None };
+                            sc.bank = if on { Some(Bank { draw: (questions as u32).clamp(1, 5), shuffle: false }) } else { None };
                             changed = true;
                         }
                         if let Some(b) = sc.bank.as_mut() {
@@ -2060,9 +2060,8 @@ impl App {
                 panel::pair(ui, ("Rotation", "Turns the object clockwise about its centre"), ("", ""), |ui, cw, _| {
                     changed |= ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(&mut obj.rotation).speed(1.0).range(0.0..=359.0).suffix("°")).changed();
                 });
-                if matches!(obj.kind, Kind::Image | Kind::Video) {
-                    if ui.add_sized([ui.available_width(), 22.0], egui::Button::new("Restore Aspect Ratio")).on_hover_text("Keep the width and set the height to match the picture or video's own proportions").clicked() { w.restore_ratio = true; }
-                }
+                if matches!(obj.kind, Kind::Image | Kind::Video)
+                    && ui.add_sized([ui.available_width(), 22.0], egui::Button::new("Restore Aspect Ratio")).on_hover_text("Keep the width and set the height to match the picture or video's own proportions").clicked() { w.restore_ratio = true; }
             });
             // What the object is (its name, text and size) is above; its formatting follows, then what it does.
             let commit = |this: &mut App, before: Vec<Slide>, changed: bool| {
@@ -2672,7 +2671,7 @@ fn fill_figures(painter: &egui::Painter, figs: &[Vec<egui::Pos2>], map: &dyn Fn(
     for (pts, tris) in figure_triangles(figs) {
         let base = mesh.vertices.len() as u32;
         for p in &pts { mesh.colored_vertex(map(*p), shade(*p)); }
-        for t in tris.chunks_exact(3) { mesh.add_triangle(base + t[0] as u32, base + t[1] as u32, base + t[2] as u32); }
+        for t in tris.as_chunks::<3>().0 { mesh.add_triangle(base + t[0] as u32, base + t[1] as u32, base + t[2] as u32); }
     }
     painter.add(egui::Shape::mesh(mesh));
 }
@@ -2770,7 +2769,7 @@ impl App {
                         report.push(format!("Fonts not available here ({}) are shown in Open Sans. Install them, or add them from Google Fonts, to see them as designed.", missing.join(", ")));
                     }
                 }
-                self.status = format!("Opened {} ({} slides, {} import notes)", file_label(&path), p.slides.len(), report.len());
+                self.status = format!("Opened {} ({} slides, {} import notes)", file_label(path), p.slides.len(), report.len());
                 self.import_report = report;
                 self.scene_view = self.open_to_scene_view;
                 self.tabs.clear();
@@ -2799,7 +2798,7 @@ impl App {
                 self.restore_editor_windows();
                 self.offer_video_support_for_open_project();
             }
-            Err(e) => self.status = format!("Could not open {}: {e}", file_label(&path)),
+            Err(e) => self.status = format!("Could not open {}: {e}", file_label(path)),
         }
     }
 
@@ -5931,13 +5930,13 @@ impl App {
         let all = self.trig_all;
         egui::ScrollArea::vertical().id_salt("trigscroll").show(ui, |ui| {
             if !all {
-                changed = triggers_ui(ui, &mut proj.slide_mut(slide_idx), &slide_list, &vars, &owner, None, &mut gen);
+                changed = triggers_ui(ui, proj.slide_mut(slide_idx), &slide_list, &vars, &owner, None, &mut gen);
                 return;
             }
             if groups.is_empty() { ui.weak("No triggers on this slide yet."); }
             for (gi, (o, name, at, n)) in groups.iter().enumerate() {
                 let h = egui::CollapsingHeader::new(format!("{name}  ({n})")).id_salt(("trig-group", gi, name.as_str())).default_open(true).show(ui, |ui| {
-                    changed |= triggers_ui(ui, &mut proj.slide_mut(slide_idx), &slide_list, &vars, o, None, &mut gen);
+                    changed |= triggers_ui(ui, proj.slide_mut(slide_idx), &slide_list, &vars, o, None, &mut gen);
                 });
                 if h.header_response.clicked() {
                     let already = match at { Some((li, oi)) if *oi != usize::MAX => self.view.selected == Some((*li, *oi)), _ => false };
@@ -6472,9 +6471,7 @@ impl App {
             c.id = format!("{}-c{}", t.id, counter);
             c.owner = owner;
             c.event = t.event.map_objects(&|o| map.get(o).cloned().unwrap_or_else(|| o.to_string()));
-            c.action = match &t.action {
-                a => a.map_objects(&|o| map.get(o).cloned().unwrap_or_else(|| o.to_string())),
-            };
+            c.action = t.action.map_objects(&|o| map.get(o).cloned().unwrap_or_else(|| o.to_string()));
             Some(c)
         }).collect();
         slide.triggers.extend(extra);
@@ -6519,8 +6516,8 @@ impl App {
         let content_w = match qarea { Some(a) => (a.w - 60.0) / qk, None => slide.width - 360.0 };
         match &slide.kind {
             SlideKind::Question(q) => {
-                txt(&painter, 180.0, 110.0, "QUESTION 1 OF 1".into(), 30.0, 400.0, egui::Color32::from_rgb(91, 107, 126), content_w);
-                let ph = txt(&painter, 180.0, 164.0, q.prompt.clone(), 58.0, 700.0, ink, content_w);
+                txt(painter, 180.0, 110.0, "QUESTION 1 OF 1".into(), 30.0, 400.0, egui::Color32::from_rgb(91, 107, 126), content_w);
+                let ph = txt(painter, 180.0, 164.0, q.prompt.clone(), 58.0, 700.0, ink, content_w);
                 let mut y = 164.0 + ph + 48.0;
                 // Non-choice styles: one row per input, in the player's look.
                 let rows: Vec<String> = match &q.style {
@@ -6547,7 +6544,7 @@ impl App {
                     let row = egui::Rect::from_min_size(at(180.0, y), egui::vec2(content_w, 100.0) * scale);
                     painter.rect_filled(row, 16.0 * scale, egui::Color32::WHITE);
                     painter.rect_stroke(row, 16.0 * scale, egui::Stroke::new((3.0 * scale).max(1.0), egui::Color32::from_rgb(184, 196, 214)), egui::StrokeKind::Inside);
-                    txt(&painter, 180.0 + 34.0, y + 26.0, r.clone(), 40.0, 400.0, ink, content_w - 80.0);
+                    txt(painter, 180.0 + 34.0, y + 26.0, r.clone(), 40.0, 400.0, ink, content_w - 80.0);
                     y += 122.0;
                 }
                 for c in &q.choices {
@@ -6564,7 +6561,7 @@ impl App {
                     if c.correct && answers {
                         painter.circle_filled(mark, 9.0 * scale, egui::Color32::from_rgb(30, 142, 62));
                     }
-                    txt(&painter, 180.0 + 34.0 + 40.0 + 28.0, y + 26.0, c.text.clone(), 40.0, 400.0, ink, content_w - 140.0);
+                    txt(painter, 180.0 + 34.0 + 40.0 + 28.0, y + 26.0, c.text.clone(), 40.0, 400.0, ink, content_w - 140.0);
                     y += 122.0;
                 }
                 let picture: Option<(&Option<String>, Vec<(HotRegion, String)>)> = match &q.style {
@@ -6607,10 +6604,10 @@ impl App {
                 painter.text(b.center(), egui::Align2::CENTER_CENTER, "Submit", egui::FontId::new((38.0 * scale).max(1.0), egui::FontFamily::Name("Open Sans".into())), egui::Color32::WHITE);
             }
             _ => {
-                txt(&painter, 180.0, 110.0, "Results".into(), 58.0, 700.0, ink, content_w);
-                txt(&painter, 180.0, 230.0, "86%".into(), 200.0, 800.0, blue, content_w);
-                txt(&painter, 180.0, 470.0, "6 of 7 points. Pass mark: 80%.".into(), 42.0, 400.0, ink, content_w);
-                txt(&painter, 180.0, 540.0, "You passed.".into(), 52.0, 700.0, egui::Color32::from_rgb(30, 142, 62), content_w);
+                txt(painter, 180.0, 110.0, "Results".into(), 58.0, 700.0, ink, content_w);
+                txt(painter, 180.0, 230.0, "86%".into(), 200.0, 800.0, blue, content_w);
+                txt(painter, 180.0, 470.0, "6 of 7 points. Pass mark: 80%.".into(), 42.0, 400.0, ink, content_w);
+                txt(painter, 180.0, 540.0, "You passed.".into(), 52.0, 700.0, egui::Color32::from_rgb(30, 142, 62), content_w);
             }
         }
         if label {
@@ -6780,11 +6777,10 @@ impl App {
             let boxless = matches!(o.kind, Kind::Path(_) | Kind::Line | Kind::LineUp);
             // Shadow, glow and reflection go behind the object and follow its outline. Soft edges fade the fill itself.
             let soft = if o.soft_edge > 0.0 && !matches!(o.kind, Kind::Image) { Some(o.soft_edge * scale) } else { None };
-            if o.fill.is_some() || matches!(o.kind, Kind::Image) {
-                if o.shadow.is_some() || o.glow.is_some() || o.reflection.is_some() {
+            if (o.fill.is_some() || matches!(o.kind, Kind::Image))
+                && (o.shadow.is_some() || o.glow.is_some() || o.reflection.is_some()) {
                     effects_paint::behind(painter, o, r, scale, o.fill.map(color), &|p| p);
                 }
-            }
             if let (Some(g), false, true) = (&o.gradient, boxless, !g_is_empty(&o.gradient)) {
                 if !ellipse && o.radius <= 0.5 { paint_gradient(painter, r, g.angle, &g.stops); }
                 else {
@@ -7546,7 +7542,7 @@ fn pick_var(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, cur
             ui.close();
         }
     };
-    if let Some(w) = trigger_column(ui) { ribbon::format_panel::fit_combo(ui, &format!("{salt:?}"), w, &shown, items); }
+    if let Some(w) = trigger_column(ui) { ribbon::format_panel::fit_combo(ui, &format!("{salt:?}"), w, shown, items); }
     else { combo(salt).selected_text(shown).width(150.0).show_ui(ui, items); }
     changed
 }
@@ -7562,7 +7558,7 @@ fn pick(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, current
             }
         }
     };
-    if let Some(w) = trigger_column(ui) { ribbon::format_panel::fit_combo(ui, &format!("{salt:?}"), w, &shown, items); }
+    if let Some(w) = trigger_column(ui) { ribbon::format_panel::fit_combo(ui, &format!("{salt:?}"), w, shown, items); }
     else { combo(salt).selected_text(shown).width(150.0).show_ui(ui, items); }
     changed
 }
@@ -8087,10 +8083,7 @@ fn variables_in_triggers(p: &Project) -> std::collections::HashSet<String> {
     let mut ids = std::collections::HashSet::new();
     for t in p.slides.iter().flat_map(|s| s.triggers.iter()) {
         for c in &t.conditions { ids.insert(c.variable.clone()); }
-        match (&t.event, &t.action) {
-            (Event::VariableChanged(v), _) => { ids.insert(v.clone()); }
-            _ => {}
-        }
+        if let (Event::VariableChanged(v), _) = (&t.event, &t.action) { ids.insert(v.clone()); }
         if let Action::SetVariable { variable, .. } | Action::AdjustVariable { variable, .. } = &t.action { ids.insert(variable.clone()); }
     }
     ids
@@ -9070,9 +9063,8 @@ impl App {
                         // Shift-click in a table chooses a block of cells.
                         self.view.range_end = Some(end);
                         self.view.drag = None;
-                    } else if shift && hit.is_some() && self.view.selected.is_some() {
+                    } else if let Some((h_li, h_oi)) = hit.filter(|_| shift && self.view.selected.is_some()) {
                         // Toggle membership (same layer only).
-                        let (h_li, h_oi) = hit.unwrap();
                         if self.view.selected.map(|s| s.0) == Some(h_li) {
                             let id = slide.layers[h_li].objects[h_oi].id.clone();
                             if self.view.selected == hit {
@@ -10919,7 +10911,7 @@ mod tests {
                 let contours: Vec<Vec<[f32; 2]>> = figs.iter().filter(|f| f.len() > 2).map(|f| f.iter().map(|p| [p.x, p.y]).collect()).collect();
                 contours.simplify_shape(FillRule::NonZero).iter().map(|sh| sh.iter().enumerate().map(|(k, c)| { let a = poly_area(&c.iter().map(|p| egui::pos2(p[0], p[1])).collect::<Vec<_>>()); if k == 0 { a } else { -a } }).sum::<f32>()).sum()
             };
-            let covered: f32 = figure_triangles(&figs).iter().map(|(pts, tris)| tris.chunks_exact(3).map(|t| poly_area(&[pts[t[0]], pts[t[1]], pts[t[2]]])).sum::<f32>()).sum();
+            let covered: f32 = figure_triangles(&figs).iter().map(|(pts, tris)| tris.as_chunks::<3>().0.iter().map(|t| poly_area(&[pts[t[0]], pts[t[1]], pts[t[2]]])).sum::<f32>()).sum();
             if (covered - expected).abs() > expected.abs() * 0.03 + 5.0 { bad.push((icon.names[0], expected as i32, covered as i32)); }
         }
         assert!(bad.is_empty(), "{} icons are not fully covered: {:?}", bad.len(), &bad[..bad.len().min(8)]);
@@ -11115,7 +11107,7 @@ mod tests {
         a.insert_input(true);
         {
             let objs = &mut a.project.as_mut().unwrap().slides[0].layers[0].objects;
-            for (i, o) in objs.iter_mut().enumerate() { o.x = 100.0; o.y = 100.0 + i as f32 * 150.0; if i == 2 { o.initial_state = "Selected".into(); } if i == 0 { o.initial_state = "Selected".into(); } }
+            for (i, o) in objs.iter_mut().enumerate() { o.x = 100.0; o.y = 100.0 + i as f32 * 150.0; if i == 2 || i == 0 { o.initial_state = "Selected".into(); } }
         }
         a.view.selected = None;
         let mut h = harness(a);
@@ -12077,7 +12069,7 @@ mod tests {
         a.variables_open = true;
         let mut h = harness(a);
         h.run_steps(4);
-        for name in ["Score", "Passed", "Learner Name", "Attempts"] { assert!(h.query_by_label(&format!("{name}")).is_some(), "{name} is listed"); }
+        for name in ["Score", "Passed", "Learner Name", "Attempts"] { assert!(h.query_by_label(name).is_some(), "{name} is listed"); }
         assert!(h.query_by_label_contains("Showing").is_none(), "no count while nothing is filtered");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("variables-1-all.png")).unwrap(); }
 
@@ -14161,7 +14153,7 @@ mod tests {
         a.add_block(brainbend_doc::lesson::BlockKind::Statement { text: "The one thing to remember.".into() });
         let mut h = harness(a);
         h.run_steps(4);
-        let field = h.query_all_by_value("The one thing to remember.").filter(|n| n.rect().center().x < 1180.0).next().expect("the statement on the page");
+        let field = h.query_all_by_value("The one thing to remember.").find(|n| n.rect().center().x < 1180.0).expect("the statement on the page");
         field.click();
         h.run_steps(2);
         h.event(egui::Event::Text(" Twice.".into()));
@@ -15435,11 +15427,11 @@ mod tests {
             assert!(h.query_all_by_label(label).next().is_some(), "{label} is in the bar");
         }
         // The menus are at the left and the buttons at the right, in one row.
-        let (x, y) = |l: &str| -> (f32, f32) {
+        let (x, y) = {
             use egui_kittest::kittest::NodeT;
-            let b = h.get_all_by_label(l).next().unwrap().accesskit_node().raw_bounds().unwrap();
+            let b = h.get_all_by_label("File").next().unwrap().accesskit_node().raw_bounds().unwrap();
             (b.x0 as f32, b.y0 as f32)
-        }("File");
+        };
         let (px, py) = {
             use egui_kittest::kittest::NodeT;
             let b = h.get_all_by_label("Publish").next().unwrap().accesskit_node().raw_bounds().unwrap();
@@ -15465,7 +15457,7 @@ mod tests {
         assert!(close.y0 < file.y0, "the window buttons are in the row above the menus");
         assert!(close.x0 > 1200.0, "and at the right: {}", close.x0);
         // Save, Undo, Redo and Find are in the caption row, not beside the menus.
-        assert_eq!(h.state().caption, true);
+        assert!(h.state().caption);
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("caption-bar.png")).unwrap(); }
     }
 
@@ -15875,7 +15867,6 @@ mod tests {
         assert!(!a.in_master_view(), "the main window has left the Layout Builder");
         assert!(a.project.as_ref().unwrap().layouts_open(), "the window keeps the master and layouts open");
         assert!(a.editor_windows.iter().any(|w| w.id == id && w.layouts && w.tab.slide_id == chosen), "on the layout that was chosen");
-        assert_eq!(a.view.slide, 0.min(slides.saturating_sub(1)).max(a.view.slide), "the main window is back on a slide");
         assert!(a.view.slide < slides, "a slide of the project");
         let mut h = harness(a);
         h.run_steps(5);
@@ -15890,7 +15881,7 @@ mod tests {
         assert!(!h.state().in_master_view());
         h.state_mut().insert_rect();
         h.run_steps(2);
-        assert!(h.state().project.as_ref().unwrap().slide(0).layers[0].objects.len() >= 1, "the main window added a shape to its slide");
+        assert!(!h.state().project.as_ref().unwrap().slide(0).layers[0].objects.is_empty(), "the main window added a shape to its slide");
         assert_eq!(h.state().project.as_ref().unwrap().layouts.len(), n_layouts + 1);
         // The windows are remembered like the others.
         let text = h.state().windows_json();
@@ -16987,7 +16978,7 @@ mod tests {
         d.preview_emulate = false;
         h.state_mut().apply_settings(d);
         assert_eq!((h.state().preview_browser.as_str(), h.state().preview_app_window, h.state().preview_device.as_str()), ("Firefox", false, "tablet"));
-        assert!(!h.state().preview_emulate && h.state().settings_draft().preview_emulate == false, "the emulation switch is kept too");
+        assert!(!h.state().preview_emulate && !h.state().settings_draft().preview_emulate, "the emulation switch is kept too");
         let again = h.state().settings_draft();
         assert_eq!((again.preview_browser.as_str(), again.preview_app_window, again.preview_device.as_str()), ("Firefox", false, "tablet"), "and shown again as chosen");
     }
@@ -17462,7 +17453,7 @@ mod tests {
         h.run_steps(4);
         let centre = |h: &egui_kittest::Harness<'_, App>, c: Rgba| h.get_by_label(&format!("Brand color {}", c.hex())).rect().center();
         let (from, to) = (centre(&h, red), centre(&h, blue));
-        let (from, to) = (egui::pos2(from.x as f32, from.y as f32), egui::pos2(to.x as f32, to.y as f32));
+        let (from, to) = (egui::pos2(from.x, from.y), egui::pos2(to.x, to.y));
         h.event(egui::Event::PointerMoved(from));
         h.run_steps(2);
         h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
@@ -17492,7 +17483,7 @@ mod tests {
         for y in (hgt * 0.7) as u32..(hgt - 60.0) as u32 {
             for x in 0..img.width() {
                 let p = img.get_pixel(x, y);
-                if p.0[0] == 0x50 && p.0[1] == 0x50 && p.0[2] == 0x50 { if best.map_or(true, |b| x as f32 > b.0 || (x as f32 == b.0 && false)) { best = Some((x as f32, y as f32)); } }
+                if p.0[0] == 0x50 && p.0[1] == 0x50 && p.0[2] == 0x50 && best.is_none_or(|b| x as f32 > b.0 || (x as f32 == b.0 && false)) { best = Some((x as f32, y as f32)); }
             }
         }
         let (rx, ry) = best.expect("a bar");
@@ -17992,7 +17983,7 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         let before = h.state().project.as_ref().unwrap().slides[0].layers[0].objects.len();
-        drop_files(&mut h, &[png.clone()]);
+        drop_files(&mut h, std::slice::from_ref(&png));
         let p = h.state().project.as_ref().unwrap();
         let objects = &p.slides[0].layers[0].objects;
         assert_eq!(objects.len(), before + 1, "one picture was added");
@@ -18026,7 +18017,7 @@ mod tests {
         let mut a = app();
         a.file_view = false;
         let mut h = harness(a);
-        drop_files(&mut h, &[mp3.clone()]);
+        drop_files(&mut h, std::slice::from_ref(&mp3));
         let p = h.state().project.as_ref().unwrap();
         let o = p.slides[0].layers[0].objects.last().unwrap();
         assert!(matches!(o.kind, Kind::Audio), "{:?}", o.name);
@@ -18038,7 +18029,7 @@ mod tests {
     fn dropping_a_picture_with_no_project_open_asks_for_a_project_first() {
         let png = tiny_png("none.png");
         let mut h = harness(App::default());
-        drop_files(&mut h, &[png.clone()]);
+        drop_files(&mut h, std::slice::from_ref(&png));
         assert!(h.state().project.is_none());
         assert!(h.state().status.contains("Open or start a project first"), "{}", h.state().status);
         let _ = std::fs::remove_file(png);
@@ -18052,7 +18043,7 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         let before = h.state().project.as_ref().unwrap().slides[0].layers[0].objects.len();
-        drop_files(&mut h, &[bad.clone()]);
+        drop_files(&mut h, std::slice::from_ref(&bad));
         assert_eq!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects.len(), before);
         assert!(h.state().status.contains("Not a usable picture"), "{}", h.state().status);
         let _ = std::fs::remove_file(bad);
@@ -18106,7 +18097,7 @@ mod tests {
         assert!(h.query_by_label("Landscape").is_none() && h.query_by_label("Portrait").is_none(), "the page is always portrait, so there is nothing to choose");
         assert!(h.query_by_label("3 slides").is_none() && h.query_by_label("2 slides").is_some() && h.query_by_label("1 slide").is_some());
         assert_eq!((h.state().handout.orientation, h.state().handout.per_page), (brainbend_publish_html::HandoutOrientation::Portrait, 2), "what PDF had chosen is brought within what Word does");
-        assert!(h.state().handout.note_lines == false && !h.state().handout.slide_notes && !h.state().handout.alt_text, "two to a page have nothing else");
+        assert!(!h.state().handout.note_lines && !h.state().handout.slide_notes && !h.state().handout.alt_text, "two to a page have nothing else");
         assert!(h.query_by_label("Correct Answers").is_some());
         h.get_by_label("1 slide").click();
         h.run_steps(4);
@@ -18475,7 +18466,7 @@ mod tests {
         a.undo();
         assert_eq!(a.project.as_ref().unwrap().slides.len(), 5, "one undo step restores both");
         // The last slides cannot all be deleted.
-        a.slide_multi = ids.iter().cloned().collect();
+        a.slide_multi = ids.to_vec();
         a.delete_slides(a.slide_selection());
         assert_eq!(a.project.as_ref().unwrap().slides.len(), 5);
     }
@@ -19346,7 +19337,7 @@ mod tests {
         assert!(h.state().view.outline_sel.is_some(), "and it is the chosen corner");
         // Click the middle of the top edge: a corner is added there, and dragging moves it.
         let tl = *handles.iter().min_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y))).unwrap();
-        let top_right = *handles.iter().filter(|p| (p.y - tl.y).abs() < 3.0 && p.x > tl.x + 20.0).next().unwrap();
+        let top_right = *handles.iter().find(|p| (p.y - tl.y).abs() < 3.0 && p.x > tl.x + 20.0).unwrap();
         let mid = egui::pos2((tl.x + top_right.x) / 2.0, tl.y);
         drag(&mut h, mid, mid + egui::vec2(0.0, 70.0));
         let area = spot_of(&h).hit_area.unwrap();
@@ -19544,7 +19535,7 @@ mod tests {
             }
         }
         assert!(moved, "dragging the border changed column widths: {before:?} -> {:?}", widths(&h));
-        assert!(h.state().undo.len() >= 1);
+        assert!(!h.state().undo.is_empty());
     }
 
     #[test]

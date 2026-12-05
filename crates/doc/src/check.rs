@@ -396,6 +396,22 @@ impl Project {
     }
 }
 
+impl Project {
+    /// What is wrong with the completion rules, if they are set: a quiz condition with no questions, or more slides (sections) to view than there are.
+    pub(crate) fn completion_issues(&self, has_questions: bool, units: usize, noun: &str) -> Vec<Issue> {
+        let mut out = vec![];
+        let Some(r) = &self.completion else { return out };
+        let at = || Location { slide: 0, object: None };
+        if (r.quiz_completed || r.quiz_passed) && !has_questions {
+            out.push(Issue { severity: Severity::Warning, at: at(), message: "Completion needs the quiz, but the lesson has no questions, so that condition is left out.".into() });
+        }
+        if let Some(n) = r.viewed_count {
+            if n as usize > units { out.push(Issue { severity: Severity::Warning, at: at(), message: format!("Completion needs {n} {noun} viewed, but there are only {units}.") }); }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -810,21 +826,5 @@ mod tests {
         assert!(m.contains("\"Blinker\" flashes more than three times a second"), "{m}");
         assert!(m.contains("\"Looper\" keeps moving until the slide ends"), "{m}");
         assert!(!m.contains("\"Calm\""), "{m}");
-    }
-}
-
-impl Project {
-    /// What is wrong with the completion rules, if they are set: a quiz condition with no questions, or more slides (sections) to view than there are.
-    pub(crate) fn completion_issues(&self, has_questions: bool, units: usize, noun: &str) -> Vec<Issue> {
-        let mut out = vec![];
-        let Some(r) = &self.completion else { return out };
-        let at = || Location { slide: 0, object: None };
-        if (r.quiz_completed || r.quiz_passed) && !has_questions {
-            out.push(Issue { severity: Severity::Warning, at: at(), message: "Completion needs the quiz, but the lesson has no questions, so that condition is left out.".into() });
-        }
-        if let Some(n) = r.viewed_count {
-            if n as usize > units { out.push(Issue { severity: Severity::Warning, at: at(), message: format!("Completion needs {n} {noun} viewed, but there are only {units}.") }); }
-        }
-        out
     }
 }
