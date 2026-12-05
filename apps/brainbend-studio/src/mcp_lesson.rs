@@ -106,7 +106,7 @@ impl App {
                 done(json!({
                     "name": p.name, "kind": p.kind.label(), "sections": l.sections.len(), "blocks": l.sections.iter().map(|s| s.blocks.len()).sum::<usize>(),
                     "pass_mark_percent": p.pass_mark, "unsaved_changes": self.dirty, "saved_at": self.path.as_ref().map(|p| p.display().to_string()),
-                    "opens_on_table_of_contents": l.show_toc, "corner_radius_px": l.corner_radius, "pill_buttons": l.pill_buttons, "section_menu": l.show_menu, "fonts": json!({ "headings": p.theme.heading_font, "content": p.theme.body_font }), "has_logo": l.logo.is_some(), "header_style": l.header_style.key(), "animate_blocks": l.animate_blocks, "navigation": json!({ "on": l.show_menu, "style": l.nav.style.key(), "search": l.nav.search, "sequential": l.nav.sequential, "mark_complete": l.nav.mark_complete, "progress": l.nav.progress.key() }), "completion": l.completion.label(),
+                    "opens_on_table_of_contents": l.show_toc, "corner_radius_px": l.corner_radius, "section_menu": l.show_menu, "fonts": json!({ "headings": p.theme.heading_font, "content": p.theme.body_font }), "has_logo": l.logo.is_some(), "header_style": l.header_style.key(), "animate_blocks": l.animate_blocks, "navigation": json!({ "on": l.show_menu, "style": l.nav.style.key(), "search": l.nav.search, "sequential": l.nav.sequential, "mark_complete": l.nav.mark_complete, "progress": l.nav.progress.key() }), "completion": l.completion.label(),
                     "note": "This is a Web Lesson: use get_lesson, add_section and add_block, not the slide tools."
                 }))
             }
@@ -150,7 +150,6 @@ impl App {
                     Some(k) => Some(corner_preset(&k).ok_or_else(|| format!("`corners` must be one of {}, not {k:?}.", CORNER_PRESETS.map(|p| p.0).join(", ")))?),
                 };
                 let corner_radius = num_arg(a, "corner_radius", 0.0, CORNER_MAX as f64)?.map(|n| n.round() as u32);
-                let pill_buttons = bool_arg(a, "pill_buttons")?;
                 let progress_style = match text_arg(a, "progress_style")? {
                     None => None,
                     Some(k) => Some(ProgressStyle::from_key(k.trim()).ok_or_else(|| format!("`progress_style` must be one of {}, not {k:?}.", ProgressStyle::ALL.map(|s| s.key()).join(", ")))?),
@@ -165,8 +164,8 @@ impl App {
                     None => None, Some("all_viewed") => Some(Completion::AllViewed), Some("checks_passed") => Some(Completion::ChecksPassed), Some("both") => Some(Completion::Both),
                     Some(o) => return Err(format!("`completion` must be all_viewed, checks_passed or both, not {o:?}.")),
                 };
-                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), animate.is_some(), heading_font.is_some(), body_font.is_some(), header_style.is_some(), cover_style.is_some(), search.is_some(), sequential.is_some(), mark_complete.is_some(), nav_style.is_some(), progress_style.is_some(), corners.is_some(), corner_radius.is_some(), pill_buttons.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
-                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, animate_blocks, heading_font, body_font, header_style, nav_style, search, sequential, mark_complete, progress_style, corners, corner_radius, pill_buttons, primary_color, secondary_color, pass_mark or completion.".into());
+                if [title.is_some(), show_toc.is_some(), show_menu.is_some(), subtitle.is_some(), description.is_some(), start_button.is_some(), animate.is_some(), heading_font.is_some(), body_font.is_some(), header_style.is_some(), cover_style.is_some(), search.is_some(), sequential.is_some(), mark_complete.is_some(), nav_style.is_some(), progress_style.is_some(), corners.is_some(), corner_radius.is_some(), primary.is_some(), secondary.is_some(), pass.is_some(), completion.is_some()].iter().all(|b| !b) {
+                    return Err("Give at least one of title, show_toc, show_menu, subtitle, description, cover_style, start_button, animate_blocks, heading_font, body_font, header_style, nav_style, search, sequential, mark_complete, progress_style, corners, corner_radius, primary_color, secondary_color, pass_mark or completion.".into());
                 }
                 self.snapshot();
                 let p = self.project.as_mut().unwrap();
@@ -189,9 +188,8 @@ impl App {
                 if let Some(v) = mark_complete { l.nav.mark_complete = v; }
                 if let Some(v) = nav_style { l.nav.style = v; }
                 if let Some(v) = progress_style { l.nav.progress = v; }
-                if let Some((r, pill)) = corners { (l.corner_radius, l.pill_buttons) = (r, pill); }
+                if let Some(r) = corners { l.corner_radius = r; }
                 if let Some(v) = corner_radius { l.corner_radius = v; }
-                if let Some(v) = pill_buttons { l.pill_buttons = v; }
                 if primary.is_some() { l.primary = primary; }
                 if secondary.is_some() { l.secondary = secondary; }
                 if subtitle.is_some() || description.is_some() || start_button.is_some() || cover_style.is_some() {

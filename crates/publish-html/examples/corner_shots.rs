@@ -5,10 +5,10 @@ use brainbend_publish_html::{build, Lms};
 
 fn main() {
     let dir = std::env::args().nth(1).expect("output folder");
-    for (key, _, radius, pill) in CORNER_PRESETS {
+    for (key, _, radius) in CORNER_PRESETS {
         let mut p = Project::new_web_lesson("Safety Basics", brainbend_doc::ProjectKind::WebLesson);
         let l = p.lesson.as_mut().unwrap();
-        (l.corner_radius, l.pill_buttons) = (radius, pill);
+        l.corner_radius = radius;
         l.nav.search = true;
         let mut blocks = vec![Block { id: "b0".into(), kind: BlockKind::Heading { text: "Why this matters".into(), level: 1 } }];
         let mut n = 1;

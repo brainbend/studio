@@ -2092,13 +2092,12 @@ impl App {
             });
             crate::ribbon::format_panel::section(ui, "corners", "Corners", false, |ui| {
                 if let Some(l) = p.lesson.as_mut() {
-                    let arts: [&dyn Fn(&egui::Painter, egui::Rect, egui::Color32); 3] = [&panel::art::corners_square, &panel::art::corners_subtle, &panel::art::corners_rounded];
-                    let tiles: Vec<panel::Tile> = CORNER_PRESETS.iter().zip(arts).map(|(p, art)| panel::Tile { label: p.1, tip: match p.0 { "square" => "No rounding: boxy cards, images and buttons", "subtle" => "A very small rounding, like Studio's own screens", _ => "Generous rounding, with pill-shaped buttons" }, art }).collect();
-                    let cur = CORNER_PRESETS.iter().position(|p| (p.2, p.3) == (l.corner_radius, l.pill_buttons)).unwrap_or(usize::MAX);
-                    panel::stack(ui, "Corner Style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { (l.corner_radius, l.pill_buttons) = (CORNER_PRESETS[i].2, CORNER_PRESETS[i].3); changed = true; } });
-                    changed |= panel::number(ui, "Corner Radius", "How round cards, images, fields and menus are", &mut l.corner_radius, 0..=CORNER_MAX, " px");
-                    changed |= panel::toggle(ui, &mut l.pill_buttons, "Pill-Shaped Buttons", "Off, buttons, chips and badges use the corner radius too");
-                    panel::note(ui, "Applies to the published lesson.");
+                    let arts: [&dyn Fn(&egui::Painter, egui::Rect, egui::Color32); 4] = [&panel::art::corners_square, &panel::art::corners_subtle, &panel::art::corners_rounded, &panel::art::corners_pill];
+                    let tiles: Vec<panel::Tile> = CORNER_PRESETS.iter().zip(arts).map(|(p, art)| panel::Tile { label: p.1, tip: match p.0 { "square" => "0 px: boxy cards, images and buttons", "subtle" => "4 px: a very small rounding, like Studio's own screens", "rounded" => "12 px: clearly rounded cards, images and buttons", _ => "24 px: very round cards, and buttons that are pills" }, art }).collect();
+                    let cur = CORNER_PRESETS.iter().position(|p| p.2 == l.corner_radius).unwrap_or(usize::MAX);
+                    panel::stack(ui, "Corner Style", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { l.corner_radius = CORNER_PRESETS[i].2; changed = true; } });
+                    changed |= panel::number(ui, "Corner Radius", "How round cards, images, fields and menus are; buttons, chips and badges are rounder still", &mut l.corner_radius, 0..=CORNER_MAX, " px");
+                    panel::note(ui, "Applies to the published lesson. At the top of the range, buttons are pills.");
                 }
             });
             crate::ribbon::format_panel::section(ui, "sections", "Animation", false, |ui| {

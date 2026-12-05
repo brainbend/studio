@@ -217,26 +217,24 @@ mod tests {
 
     #[test]
     fn the_corner_setting_changes_how_round_a_published_lesson_is() {
-        let page = |radius: u32, pills: bool| {
+        let page = |radius: u32| {
             let mut p = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
-            let l = p.lesson.as_mut().unwrap();
-            (l.corner_radius, l.pill_buttons) = (radius, pills);
+            p.lesson.as_mut().unwrap().corner_radius = radius;
             p.sanitize();
             let files = crate::build(&p, Lms::None).unwrap();
             String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap()
         };
         // A new lesson has the small corner of Studio's own screens; one saved before the setting existed keeps the look it had.
         let fresh = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
-        assert_eq!((fresh.lesson.as_ref().unwrap().corner_radius, fresh.lesson.as_ref().unwrap().pill_buttons), (4, false));
+        assert_eq!(fresh.lesson.as_ref().unwrap().corner_radius, 4);
         let mut old = serde_json::to_value(fresh.lesson.as_ref().unwrap()).unwrap();
         old.as_object_mut().unwrap().remove("corner_radius");
-        old.as_object_mut().unwrap().remove("pill_buttons");
         let old: brainbend_doc::lesson::WebLesson = serde_json::from_value(old).unwrap();
-        assert_eq!((old.corner_radius, old.pill_buttons), (18, true));
-        assert!(page(18, true).contains("--rs:1.000;--r-pill:999px"));
-        assert!(page(4, false).contains("--rs:0.222;--r-pill:4px"));
-        assert!(page(0, false).contains("--rs:0.000;--r-pill:0px"));
-        assert!(page(500, false).contains("--rs:2.222;--r-pill:40px"), "a radius past the limit is held to it");
+        assert_eq!(old.corner_radius, 18);
+        assert!(page(18).contains("--rs:1.000;--r-pill:27px"), "buttons reach a pill by 18");
+        assert!(page(4).contains("--rs:0.222;--r-pill:6px"));
+        assert!(page(0).contains("--rs:0.000;--r-pill:0px"));
+        assert!(page(500).contains("--rs:1.333;--r-pill:36px"), "a radius past the limit is held to it");
         // Every rounded corner in the page's styles follows the setting; only circles and zero corners are fixed.
         for css in [include_str!("web.css"), include_str!("question.css")] {
             for part in css.split("border-radius:").skip(1) {

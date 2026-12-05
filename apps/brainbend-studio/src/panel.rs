@@ -551,7 +551,8 @@ pub(crate) mod art {
     }
     pub fn corners_square(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { corners(p, r, ink, 0.0, 0.0); }
     pub fn corners_subtle(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { corners(p, r, ink, 3.0, 1.5); }
-    pub fn corners_rounded(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { corners(p, r, ink, 9.0, 4.5); }
+    pub fn corners_rounded(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { corners(p, r, ink, 6.0, 3.0); }
+    pub fn corners_pill(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) { corners(p, r, ink, 9.0, 4.5); }
     pub fn progress_status(p: &egui::Painter, r: egui::Rect, ink: egui::Color32) {
         let c = r.center();
         p.circle_stroke(c, 11.0, egui::Stroke::new(2.0, ink));
