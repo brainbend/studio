@@ -482,7 +482,7 @@ impl App {
 }
 
 /// Downloads a video or audio file to a temporary file (the largest taken is 300 MB).
-fn download_media(url: &str, video: bool) -> Result<std::path::PathBuf, String> {
+pub(super) fn download_media(url: &str, video: bool) -> Result<std::path::PathBuf, String> {
     const LIMIT: u64 = 300 * 1024 * 1024;
     if !(url.starts_with("https://") || url.starts_with("http://")) { return Err("`url` must be a web address starting with https://.".into()); }
     let mut reply = crate::mcp_images::agent(120).get(url).header("User-Agent", crate::mcp_images::USER_AGENT).call().map_err(|e| format!("The file could not be downloaded from {url}: {e}"))?;

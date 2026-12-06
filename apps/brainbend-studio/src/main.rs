@@ -48,6 +48,7 @@ mod mcp_lesson;
 mod mcp_access;
 mod mcp_design;
 mod mcp_images;
+mod mcp_build;
 mod mcp_player;
 mod svg;
 mod svg_shapes;
