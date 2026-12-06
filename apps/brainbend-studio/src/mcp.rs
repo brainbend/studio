@@ -277,7 +277,6 @@ impl App {
             crate::panel::subhead(ui, "What AI may do");
             let mut changed = false;
             changed |= crate::panel::toggle(ui, &mut self.mcp.settings.allow_edit, "Change the Open Project", "Add, change and delete slides and objects. Undo takes it back.");
-            ui.add_enabled_ui(false, |ui| { let mut off = self.mcp.settings.allow_files; crate::panel::toggle(ui, &mut off, "Open, save and publish files (coming soon)", ""); });
             changed |= crate::panel::toggle(ui, &mut self.mcp.settings.on_launch, "Let AI Tools Connect When BrainBend Studio Opens", "");
             if changed { self.mcp.settings.save(); }
             egui::CollapsingHeader::new("Activity").show(ui, |ui| {
