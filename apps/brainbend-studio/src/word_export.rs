@@ -201,7 +201,7 @@ impl App {
         let rect = egui::Rect::from_min_size(egui::pos2(screen.center().x - size.x / 2.0, screen.top() + HEADING), size);
         let answers = self.handout.correct_answers;
         let mut cancel = false;
-        egui::Area::new(egui::Id::new("word-export-page")).order(egui::Order::Tooltip).fixed_pos(screen.min).show(ctx, |ui| {
+        egui::Area::new(egui::Id::new("word-export-page")).order(egui::Order::Tooltip).fixed_pos(screen.min).fade_in(false).show(ctx, |ui| {
             let fill = ui.visuals().panel_fill;
             ui.painter().rect_filled(screen, 0.0, fill);
             ui.allocate_rect(screen, egui::Sense::click_and_drag());
