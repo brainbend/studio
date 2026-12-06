@@ -15,6 +15,9 @@ pub const LAYERS: usize = 30;
 /// The slide list's number.
 pub const SLIDES: usize = 31;
 
+/// The Project settings panel's number: it shows beside the Scene View and the Overview.
+pub const PROJECT: usize = 32;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Edge { Right, Bottom, Left, Top }
 
@@ -84,14 +87,7 @@ pub enum Preset {
 
 impl Preset {
     pub const ALL: [Preset; 3] = [Preset::Standard, Preset::Wide, Preset::Tall];
-    pub fn name(self) -> &'static str { match self { Preset::Standard => "Standard", Preset::Wide => "Wide screen", Preset::Tall => "Tall screen" } }
-    pub fn about(self) -> &'static str {
-        match self {
-            Preset::Standard => "Properties at the right with Slide Layers under it, the Timeline at the bottom",
-            Preset::Wide => "Two columns at the right, so the slide keeps its height: Properties and Slide Layers, then the Timeline, Slide Notes and States",
-            Preset::Tall => "Everything in rows of columns at the bottom, so the slide keeps its width: Properties, the Timeline, Slide Layers",
-        }
-    }
+    pub fn name(self) -> &'static str { match self { Preset::Standard => "Standard", Preset::Wide => "Wide Screen", Preset::Tall => "Tall Screen" } }
 }
 
 impl Layout {
@@ -125,7 +121,9 @@ impl Layout {
     }
 
     /// The slide list on its own at the left, as it has always been.
-    fn slide_list(&mut self) -> Vec<Lane> { let g = self.group(vec![SLIDES], 1.0); vec![self.lane(vec![g])] }
+    /// The left edge starts with the slide list, and the Project Settings behind it: they never show together (the slide list belongs to a slide's view,
+    /// the Project Settings to the Overview), so the one group serves both.
+    fn slide_list(&mut self) -> Vec<Lane> { let g = self.group(vec![SLIDES, PROJECT], 1.0); vec![self.lane(vec![g])] }
 
     fn id(&mut self) -> u32 { self.next += 1; self.next }
     fn group(&mut self, tabs: Vec<usize>, share: f32) -> Group { let current = tabs.first().copied().unwrap_or(0); Group { id: self.id(), tabs, current, share } }

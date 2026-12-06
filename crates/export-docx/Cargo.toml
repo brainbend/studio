@@ -13,3 +13,6 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 roxmltree = "0.20"
+
+[lints]
+workspace = true

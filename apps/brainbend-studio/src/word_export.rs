@@ -16,10 +16,10 @@ const SETTLE_FRAMES: u8 = 3;
 
 /// What the pictures are for.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Handout { Word, Pdf }
+pub enum Handout { Word, Pdf, /** One slide, taken for an AI tool that asked to look at it. */ Look }
 
 impl Handout {
-    fn name(self) -> &'static str { match self { Handout::Word => "Word", Handout::Pdf => "PDF" } }
+    fn name(self) -> &'static str { match self { Handout::Word => "Word", Handout::Pdf => "PDF", Handout::Look => "AI" } }
 }
 
 /// A handout being made: the slides still to draw and the pictures taken so far.
@@ -39,6 +39,8 @@ pub struct Capture {
     waiting: bool,
     /// Where the slide was painted on the last frame, in points.
     rect: Option<egui::Rect>,
+    /// For `Handout::Look`: the AI tool's call, answered with the picture, and the words that go with it.
+    look: Option<(brainbend_mcp::ToolCall, String)>,
 }
 
 /// The part of `image` inside `rect` (in points), as a PNG.
@@ -61,6 +63,21 @@ pub fn crop_png(image: &egui::ColorImage, rect: egui::Rect, pixels_per_point: f3
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).ok()?;
     Some(out.into_inner())
+}
+
+/// The widest a picture for an AI tool is: wider ones are scaled down, since a picture costs the AI tool by its size and detail
+/// beyond this is not needed to judge a layout.
+const LOOK_WIDTH: u32 = 1280;
+
+/// `png` scaled down to at most `max_w` wide; unchanged if it is narrower or cannot be read.
+pub fn fit_png(png: &[u8], max_w: u32) -> Vec<u8> {
+    let Ok(img) = image::load_from_memory(png) else { return png.to_vec() };
+    if img.width() <= max_w { return png.to_vec(); }
+    let h = (img.height() as f64 * max_w as f64 / img.width() as f64).round().max(1.0) as u32;
+    let small = image::imageops::resize(&img.to_rgba8(), max_w, h, image::imageops::FilterType::Triangle);
+    let mut out = std::io::Cursor::new(Vec::new());
+    if small.write_to(&mut out, image::ImageFormat::Png).is_err() { return png.to_vec(); }
+    out.into_inner()
 }
 
 /// `png` with a grey frame drawn just inside its edge, the same on all four sides. The frame is part of the picture because
@@ -105,7 +122,7 @@ impl App {
         self.leave_master_view();
         let Some(p) = &self.project else { return };
         let slides = if p.is_web() { vec![] } else { self.handout_slides() };
-        let (label, ext) = match format { Handout::Word => ("Word document", "docx"), Handout::Pdf => ("PDF document", "pdf") };
+        let (label, ext) = match format { Handout::Word => ("Word document", "docx"), Handout::Pdf => ("PDF document", "pdf"), Handout::Look => return };
         let Some(path) = rfd::FileDialog::new().add_filter(label, &[ext]).set_file_name(format!("{}.{ext}", file_safe_name(&p.name))).save_file() else { return };
         self.begin_word_export(format, slides, path);
     }
@@ -114,13 +131,32 @@ impl App {
     pub(super) fn begin_word_export(&mut self, format: Handout, slides: Vec<usize>, path: PathBuf) {
         let Some(p) = &self.project else { return };
         let todo: Vec<usize> = slides.iter().copied().filter(|&i| i < p.slides.len()).collect();
-        self.word_capture = Some(Capture { format, slides, todo, done: 0, pictures: BTreeMap::new(), path, shown: 0, waiting: false, rect: None });
+        self.word_capture = Some(Capture { format, slides, todo, done: 0, pictures: BTreeMap::new(), path, shown: 0, waiting: false, rect: None, look: None });
         if self.word_capture.as_ref().is_some_and(|c| c.todo.is_empty()) { self.finish_word_export(); }
+    }
+
+    /// Take a picture of one slide for an AI tool: the call is answered with the picture once it is taken.
+    pub(super) fn begin_look(&mut self, slide: usize, call: brainbend_mcp::ToolCall, text: String) {
+        self.end_state_swap();
+        self.leave_master_view();
+        self.word_capture = Some(Capture { format: Handout::Look, slides: vec![slide], todo: vec![slide], done: 0, pictures: BTreeMap::new(), path: PathBuf::new(), shown: 0, waiting: false, rect: None, look: Some((call, text)) });
     }
 
     /// Write the document with the pictures taken, and clear the Preparing page.
     fn finish_word_export(&mut self) {
         let Some(c) = self.word_capture.take() else { return };
+        if let Some((call, text)) = c.look {
+            let result = match c.slides.first().and_then(|i| c.pictures.get(i)) {
+                Some(png) => {
+                    if let Ok(mut images) = call.images.lock() { images.push(brainbend_mcp::Image { mime: "image/png".into(), bytes: fit_png(png, LOOK_WIDTH) }); }
+                    Ok(text)
+                }
+                None => Err("The slide could not be drawn for a picture.".to_string()),
+            };
+            self.mcp.note("look_at_slide", &result);
+            let _ = call.reply.send(result);
+            return;
+        }
         let Some(p) = &self.project else { return };
         let made = match c.format {
             Handout::Word => {
@@ -128,6 +164,7 @@ impl App {
                 brainbend_export_docx::export(p, &c.slides, &self.handout, &framed)
             }
             Handout::Pdf => brainbend_export_pdf::export(p, &c.slides, &self.handout, &c.pictures),
+            Handout::Look => return,
         };
         let name = c.format.name();
         self.status = match made {
@@ -164,11 +201,11 @@ impl App {
         let rect = egui::Rect::from_min_size(egui::pos2(screen.center().x - size.x / 2.0, screen.top() + HEADING), size);
         let answers = self.handout.correct_answers;
         let mut cancel = false;
-        egui::Area::new(egui::Id::new("word-export-page")).order(egui::Order::Tooltip).fixed_pos(screen.min).show(ctx, |ui| {
+        egui::Area::new(egui::Id::new("word-export-page")).order(egui::Order::Tooltip).fixed_pos(screen.min).fade_in(false).show(ctx, |ui| {
             let fill = ui.visuals().panel_fill;
             ui.painter().rect_filled(screen, 0.0, fill);
             ui.allocate_rect(screen, egui::Sense::click_and_drag());
-            ui.painter().text(egui::pos2(screen.left() + MARGIN, screen.top() + 20.0), egui::Align2::LEFT_TOP, format!("Preparing the {} handout: slide {} of {}", c_name, done + 1, total), egui::FontId::proportional(18.0), ui.visuals().strong_text_color());
+            ui.painter().text(egui::pos2(screen.left() + MARGIN, screen.top() + 20.0), egui::Align2::LEFT_TOP, if c_name == "AI" { format!("Taking a picture of slide {} for the AI", index + 1) } else { format!("Preparing the {} handout: slide {} of {}", c_name, done + 1, total) }, egui::FontId::proportional(18.0), ui.visuals().strong_text_color());
             let button = egui::Rect::from_min_size(egui::pos2(screen.right() - MARGIN - 90.0, screen.top() + 14.0), egui::vec2(90.0, 30.0));
             if ui.put(button, egui::Button::new("Cancel")).clicked() { cancel = true; }
             let painter = ui.painter().with_clip_rect(rect);
@@ -182,7 +219,15 @@ impl App {
                 self.paint_player_slide(ctx, &painter, rect.min, scale, &slide, false, answers);
             }
         });
-        if cancel { self.word_capture = None; self.status = "Export cancelled".into(); return; }
+        if cancel {
+            if let Some((call, _)) = self.word_capture.take().and_then(|c| c.look) {
+                let result = Err("The author cancelled the picture.".to_string());
+                self.mcp.note("look_at_slide", &result);
+                let _ = call.reply.send(result);
+            }
+            self.status = "Export cancelled".into();
+            return;
+        }
         let Some(c) = self.word_capture.as_mut() else { return };
         c.rect = Some(rect);
         if !c.waiting {

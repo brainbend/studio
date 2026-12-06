@@ -240,7 +240,7 @@ impl App {
                         let shown = self.scene_view && !in_mode && *key == self.scene_active;
                         // Closing it needs somewhere to go: another tab, unless it is not the one showing.
                         let closable = order.len() > 1 && (!shown || !self.tabs.is_empty() || scene_keys.len() > 1);
-                        let (r, closed) = tab_chip(ui, Some(ribbon::STACK), "SCENE VIEW", shown, closable, 160.0);
+                        let (r, closed) = tab_chip(ui, Some(ribbon::STACK), "OVERVIEW", shown, closable, 160.0);
                         if closed { close_scene = Some(key.clone()); } else if r.clicked() { go_story = true; scene_pick = Some(key.clone()); }
                         r.context_menu(|ui| { if ui.button("Open in new window").clicked() { close_scene = Some(key.clone()); pop_scene = true; ui.close(); } });
                         slide_chips.push(r);
@@ -374,16 +374,11 @@ impl App {
 /// One tab: flat, so the active one is a block that meets the border line under the strip. The others have no fill
 /// and muted text, with a faint fill on hover. The × shows on the active tab and on hover. Returns the tab and
 /// whether its × was pressed.
-fn tab_chip(ui: &mut egui::Ui, icon: Option<char>, label: &str, active: bool, closable: bool, width: f32) -> (egui::Response, bool) {
+pub(crate) fn tab_chip(ui: &mut egui::Ui, icon: Option<char>, label: &str, active: bool, closable: bool, width: f32) -> (egui::Response, bool) {
     tab_chip_ex(ui, icon, label, active, closable, width, if closable { 12.5 } else { 11.5 }, true)
 }
 
-/// `panel_tabs` for tabs that carry their own number, so a panel can leave some out and keep the numbers of the rest.
-pub(super) fn panel_tabs_of(ui: &mut egui::Ui, tabs: &[(usize, String)], current: &mut usize) -> bool {
-    panel_tabs_inner(ui, tabs, current, None).0
-}
-
-/// `panel_tabs_of` with tabs that can be dragged to a new place. Also returns the move made, as (place it was, place it goes to).
+/// `panel_tabs` for tabs that carry their own number, with tabs that can be dragged to a new place. Also returns the move made, as (place it was, place it goes to).
 pub(super) fn panel_tabs_movable(ui: &mut egui::Ui, tabs: &[(usize, String)], current: &mut usize, salt: &str) -> Option<(usize, usize)> {
     panel_tabs_inner(ui, tabs, current, Some(salt)).1
 }
@@ -460,7 +455,7 @@ fn window_tab_styled(ui: &mut egui::Ui, label: &str, inset: f32, document: bool)
 
 /// Dragging a tab to a new place: while it is dragged a line shows where it will go, and when it is let go the move is returned as
 /// (place it was, place it goes to). `chips` are the tabs in order.
-fn drag_reorder(ui: &egui::Ui, salt: &str, chips: &[egui::Response]) -> Option<(usize, usize)> {
+pub(crate) fn drag_reorder(ui: &egui::Ui, salt: &str, chips: &[egui::Response]) -> Option<(usize, usize)> {
     let key = egui::Id::new(("tab-drag", salt));
     if let Some(k) = chips.iter().position(|r| r.drag_started()) { ui.ctx().data_mut(|d| d.insert_temp(key, k)); }
     let from: usize = ui.ctx().data(|d| d.get_temp(key))?;
@@ -518,7 +513,7 @@ pub(super) fn tabbed_panel_frame(style: &egui::Style, nested: bool) -> egui::Fra
     egui::Frame::side_top_panel(style).inner_margin(egui::Margin { left: side, right: side, top: 0, bottom: 8 })
 }
 
-fn tab_chip_sized(ui: &mut egui::Ui, icon: Option<char>, label: &str, active: bool, closable: bool, width: f32, size: f32) -> (egui::Response, bool) {
+pub(crate) fn tab_chip_sized(ui: &mut egui::Ui, icon: Option<char>, label: &str, active: bool, closable: bool, width: f32, size: f32) -> (egui::Response, bool) {
     tab_chip_ex(ui, icon, label, active, closable, width, size, false)
 }
 
@@ -590,7 +585,7 @@ fn open_bottom_outline(r: egui::Rect, radius: f32) -> Vec<egui::Pos2> {
 }
 
 /// The line under the strip stops under the tab that is showing, so the tab and what it shows are one piece. `line` is where the line was drawn.
-fn open_under_active_tab(ui: &egui::Ui, line: egui::Rect) {
+pub(crate) fn open_under_active_tab(ui: &egui::Ui, line: egui::Rect) {
     let Some(Some((tab, fill))) = ui.ctx().data_mut(|d| d.remove_temp::<Option<(egui::Rect, egui::Color32)>>(egui::Id::new("doc-tab-active"))) else { return };
     let gap = egui::Rect::from_min_max(egui::pos2(tab.left() + 1.6, line.top() - 0.5), egui::pos2(tab.right() - 1.6, line.bottom() + 0.5));
     ui.painter().rect_filled(gap, 0.0, fill);

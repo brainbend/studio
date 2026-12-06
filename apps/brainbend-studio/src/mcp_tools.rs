@@ -71,7 +71,7 @@ fn table() -> Vec<(Access, ToolDef)> {
                 "approved": { "type": "boolean", "description": "Only after the author has agreed in chat to changing a setting they had already chosen." },
             }), &[]), false),
         tool(Access::Read, "get_design", "The lesson's look: how big a slide is, the theme (its ten named colors and two fonts), the brand palette, the master, every layout with its placeholders, and which layout each slide uses. Call this before building slides, and use only these colors and fonts.", schema(json!({}), &[]), true),
-        tool(Access::Edit, "set_design", "Sets the lesson's look: theme colors (an object of color names to hex colors; the names are Text, Background, Dark accent, Light accent, Accent 1 to Accent 6), heading_font and body_font, the brand palette (a list of hex colors the author sees first in every color menu, up to 24), the master's background color, and the master's decorative shapes (shown behind every layout that shows the master). Give only what you want to change. Slides and layouts that already exist keep their colors, so do this before building them. If the author already has a theme, palette or master, this is refused until you have asked them and they agree.",
+        tool(Access::Edit, "set_design", "Sets the lesson's look: theme colors (an object of color names to hex colors; the names are Text, Background, Dark accent, Light accent, Accent 1 to Accent 6), heading_font and body_font, the brand palette (a list of hex colors the author sees first in every color menu, up to 24), the master's background color, and the master's decorative shapes (shown behind every layout that shows the master). Give only what you want to change. A color already on a slide, layout or the master that is one of the theme's colors changes with it (a color someone picked by hand stays), so changing the theme later does recolor what exists; still, set the look before you build. If the author already has a theme, palette or master, this is refused until you have asked them and they agree.",
             schema(json!({
                 "theme_name": { "type": "string", "description": "A name for the theme, such as the brand's." },
                 "colors": { "type": "object", "description": "Theme colors by name, as hex colors: {\"Text\": \"#222222\", \"Background\": \"#FFFFFF\", \"Dark accent\": \"#1F3A5F\", \"Light accent\": \"#EEF2F7\", \"Accent 1\": \"#03539E\"}." },
@@ -151,6 +151,36 @@ fn table() -> Vec<(Access, ToolDef)> {
                 "alt": { "type": "string", "description": "What the group does, for screen readers, when the words on its parts do not say it. Leave out if they do." },
                 "name": { "type": "string", "description": "A name for the group." },
             }), &["slide", "objects"]), false),
+        tool(Access::Edit, "move_slide", "Moves a slide to a new place in the list: `slide` is its number now and `to` the number it should have afterwards (the slides in between shift). A slide stays in its own scene. Returns the new order.",
+            schema(json!({ "slide": slide_prop(), "to": slide_prop() }), &["slide", "to"]), false),
+        tool(Access::Edit, "duplicate_slide", "Copies a slide and puts the copy right after it, with its own objects (new ids) and triggers pointing at the copies. Returns the copy's number. Then change the copy with the other tools.",
+            schema(json!({ "slide": slide_prop() }), &["slide"]), false),
+        tool(Access::Edit, "add_slide_video", "For a slide project: adds a video to a slide from a web address (`url`) or a file on this computer (`path`, an absolute path to an mp4, m4v or webm). It is centered on the base layer; give x, y, width and height to place it. Give `alt`, a description for screen readers, and run check_accessibility, which also asks for captions.",
+            schema(json!({ "slide": slide_prop(), "url": { "type": "string" }, "path": { "type": "string" }, "name": { "type": "string" }, "alt": { "type": "string" }, "x": number_prop("Left edge in slide pixels."), "y": number_prop("Top edge in slide pixels."), "width": number_prop("Width in slide pixels."), "height": number_prop("Height in slide pixels.") }), &["slide"]), false),
+        tool(Access::Edit, "add_slide_audio", "For a slide project: adds an audio file to a slide from a web address (`url`) or a file on this computer (`path`, an absolute path to an mp3, wav, ogg or m4a, such as narration you generated). Give `alt` (what it is, for screen readers). Use add_trigger with play_media, pause_media or stop_media to control it, or leave it to start with the slide.",
+            schema(json!({ "slide": slide_prop(), "url": { "type": "string" }, "path": { "type": "string" }, "name": { "type": "string" }, "alt": { "type": "string" }, "x": number_prop("Left edge in slide pixels."), "y": number_prop("Top edge in slide pixels."), "width": number_prop("Width in slide pixels."), "height": number_prop("Height in slide pixels.") }), &["slide"]), false),
+        tool(Access::Read, "check_spelling", "Finds misspelled words in the project's text (slides, notes, questions, or a web lesson's sections) with a few suggestions each, the way the editor's spell checker does. Call it before you tell the author you are finished and fix the real mistakes; for a name or term that is right, use add_custom_words.",
+            schema(json!({ "slide": { "type": "integer", "minimum": 1, "description": "Only this slide (or section) number; leave out for everything." } }), &[]), true),
+        tool(Access::Edit, "add_custom_words", "Adds words the project spells its own way (names, products, terms) to its dictionary, so the spell checker stops flagging them.",
+            schema(json!({ "words": { "type": "array", "items": { "type": "string" } } }), &["words"]), false),
+        tool(Access::Read, "check_navigation", "For a slide project: shows where a learner can go from each slide (the next slide, and the slides that triggers jump to), and lists slides nobody can reach and dead ends. Use it after building a branching course or menu. It is worked out from the triggers, so it ignores conditions and the player's menu.",
+            schema(json!({}), &[]), true),
+        tool(Access::Edit, "add_variable", "Adds a variable (a remembered true/false, number or text, such as \"visited_safety\" or \"score\") that triggers can set and test. `initial` is its starting value (false by default). Use its name in add_trigger.",
+            schema(json!({ "name": { "type": "string" }, "initial": { "description": "true or false, a number or text." } }), &["name"]), false),
+        tool(Access::Edit, "add_trigger", "Adds a trigger to a slide in plain words: when `event` happens, do `action`. Owner: `object` (an object's name or id; the event happens to it, such as a click on a button), `layer` (a layer's name) or neither (the slide itself). Events: click, hover, double_click, mouse_leave, slide_start, layer_start, slide_end, next_button, previous_button, key_press (with `key`), media_ended, media_reaches or timeline_reaches (with `ms`), variable_changed (with `variable`), state_changed (with `state`, on an object). Actions: go_to_slide (`target` a slide number), next_slide, previous_slide, show_layer and hide_layer (`target` a layer name), show_object, hide_object, play_media, pause_media, stop_media and play_animation (`target` an object's name), set_object_state (`target`, `state`), set_variable (`variable`, `value`), adjust_variable (`variable`, `op` add, subtract, multiply, divide or append, `value`), open_url (`url`), complete_course, exit_course, restart_course. `conditions` is an optional list of { variable, is (eq, ne, gt, lt, ge, le), value, or } that must hold. Variables come from add_variable. For a plain button use add_button instead.",
+            schema(json!({
+                "slide": slide_prop(), "event": { "type": "string" }, "action": { "type": "string" }, "object": { "type": "string" }, "layer": { "type": "string" }, "target": { "description": "What the action acts on: a slide number, or an object's or layer's name." },
+                "key": { "type": "string" }, "ms": number_prop("Time in milliseconds."), "variable": { "type": "string" }, "value": { "description": "true or false, a number or text." }, "op": { "type": "string" }, "state": { "type": "string" }, "url": { "type": "string" },
+                "conditions": { "type": "array", "items": { "type": "object", "properties": { "variable": { "type": "string" }, "is": { "type": "string" }, "value": {}, "or": { "type": "boolean" } } } }
+            }), &["slide", "event", "action"]), false),
+        tool(Access::Edit, "remove_trigger", "Takes a trigger away from a slide, by the id get_slide shows.",
+            schema(json!({ "slide": slide_prop(), "trigger": { "type": "string" } }), &["slide", "trigger"]), false),
+        tool(Access::Edit, "animate", "Gives an object an animation, or takes it away (`remove`). `when` is entrance or exit (`effect`: fade, slide_left, slide_right, slide_up, slide_down, zoom, wipe, spin_quarter, spin_half, spin_full, wheel, split_vertical_out, split_vertical_in, split_horizontal_out or split_horizontal_in), emphasis (`effect`: pulse, spin, grow, shake, flash, bounce or swing, with `repeat`, 0 for until the slide ends) or motion (`effect`: right, left, up, down, arc, circle or zigzag, with `distance` in slide pixels). `delay_ms` and `duration_ms` time it. Entrances and exits play when the object's layer or slide shows (set_object puts the object on the timeline); add_trigger with play_animation starts an emphasis or motion from a click.",
+            schema(json!({ "slide": slide_prop(), "object": { "type": "string" }, "when": { "type": "string", "enum": ["entrance", "exit", "emphasis", "motion"] }, "effect": { "type": "string" }, "delay_ms": number_prop("Wait before it starts."), "duration_ms": number_prop("How long it takes."), "repeat": number_prop("Emphasis only: how many times; 0 until the slide ends."), "distance": number_prop("Motion only: how far, in slide pixels."), "remove": { "type": "boolean" } }), &["slide", "object", "when"]), false),
+        tool(Access::Read, "look_at_slide", "For a slide project: returns a picture of a slide as a learner first sees it (before any animation or trigger runs), so you can check your own work: text running off or over other things, crowded or unbalanced layouts, low contrast, an image that does not suit the words, a slide that looks empty. Look after you build or change a slide, fix what is wrong, and look again; stop once it looks right (two rounds is usually enough). The author sees Studio's window cover briefly while the picture is taken.",
+            schema(json!({ "slide": slide_prop() }), &["slide"]), true),
+        tool(Access::Read, "look_at_section", "For a Web Lesson: returns a picture of a section as a learner sees it in a browser (the title page when no section is given), so you can check your own work: spacing, crowded or empty areas, contrast, pictures that do not suit the words, corners and buttons. Look after you build or change a section, fix what is wrong, and look again; stop once it looks right (two rounds is usually enough). `width` is the window width in pixels (1280 by default; 500 shows the phone layout) and `height` how much of the page to show from the top (2600 by default, up to 8000). It needs Chrome, Edge or Brave installed.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1, "description": "The section's number, counting from 1. Leave out for the title page." }, "width": { "type": "integer", "minimum": 500, "maximum": 1920 }, "height": { "type": "integer", "minimum": 600, "maximum": 8000 } }), &[]), true),
         tool(Access::Read, "check_accessibility", "Runs the editor's accessibility checker on the project (or one slide) and returns every error and warning: missing alt text or labels, low contrast, text laid over a clickable object, heading order, captions and more. Call it before you tell the author you are finished, and fix everything it lists.",
             schema(json!({ "slide": slide_prop() }), &[]), true),
         tool(Access::Edit, "delete_slide", "Deletes a slide. The last slide cannot be deleted.", schema(json!({ "slide": slide_prop() }), &["slide"]), false),
@@ -187,6 +217,49 @@ fn table() -> Vec<(Access, ToolDef)> {
             schema(json!({ "slide": slide_prop(), "object": object_prop(), "set": { "type": "object", "description": "The properties to change." } }), &["slide", "object", "set"]), false),
         tool(Access::Edit, "update_slide", "Changes any properties of a slide, the same way as update_object: its name, notes, size, background, transition (transition and fade_ms), whether it moves on by itself (auto_advance), navigation rules, its triggers, and so on. A list such as triggers or layers is replaced whole; to change one item in it, use patch. Returns the slide's number. Use describe_model with Slide.",
             schema(json!({ "slide": slide_prop(), "set": { "type": "object", "description": "The properties to change." } }), &["slide", "set"]), false),
+        tool(Access::Read, "get_lesson", "For a Web Lesson: everything in it. Its title, whether it opens on the table of contents, the section menu, the banner, how it counts as complete, and every section (number, id, title, summary) with every block (number, id, type and its content as JSON), and the files the author has added.", schema(json!({}), &[]), true),
+        tool(Access::Read, "block_kinds", "For a Web Lesson: every kind of block, each with an example of its JSON to copy and edit, and how text blocks are written. Call this before add_block.", schema(json!({}), &[]), true),
+        tool(Access::Edit, "set_lesson", "For a Web Lesson: sets the lesson's title, whether it opens on the table of contents (`show_toc`), the section menu (`show_menu`), the cover's `subtitle`, `description`, `cover_style` (centered, centered_overlay, left, left_overlay, split_left, split_right, split_image_left or split_image_right; the side names where the picture goes) and `start_button`, the `heading_font` and `body_font` (a font family such as Montserrat or Open Sans), `header_style` (band, centered, bold, picture or minimal) for every section at once (update_section sets one), `animate_blocks` (blocks fade in as learners scroll), `corners` (a preset: square (0 pixels), subtle (4 pixels, the default), rounded (12) or pill (24); square suits a formal or corporate look) or `corner_radius` (0 to 24 pixels: cards, images and fields take it, buttons and tags are rounder still and are pills at the top of the range), the navigation (`show_menu` on or off, `nav_style` sidebar, compact or overlay, `search`, `sequential` to make learners finish sections in order, `mark_complete` to let learners mark a section done, and `progress_style` bar, circle or status), the `primary_color` (buttons, progress) and `secondary_color`, the `pass_mark` for knowledge checks, and `completion` (all_viewed, checks_passed or both). Give only what to change.",
+            schema(json!({
+                "title": { "type": "string" }, "cover_style": { "type": "string", "enum": ["centered", "centered_overlay", "left", "left_overlay", "split_left", "split_right", "split_image_left", "split_image_right"] }, "animate_blocks": { "type": "boolean" }, "corners": { "type": "string", "enum": ["square", "subtle", "rounded", "pill"] }, "corner_radius": { "type": "number", "minimum": 0, "maximum": 24 }, "heading_font": { "type": "string" }, "body_font": { "type": "string" }, "header_style": { "type": "string", "enum": ["band", "centered", "bold", "picture", "minimal"] }, "nav_style": { "type": "string", "enum": ["sidebar", "compact", "overlay"] }, "progress_style": { "type": "string", "enum": ["bar", "circle", "status"] }, "search": { "type": "boolean" }, "sequential": { "type": "boolean" }, "mark_complete": { "type": "boolean" }, "start_button": { "type": "boolean", "description": "Show a Start button on the title page. Off, learners pick a section from its card." }, "show_toc": { "type": "boolean", "description": "Open on the table of contents (the title page with a card for each section). Off, learners start in the first section." },
+                "show_menu": { "type": "boolean" }, "subtitle": { "type": "string" }, "description": { "type": "string", "description": "A short paragraph under the title on the title page." },
+                "primary_color": color_prop("The color of buttons and progress"), "secondary_color": color_prop("The highlight color"),
+                "pass_mark": { "type": "number", "minimum": 0, "maximum": 100 }, "completion": { "type": "string", "enum": ["all_viewed", "checks_passed", "both"] },
+            }), &[]), false),
+        tool(Access::Edit, "add_section", "For a Web Lesson: adds a section (a module, with a card on the table of contents). `title` is its name in the menu; `summary` is one or two sentences on its card. It goes at the end unless `after` (a section number) says where. Then fill it with add_block.",
+            schema(json!({ "title": { "type": "string" }, "summary": { "type": "string" }, "after": { "type": "integer", "minimum": 1, "description": "Put it after this section." } }), &["title"]), false),
+        tool(Access::Edit, "update_section", "For a Web Lesson: changes a section's `title`, `summary` or the look of its header (`header_style`: band, centered, bold, picture or minimal; picture shows the section's own picture, see set_section_picture). A new section looks like the one before it.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1, "description": "The section's number, counting from 1." }, "title": { "type": "string" }, "summary": { "type": "string" }, "header_style": { "type": "string", "enum": ["band", "centered", "bold", "picture", "minimal"] } }), &["section"]), false),
+        tool(Access::Edit, "move_section", "For a Web Lesson: moves a section to another position (`to`, counting from 1).",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "to": { "type": "integer", "minimum": 1 } }), &["section", "to"]), false),
+        tool(Access::Edit, "delete_section", "For a Web Lesson: deletes a section and its blocks. The last section cannot be deleted.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 } }), &["section"]), false),
+        tool(Access::Edit, "add_block", "For a Web Lesson: adds a block to a section, at its end unless `after` says where (a block number; 0 puts it first). `kind` is the block as JSON, such as {\"Heading\": {\"text\": \"Why it matters\", \"level\": 1}} or {\"Text\": {\"text\": \"A paragraph.\"}} (a heading's `level` 1, 2 or 3 is published as H2, H3 or H4 under the section title, which is the H1; go down one level at a time); block_kinds has an example of every kind.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1, "description": "The section's number, counting from 1." }, "kind": { "type": "object", "description": "The block, as JSON (see block_kinds)." }, "after": { "type": "integer", "minimum": 0 } }), &["section", "kind"]), false),
+        tool(Access::Edit, "update_block", "For a Web Lesson: replaces a block's content with `kind` (the whole block, as JSON, as in add_block). `block` is its number in the section or its id from get_lesson.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "block": { "description": "The block's number in the section (from 1) or its id." }, "kind": { "type": "object" } }), &["section", "block", "kind"]), false),
+        tool(Access::Edit, "move_block", "For a Web Lesson: moves a block to a position in its section (`to`, counting from 1), or to another section with `to_section`.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "block": { "description": "The block's number in the section (from 1) or its id." }, "to": { "type": "integer", "minimum": 1 }, "to_section": { "type": "integer", "minimum": 1 } }), &["section", "block"]), false),
+        tool(Access::Edit, "delete_block", "For a Web Lesson: deletes a block.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "block": { "description": "The block's number in the section (from 1) or its id." } }), &["section", "block"]), false),
+        tool(Access::Edit, "add_picture", "For a Web Lesson: adds a picture block to a section (at its end unless `after` says where), or puts the picture in an existing picture block (`block`). The picture is one of: `url` (a web address, such as one from find_images), `path` (a picture file on this computer that you saved or generated; PNG, JPEG, WebP, GIF or SVG, and a diagram or chart is easiest to write as an SVG file), or `placeholder` (some words saying what belongs there: it makes a labelled stand-in picture the author can replace). Always give `alt` (what it shows) unless `decorative`. `caption` goes under it; `width` is full, medium or small. Give `text` to put words beside the picture instead (`image_right` puts it on the right). Pass `credit` for a picture that needs one and it is added to the caption.",
+            schema(json!({
+                "section": { "type": "integer", "minimum": 1 }, "after": { "type": "integer", "minimum": 0 }, "block": { "description": "An existing picture block (its number or id) to put the picture in, instead of adding a block." },
+                "url": { "type": "string" }, "path": { "type": "string", "description": "An absolute path." }, "placeholder": { "type": "string", "description": "Words saying what the picture should show." },
+                "shape": { "type": "string", "enum": ["wide", "square", "tall"], "description": "The shape of a placeholder." },
+                "alt": { "type": "string" }, "decorative": { "type": "boolean" }, "caption": { "type": "string" }, "width": { "type": "string", "enum": ["full", "medium", "small"] },
+                "text": { "type": "string", "description": "Words to put beside the picture (makes it a picture-and-text block)." }, "image_right": { "type": "boolean" }, "credit": { "type": "string" },
+            }), &["section"]), false),
+        tool(Access::Edit, "add_video", "For a Web Lesson: adds a video block to a section from a web address (`url`) or a file on this computer (`path`, an absolute path to an mp4, m4v or webm), with a `caption`. With neither it adds an empty video block with the caption, a placeholder the author fills in the editor. `block` puts the file in an existing video block instead.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "after": { "type": "integer", "minimum": 0 }, "block": { "description": "An existing video block (its number or id)." }, "url": { "type": "string" }, "path": { "type": "string" }, "caption": { "type": "string" } }), &["section"]), false),
+        tool(Access::Edit, "add_audio", "For a Web Lesson: adds an audio block to a section from a web address (`url`) or a file on this computer (`path`, an absolute path to an mp3, wav, ogg or m4a, such as narration you generated), with a `caption`. With neither it adds an empty audio block with the caption, a placeholder. `block` puts the file in an existing audio block instead.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "after": { "type": "integer", "minimum": 0 }, "block": { "description": "An existing audio block (its number or id)." }, "url": { "type": "string" }, "path": { "type": "string" }, "caption": { "type": "string" } }), &["section"]), false),
+        tool(Access::Edit, "set_banner_picture", "For a Web Lesson: sets the picture on the title page's banner, from `url`, `path` or `placeholder`, as add_picture takes them.",
+            schema(json!({ "url": { "type": "string" }, "path": { "type": "string" }, "placeholder": { "type": "string" }, "shape": { "type": "string", "enum": ["wide", "square", "tall"] }, "credit": { "type": "string" } }), &[]), false),
+        tool(Access::Edit, "set_logo", "For a Web Lesson: sets the lesson's logo (on the title page and in the bar above each section), from `url`, `path` or `placeholder`, as add_picture takes them.",
+            schema(json!({ "url": { "type": "string" }, "path": { "type": "string" }, "placeholder": { "type": "string" }, "shape": { "type": "string", "enum": ["wide", "square", "tall"] }, "credit": { "type": "string" } }), &[]), false),
+        tool(Access::Edit, "set_section_picture", "For a Web Lesson: sets the picture behind a section's header, from `url`, `path` or `placeholder`, as add_picture takes them. It shows when that section's `header_style` (update_section) is picture.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1 }, "url": { "type": "string" }, "path": { "type": "string" }, "placeholder": { "type": "string" }, "shape": { "type": "string", "enum": ["wide", "square", "tall"] }, "credit": { "type": "string" } }), &["section"]), false),
         tool(Access::Edit, "undo", "Undoes the last change made to the project, whoever made it.", schema(json!({}), &[]), false),
         tool(Access::Edit, "redo", "Redoes the change that was just undone.", schema(json!({}), &[]), false),
     ]
@@ -214,9 +287,9 @@ Then set the player to fit how the lesson is used. A lesson meant to be followed
 A lesson that is not in order (a hub that links to topics, a menu of choices, a presentation the author moves through with their own buttons, a kiosk or quiz bank) should have show_nav false and show_progress false, because those mean nothing there. \
 If you turn the buttons off you must give learners another way to move: build your own navigation on the slides (buttons with a go-to-slide trigger, such as Home, Back and topic buttons) or turn on the slide menu; set_player warns when there is none. \
 Turn on fullscreen for a presentation and play_pause and seekbar when slides have timelines, video or audio. Settings the author already chose are not changed until you ask them in chat and they agree; then repeat the call with approved set to true. Undo reverses it.\n\n\
-Use real pictures, not empty boxes or placeholder text, where a slide would be better with one. For a photograph, call find_images (royalty-free, no credit needed by default) and add_image with a result's url; if a result needs a credit, pass it as credit. For a diagram, chart or illustration, draw it yourself, ideally as an SVG file, and add_image with the file's path (PNG, JPEG or SVG); if you can generate an image, save it and add it the same way. Never use a picture you do not have the right to use.\n\n\
+Use real pictures, not empty boxes or placeholder text, where a slide would be better with one. For a photograph, call find_images (royalty-free, no credit needed by default) and add_image with a result's url; if a result needs a credit, pass it as credit. For a diagram, chart or illustration, draw it yourself, ideally as an SVG file, and add_image with the file's path (PNG, JPEG or SVG); if you can generate an image, save it and add it the same way. Never use a picture you do not have the right to use. Choose a picture by what it shows, not only its title: prefer a result whose title or tags name the topic itself, skip ones that are only loosely related, and say in the alt text what the picture really shows. Put navigation buttons such as Home and Back in the same place on every slide (best in the layout, so one change moves them all), and keep them clear of the slide's content.\n\n\
 Make everything you build accessible yourself, so the author does not have to find and fix it. Make every button with add_button, which is one object (the words inside the shape, one click trigger). For a card or any control made of several parts (a shape with an icon, a picture and words), build the parts and tie them together with group_objects and one click action, rather than laying separate pieces over each other; never lay a text box over a clickable shape without grouping them. Give every picture, and every icon or shape with no words that stands alone, alt text saying what it shows or does, and mark pure decoration decorative; give no alt text to a button or text that has words on it, since screen readers read the words and alt text would replace them. Keep titles in the layout's heading placeholders, use colors that read well against each other, and give video and audio captions or a description. Before you tell the author you are finished, call check_accessibility and fix every error and warning it lists. \
-In text and on buttons use plain words, not symbols or emoji (such as a house or arrow character): the lesson's fonts cannot draw many of them and they show as an empty square. For an icon (home, back, next, check, warning, phone) call find_icons and add_icon, which place a vector icon in the lesson's colors; give an icon that stands alone alt text saying what it does.";
+In text and on buttons use plain words, not symbols or emoji (such as a house or arrow character): the lesson's fonts cannot draw many of them and they show as an empty square. For an icon (home, back, next, check, warning, phone) call find_icons and add_icon, which place a vector icon in the lesson's colors; give an icon that stands alone alt text saying what it does.\n\nLook at your own work. After you build or change a slide, call look_at_slide and judge the picture the way a learner would: text running off the slide or over other things, crowded or lopsided layouts, hard-to-read contrast, a picture that does not suit the words, a slide that looks empty. Fix what is wrong and look again; two rounds per slide is usually enough, so stop when it looks right. Do not look at every slide after every small edit: look at each new slide once it is built, and again after a larger change.\n\nInteractions and motion. Make a click, a jump or a remembered choice with add_trigger (and add_variable for something to remember) rather than writing the model by hand; animate gives an object an entrance, exit, emphasis or motion; move_slide and duplicate_slide reorder and copy slides. After building a menu or a branching course, call check_navigation to see that every slide can be reached and none is a dead end. Before you say you are finished, also run check_spelling (names and terms that are spelled right go in add_custom_words), and put narration or a video on a slide with add_slide_audio or add_slide_video when the author gives you one.";
 
 /// Everything worth telling the AI about an object it just made or changed.
 pub(super) fn object_warning(o: &Object) -> Option<String> {
@@ -332,7 +405,9 @@ impl App {
     /// author allows this kind of tool.
     pub(super) fn mcp_run(&mut self, name: &str, a: &Value) -> Result<String, String> {
         let Some(p) = self.project.as_ref() else { return Err("No project is open. Ask the author to open or create one in BrainBend Studio.".into()) };
-        if p.is_web() { return Err("This is a Web Lesson, and the controller works on Media Lessons (projects of slides) for now.".into()); }
+        // A Web Lesson has tools of its own (see mcp_lesson.rs); read, patch and undo work on any project.
+        if p.is_web() && !matches!(name, "read" | "patch" | "undo" | "redo" | "find_images" | "check_spelling" | "add_custom_words") { return self.mcp_run_lesson(name, a); }
+        if !p.is_web() && crate::mcp_lesson::is_lesson_tool(name) && name != "get_project" { return Err(format!("{name} is for Web Lessons, and this project is made of slides. Use the slide tools (list_slides, get_slide, add_slide and the rest).")); }
         let editing = access(name) == Some(Access::Edit);
         if editing {
             // The author is typing into a text box right now; changing the project under their cursor would lose their words.
@@ -379,6 +454,18 @@ impl App {
             "add_icon" => self.mcp_add_icon(a, count),
             "add_button" => self.mcp_add_button(a, count),
             "check_accessibility" => self.mcp_check_accessibility(a),
+            "move_slide" => self.mcp_move_slide(a, count),
+            "duplicate_slide" => self.mcp_duplicate_slide(a, count),
+            "add_slide_video" => self.mcp_add_slide_media(a, count, true),
+            "add_slide_audio" => self.mcp_add_slide_media(a, count, false),
+            "check_spelling" => self.mcp_check_spelling(a),
+            "add_custom_words" => self.mcp_add_custom_words(a),
+            "check_navigation" => self.mcp_check_navigation(),
+            "add_variable" => self.mcp_add_variable(a),
+            "add_trigger" => self.mcp_add_trigger(a, count),
+            "remove_trigger" => self.mcp_remove_trigger(a, count),
+            "animate" => self.mcp_animate(a, count),
+            "look_at_slide" | "look_at_section" => Err("Looking at the work needs an AI tool connected to Studio (Help > Set up AI > Use a subscription); the built-in chat cannot see pictures yet.".into()),
             "group_objects" => self.mcp_group_objects(a, count),
             "add_slide" => {
                 let after = match a.get("after") { None | Some(Value::Null) => count, Some(_) => slide_arg(a, "after", count)? + 1 };
@@ -683,7 +770,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_schema_a_description_and_an_access_level() {
         let t = tools();
-        assert_eq!(t.len(), 32);
+        assert_eq!(t.len(), 62);
         let mut names: Vec<_> = t.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();
@@ -708,6 +795,123 @@ mod tests {
         let mut w = App::default();
         w.new_lesson_project(ProjectKind::WebLesson);
         assert!(run(&mut w, "list_slides", json!({})).unwrap_err().contains("Web Lesson"));
+        let mut m = App::default();
+        m.new_project();
+        assert!(run(&mut m, "add_section", json!({ "title": "x" })).unwrap_err().contains("made of slides"));
+    }
+
+    #[test]
+    fn a_web_lesson_is_built_and_changed_with_its_own_tools() {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let p = run(&mut a, "get_project", json!({})).unwrap();
+        assert_eq!((p["kind"].as_str(), p["sections"].as_u64()), (Some("Web Lesson"), Some(1)));
+        // The kinds of block, with examples to copy.
+        let kinds = run(&mut a, "block_kinds", json!({})).unwrap();
+        assert!(kinds["kinds"].as_array().unwrap().iter().any(|k| k["type"] == "Heading" && k["block"]["Heading"]["level"] == 1));
+        // A section with blocks, written as the AI would.
+        let s = run(&mut a, "add_section", json!({ "title": "Why HTML", "summary": "What the web is made of." })).unwrap();
+        assert_eq!(s["number"], 2);
+        let b = run(&mut a, "add_block", json!({ "section": 2, "kind": { "Heading": { "text": "What is HTML?", "level": 1 } } })).unwrap();
+        assert_eq!((b["number"].as_u64(), b["type"].as_str()), (Some(1), Some("Heading")));
+        run(&mut a, "add_block", json!({ "section": 2, "kind": { "Text": { "text": "HTML gives a page its **structure**." } } })).unwrap();
+        run(&mut a, "add_block", json!({ "section": 2, "after": 0, "kind": { "Statement": { "text": "Structure first." } } })).unwrap();
+        let l = run(&mut a, "get_lesson", json!({})).unwrap();
+        let blocks = l["sections"][1]["blocks"].as_array().unwrap();
+        assert_eq!(blocks.iter().map(|b| b["type"].as_str().unwrap()).collect::<Vec<_>>(), vec!["Statement", "Heading", "Text"], "after 0 puts a block first");
+        assert_eq!(l["sections"][1]["summary"], "What the web is made of.");
+        // Changed by number and by id, moved and deleted.
+        let id = blocks[2]["id"].as_str().unwrap().to_string();
+        run(&mut a, "update_block", json!({ "section": 2, "block": id, "kind": { "Text": { "text": "HTML is the **skeleton**." } } })).unwrap();
+        run(&mut a, "move_block", json!({ "section": 2, "block": 3, "to": 1 })).unwrap();
+        assert_eq!(a.lesson_ref().sections[1].blocks[0].kind.texts()[0], "HTML is the skeleton.", "the Markdown the AI wrote became words and a bold run");
+        if let brainbend_doc::lesson::BlockKind::Text { text } = &a.lesson_ref().sections[1].blocks[0].kind { assert_eq!(text.to_markdown(), "HTML is the **skeleton**."); }
+        run(&mut a, "delete_block", json!({ "section": 2, "block": 1 })).unwrap();
+        assert_eq!(a.lesson_ref().sections[1].blocks.len(), 2);
+        run(&mut a, "update_section", json!({ "section": 2, "title": "HTML basics" })).unwrap();
+        run(&mut a, "move_section", json!({ "section": 2, "to": 1 })).unwrap();
+        assert_eq!(a.lesson_ref().sections[0].title, "HTML basics");
+        // The lesson's settings.
+        run(&mut a, "set_lesson", json!({ "title": "HTML and CSS", "show_toc": false, "subtitle": "A first course", "completion": "all_viewed" })).unwrap();
+        assert_eq!((a.project.as_ref().unwrap().name.as_str(), a.lesson_ref().show_toc, a.lesson_ref().cover.as_ref().unwrap().subtitle.as_str()), ("HTML and CSS", false, "A first course"));
+        // Every change is one undo step.
+        let before = a.lesson_ref().sections.len();
+        run(&mut a, "delete_section", json!({ "section": 1 })).unwrap();
+        assert_eq!(a.lesson_ref().sections.len(), before - 1);
+        run(&mut a, "undo", json!({})).unwrap();
+        assert_eq!(a.lesson_ref().sections.len(), before);
+        // Mistakes are refused with a way forward.
+        let e = run(&mut a, "add_block", json!({ "section": 1, "kind": { "Nonsense": {} } })).unwrap_err();
+        assert!(e.contains("block_kinds"), "{e}");
+        assert!(run(&mut a, "add_block", json!({ "section": 9, "kind": "Divider" })).unwrap_err().contains("no section 9"));
+        assert!(run(&mut a, "add_block", json!({ "section": 1, "kind": { "Image": { "asset": "nope", "alt": "", "caption": "", "width": "Full", "decorative": false } } })).unwrap_err().contains("no file"));
+        assert!(run(&mut a, "add_block", json!({ "section": 1, "kind": { "Heading": { "text": "x", "level": 7 } } })).unwrap_err().contains("level"));
+        let w = run(&mut a, "add_block", json!({ "section": 1, "kind": { "Text": { "text": "Done \u{2705}" } } })).unwrap();
+        assert!(w["warning"].is_string(), "symbols are warned about");
+        // Slide tools say what to use, and read works on any part.
+        assert!(run(&mut a, "add_slide", json!({})).unwrap_err().contains("add_section"));
+        assert!(run(&mut a, "read", json!({ "path": "/lesson/sections/0" })).is_ok());
+        a.dirty = false;
+    }
+
+    #[test]
+    fn a_web_lesson_gets_pictures_video_and_audio_from_files_stand_ins_or_nothing_yet() {
+        let dir = std::env::temp_dir().join(format!("bb-ai-media-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("chart.png");
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 30, 30, 255])).save(&png).unwrap();
+        let svg = dir.join("diagram.svg");
+        std::fs::write(&svg, r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#0B2545"/></svg>"##).unwrap();
+        let mp4 = dir.join("clip.mp4");
+        std::fs::write(&mp4, b"not really a video").unwrap();
+        let mp3 = dir.join("narration.mp3");
+        std::fs::write(&mp3, b"not really audio").unwrap();
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let kinds = |a: &App| a.lesson_ref().sections[0].blocks.iter().map(|b| b.kind.label()).collect::<Vec<_>>();
+        let start = a.lesson_ref().sections[0].blocks.len();
+        // A picture from a file the AI made, a drawn diagram, and a stand-in.
+        let b = run(&mut a, "add_picture", json!({ "section": 1, "path": png.to_str().unwrap(), "alt": "A red bar", "caption": "Sales", "width": "medium" })).unwrap();
+        assert_eq!(b["type"], "Image");
+        assert_eq!(a.project.as_ref().unwrap().assets.len(), 1);
+        run(&mut a, "add_picture", json!({ "section": 1, "path": svg.to_str().unwrap(), "alt": "A diagram", "text": "How it fits together." })).unwrap();
+        let ph = run(&mut a, "add_picture", json!({ "section": 1, "placeholder": "Photo of a forklift in a warehouse", "shape": "square", "alt": "A forklift in a warehouse" })).unwrap();
+        assert_eq!(ph["picture_pixels"][0], ph["picture_pixels"][1], "a square stand-in");
+        assert_eq!(a.lesson_ref().sections[0].blocks.len(), start + 3);
+        assert!(kinds(&a).contains(&"Image and Text"));
+        if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { if let Some(asset) = a.project.as_ref().unwrap().assets.values().find(|x| x.name == "placeholder.png") { std::fs::write(std::path::Path::new(&d).join("placeholder.png"), &asset.bytes).unwrap(); } }
+        // A credit goes in the caption; alt is required; one source only.
+        let c = run(&mut a, "add_picture", json!({ "section": 1, "placeholder": "x", "alt": "x", "credit": "Ann (CC BY 4.0)" })).unwrap();
+        assert_eq!(c["credit_in_caption"], true);
+        assert!(a.lesson_ref().sections[0].blocks.last().unwrap().kind.texts().iter().any(|t| t.contains("Ann")));
+        assert!(run(&mut a, "add_picture", json!({ "section": 1, "placeholder": "x" })).unwrap_err().contains("alt"));
+        assert!(run(&mut a, "add_picture", json!({ "section": 1, "alt": "x" })).unwrap_err().contains("one of"));
+        assert!(run(&mut a, "add_picture", json!({ "section": 1, "alt": "x", "path": png.to_str().unwrap(), "placeholder": "x" })).unwrap_err().contains("one of"));
+        // A picture goes into an existing empty picture block.
+        run(&mut a, "add_block", json!({ "section": 1, "kind": { "Image": { "asset": null, "alt": "", "caption": "", "width": "Full", "decorative": false } } })).unwrap();
+        let last = a.lesson_ref().sections[0].blocks.len();
+        run(&mut a, "add_picture", json!({ "section": 1, "block": last, "placeholder": "The finished product", "alt": "The product" })).unwrap();
+        assert!(matches!(&a.lesson_ref().sections[0].blocks[last - 1].kind, brainbend_doc::lesson::BlockKind::Image { asset: Some(_), .. }));
+        assert_eq!(a.lesson_ref().sections[0].blocks.len(), last, "no block was added");
+        // Video and audio from files, and empty ones to fill later.
+        let v = run(&mut a, "add_video", json!({ "section": 1, "path": mp4.to_str().unwrap(), "caption": "A demo" })).unwrap();
+        assert!(v["block"]["Video"]["asset"].is_string());
+        let au = run(&mut a, "add_audio", json!({ "section": 1, "path": mp3.to_str().unwrap(), "caption": "Narration" })).unwrap();
+        assert!(au["block"]["Audio"]["asset"].is_string());
+        let empty = run(&mut a, "add_video", json!({ "section": 1, "caption": "Walk-through of the machine" })).unwrap();
+        assert!(empty["block"]["Video"]["asset"].is_null() && empty["note"].is_string(), "an empty placeholder block");
+        assert!(run(&mut a, "add_audio", json!({ "section": 1, "path": mp4.to_str().unwrap() })).unwrap_err().contains("audio file must be"));
+        assert!(run(&mut a, "add_video", json!({ "section": 1, "path": "relative.mp4" })).unwrap_err().contains("full path"));
+        // The banner picture, and the picture search is open to a web lesson.
+        run(&mut a, "set_banner_picture", json!({ "placeholder": "A team in hard hats", "shape": "wide" })).unwrap();
+        assert!(a.lesson_ref().cover.as_ref().unwrap().image.is_some());
+        assert!(run(&mut a, "find_images", json!({})).unwrap_err().contains("query"), "the search itself answers, not the web lesson guard");
+        // Undo takes back one addition at a time.
+        let n = a.lesson_ref().sections[0].blocks.len();
+        run(&mut a, "undo", json!({})).unwrap();
+        run(&mut a, "undo", json!({})).unwrap();
+        assert!(a.lesson_ref().sections[0].blocks.len() < n);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1478,6 +1682,7 @@ mod tests {
         run(&mut b, "undo", json!({})).unwrap();
         assert_eq!((b.project.as_ref().unwrap().slides[0].layers[0].objects.len(), b.project.as_ref().unwrap().slides[0].triggers.len()), (0, 0));
         assert!(INSTRUCTIONS.contains("check_accessibility") && INSTRUCTIONS.contains("add_button"));
+        assert!(INSTRUCTIONS.contains("look_at_slide") && crate::mcp_lesson::LESSON_INSTRUCTIONS.contains("look_at_section"), "the AI is told to look at its work");
     }
 
     #[test]

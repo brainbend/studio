@@ -554,7 +554,7 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
             asset,
             states,
             initial_state,
-            placeholder: None, gradient: None, rotation: rotation_of(n), line_spacing: 0.0, group: None, table: None, table_span: None, table_borders: None, emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop, dial, icon: None, check, hit_area, mask: None, dash: dash_of(n), media: media_of(n), hide_on_layers: hidden_on_layers(n), button_set: n.attribute("grpId").filter(|g| !g.trim().is_empty()).map(String::from), poster: (tag == "video").then(|| n.attribute("thumbG")).flatten().filter(|g| ctx.assets.contains_key(*g)).map(String::from),
+            placeholder: None, gradient: None, rotation: rotation_of(n), line_spacing: 0.0, group: None, table: None, table_span: None, table_borders: None, emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop, dial, icon: None, icon_src: None, check, hit_area, mask: None, dash: dash_of(n), media: media_of(n), hide_on_layers: hidden_on_layers(n), button_set: n.attribute("grpId").filter(|g| !g.trim().is_empty()).map(String::from), poster: (tag == "video").then(|| n.attribute("thumbG")).flatten().filter(|g| ctx.assets.contains_key(*g)).map(String::from),
         });
     }
     out
@@ -600,10 +600,10 @@ fn table_cells(n: Node, left: f32, top: f32, hidden: bool, ctx: &mut Ctx) -> Vec
                     id: format!("{base_id}-r{ri}c{ci}"),
                     name: format!("Cell {},{}", ri + 1, ci + 1),
                     kind: Kind::Rect,
-                    x: x, y, w: if span_w > 0.0 { span_w } else { w }, h: if span_h > 0.0 { span_h } else { heights.get(ri).copied().unwrap_or(40.0) },
+                    x, y, w: if span_w > 0.0 { span_w } else { w }, h: if span_h > 0.0 { span_h } else { heights.get(ri).copied().unwrap_or(40.0) },
                     fill, stroke: if all_alike { sides[0] } else { None }, shadow: None, glow: None, soft_edge: 0.0, reflection: None, hidden, margins, radius: 0.0,
                     alt: String::new(), text_rotation: 0, role: TextRole::Normal, marker: None, equation: None, captions: None, rich, entrance: None, exit: None, timing: None,
-                    text, style, asset: None, states: vec![], initial_state: String::new(), placeholder: None, gradient: None, rotation: 0.0, line_spacing: 0.0, group: Some(base_id.clone()), table: Some((ri as u16, ci as u16)), table_span: (span != (1, 1)).then_some(span), table_borders: (!all_alike).then_some(sides), emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None,
+                    text, style, asset: None, states: vec![], initial_state: String::new(), placeholder: None, gradient: None, rotation: 0.0, line_spacing: 0.0, group: Some(base_id.clone()), table: Some((ri as u16, ci as u16)), table_span: (span != (1, 1)).then_some(span), table_borders: (!all_alike).then_some(sides), emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, icon_src: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None,
                 });
             }
             x += w;
@@ -921,6 +921,7 @@ fn parse_states(n: Node, fallback: &TextParts, ctx: &mut Ctx) -> Vec<ObjectState
         };
         let stroke = if says(&["solidLine", "noLine"]) { stroke_of(shape, ctx) } else { stroke_of(n, ctx) };
         out.push(ObjectState {
+            extras: vec![],
             name: st.attribute("name").unwrap_or("").into(),
             rich,
             fill,
@@ -1389,7 +1390,8 @@ fn theme_variant(c: Rgba, v: u32) -> Rgba {
 fn resolve_clr(clr: Node, ctx: &mut Ctx) -> Option<Rgba> {
     let mut c = if let Some(n) = child(clr, "srgbClr") {
         parse_hex(n.attribute("val")?)?
-    } else if let Some(n) = child(clr, "schemeClr") {
+    } else {
+        let n = child(clr, "schemeClr")?;
         match ctx.palette.get(n.attribute("val")?) {
             Some(c) => *c,
             None => {
@@ -1397,8 +1399,6 @@ fn resolve_clr(clr: Node, ctx: &mut Ctx) -> Option<Rgba> {
                 return None;
             }
         }
-    } else {
-        return None;
     };
     // Modifiers (`shade`, `alpha`, ...) are siblings of the color element, inside `<clr>`.
     for m in clr.children().filter(|m| m.is_element()) {
@@ -2468,8 +2468,8 @@ mod tests {
         let o = objects(&p);
         let size_of = |o: &Object| image_size(&p.assets[o.asset.as_deref().unwrap()].bytes).unwrap();
         // The drawn picture has the metafile's own shape: 1800 pixels on its longer side.
-        assert_eq!(size_of(&o[0]), (450.0, 1800.0), "the first character got the 100-wide metafile");
-        assert_eq!(size_of(&o[1]), (900.0, 1800.0), "the second got the 200-wide one");
+        assert_eq!(size_of(o[0]), (450.0, 1800.0), "the first character got the 100-wide metafile");
+        assert_eq!(size_of(o[1]), (900.0, 1800.0), "the second got the 200-wide one");
         assert_eq!(o[0].crop.map(|c| c.map(|v| (v * 100.0).round())), Some([0.0, 0.0, 0.0, 50.0]), "the lower half is hidden");
         assert_eq!(o[0].alt, "Lily, Happy");
         assert!(p.notes.iter().all(|n| !n.contains("character")), "{:?}", p.notes);

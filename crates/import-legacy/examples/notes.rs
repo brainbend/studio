@@ -17,6 +17,6 @@ fn main() {
         }
     }
     let mut v: Vec<_> = tally.into_iter().collect();
-    v.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+    v.sort_by_key(|x| std::cmp::Reverse(x.1 .0));
     for (m, (c, files)) in v { println!("{c:>5}  {m}\n         in {}", files.join(", ")); }
 }

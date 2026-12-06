@@ -14,6 +14,8 @@ pub mod shapes;
 pub mod tables;
 pub mod variables;
 pub mod richtext;
+pub mod rich;
+pub use rich::Rich;
 pub use master::{gradient_css, reflect_stops, Background, GradientGeom, GradientKind, Master, PlaceholderKind, SlideLayout, Theme};
 pub use player::{ButtonStyle, GlossaryTerm, PlayerControls, PlayerPalette, PlayerSettings, PlayerTheme, Resource, SidebarSide};
 pub use richtext::{Attr, Fmt, ListStyle};
@@ -36,7 +38,7 @@ impl Rgba {
         let t = text.trim().to_ascii_lowercase();
         let inner = t.strip_prefix("rgb(").and_then(|r| r.strip_suffix(')')).unwrap_or(&t);
         if inner.contains(',') || inner.contains(' ') && !inner.starts_with('#') && inner.chars().all(|c| c.is_ascii_digit() || c == ' ') {
-            let parts: Vec<&str> = inner.split(|c| c == ',' || c == ' ').filter(|p| !p.is_empty()).collect();
+            let parts: Vec<&str> = inner.split([',', ' ']).filter(|p| !p.is_empty()).collect();
             if parts.len() != 3 { return None; }
             let n: Vec<u8> = parts.iter().map(|p| p.trim().parse::<u8>().ok()).collect::<Option<_>>()?;
             return Some(Rgba(n[0], n[1], n[2], 255));
@@ -535,6 +537,15 @@ pub enum PathCmd {
     Close,
 }
 
+/// Where a live icon's path comes from: its character in the icon font, and the frame and weight the path was last made for.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IconSrc {
+    pub ch: char,
+    /// Width, height and line weight (slide px) the path now in the object was made for.
+    pub made: [f32; 3],
+}
+
 /// How a vector icon is colored: its lines and, behind them, what is inside. See `Object::icon_look`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IconLook {
@@ -647,6 +658,12 @@ impl MarkerInfo {
     }
 }
 
+impl Default for MarkerInfo {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// A data-entry field. Its look comes from the object's own style (font, text color), fill and outline.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -694,6 +711,12 @@ impl WebObject {
     pub fn safe_url(&self) -> Option<&str> {
         let u = self.url.trim();
         (u.starts_with("https://") || u.starts_with("http://")).then_some(u)
+    }
+}
+
+impl Default for WebObject {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -913,6 +936,10 @@ pub struct Object {
     /// path is the band the lines make, so its outline color colors those lines, and its fill color fills the inside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<Vec<PathCmd>>,
+    /// An icon whose lines keep the weight in its outline size however big it is made, like a stroke in a drawing program: the path is made
+    /// again from the library's drawing whenever its size or weight changes. Icons without this (older files) keep their drawn weight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_src: Option<IconSrc>,
     /// The object is a check box.
     #[serde(default)]
     pub check: Option<Check>,
@@ -993,7 +1020,9 @@ impl Object {
     pub fn icon_look(&self) -> Option<IconLook> {
         self.icon.as_ref()?;
         let lines = self.stroke.map(|s| s.color).or(self.fill)?;
-        Some(IconLook { lines, inside: if self.stroke.is_some() { self.fill } else { None }, bold: self.stroke.map(|s| s.width.max(0.0)).unwrap_or(0.0) })
+        // A live icon's weight is already in its path; an older icon's outline size is added on top of the weight it was drawn with.
+        let bold = if self.icon_src.is_some() { 0.0 } else { self.stroke.map(|s| s.width.max(0.0)).unwrap_or(0.0) };
+        Some(IconLook { lines, inside: if self.stroke.is_some() { self.fill } else { None }, bold })
     }
 
     /// What the Alt text control means for this object, so Properties shows it only where it does something.
@@ -1036,7 +1065,7 @@ impl Object {
             rotation: 0.0,
             line_spacing: 0.0,
             group: None,
-            table: None, table_span: None, table_borders: None, emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None,
+            table: None, table_span: None, table_borders: None, emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, icon_src: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None,
             stroke: None,
             shadow: None,
             hidden: false,
@@ -1106,6 +1135,11 @@ pub struct ObjectState {
     /// A gradient drawn instead of `fill` while the object is in this state (`fill` then holds a representative flat color).
     #[serde(default)]
     pub gradient: Option<Gradient>,
+    /// Shapes that belong to this state (a checkmark in Visited, say): they are drawn, and take part in clicks, only while the object is in
+    /// this state. Their `x` and `y` are measured from the top left corner of the object's frame, so they move with it. They have no states
+    /// of their own and their ids are unique across the slide (the accessibility check says when not).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extras: Vec<Object>,
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2002,6 +2036,68 @@ impl ProjectKind {
     }
 }
 
+/// What counts as complete, for a media lesson and a web lesson alike: every box that is ticked must hold, or with `any` one of them.
+/// A project without it (`Project::completion` is `None`) completes as it always did.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompletionRules {
+    /// Every slide (section) has been viewed: it has appeared on the learner's screen.
+    #[serde(default)]
+    pub all_viewed: bool,
+    /// At least this many slides (sections) have been viewed.
+    #[serde(default)]
+    pub viewed_count: Option<u32>,
+    /// Every question has been answered.
+    #[serde(default)]
+    pub quiz_completed: bool,
+    /// Every question has been answered and the score reaches the pass mark.
+    #[serde(default)]
+    pub quiz_passed: bool,
+    /// One of the ticked boxes is enough (the default is all of them).
+    #[serde(default)]
+    pub any: bool,
+    /// A Complete Course trigger is left out of what completes the lesson (by default it completes it at once).
+    #[serde(default)]
+    pub ignore_trigger: bool,
+}
+
+impl CompletionRules {
+    /// How many conditions are ticked.
+    pub fn count(&self) -> usize {
+        self.all_viewed as usize + self.viewed_count.is_some() as usize + self.quiz_completed as usize + self.quiz_passed as usize
+    }
+    /// The rules in words, for a page that shows them without the switches: "All Slides Viewed and Quiz Passed". `units` is "Slides" or "Sections".
+    pub fn summary(&self, units: &str) -> String {
+        let mut parts: Vec<String> = vec![];
+        if self.all_viewed { parts.push(format!("All {units} Viewed")); }
+        if let Some(n) = self.viewed_count { parts.push(format!("At Least {n} {units} Viewed")); }
+        if self.quiz_completed { parts.push("Quiz Completed".into()); }
+        if self.quiz_passed { parts.push("Quiz Passed".into()); }
+        match parts.len() {
+            0 => "No conditions: the lesson completes as soon as it opens".into(),
+            1 => parts.remove(0),
+            _ => parts.join(if self.any { " or " } else { " and " }),
+        }
+    }
+    /// `summary`, with the trigger added when a Complete Course trigger can complete the lesson.
+    pub fn summary_with_trigger(&self, units: &str, has_trigger: bool) -> String {
+        let s = self.summary(units);
+        if has_trigger && !self.ignore_trigger { format!("{s}, or at once when a trigger completes it") } else { s }
+    }
+    /// The rules a web lesson's older three-way choice stands for.
+    pub fn from_web(c: lesson::Completion) -> Self {
+        match c {
+            lesson::Completion::AllViewed => Self { all_viewed: true, ..Default::default() },
+            lesson::Completion::ChecksPassed => Self { quiz_passed: true, ..Default::default() },
+            lesson::Completion::Both => Self { all_viewed: true, quiz_passed: true, ..Default::default() },
+        }
+    }
+    /// What a project completes on when nothing was chosen: a quiz when it has questions, else every slide.
+    pub fn default_for(has_questions: bool) -> Self {
+        if has_questions { Self { quiz_completed: true, ..Default::default() } } else { Self { all_viewed: true, ..Default::default() } }
+    }
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Project {
@@ -2024,6 +2120,9 @@ pub struct Project {
     /// Percent of quiz points needed to pass.
     #[serde(default = "default_pass_mark")]
     pub pass_mark: u32,
+    /// What counts as complete. `None`: the lesson completes as it always did (a web lesson by its own older choice).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub completion: Option<CompletionRules>,
     /// Show the player's Previous/Next bar (only appears when there are several slides).
     #[serde(default = "default_true")]
     pub show_nav: bool,
@@ -2152,6 +2251,12 @@ impl Project {
             if let Some(a) = &o.poster { out.insert(a.as_str()); }
             // Pictures shown by an object's states, and a slider's thumb.
             out.extend(o.states.iter().filter_map(|st| st.asset.as_deref()));
+            // The shapes that belong to a state use pictures too.
+            for e in o.states.iter().flat_map(|st| st.extras.iter()) {
+                if let Some(a) = &e.asset { out.insert(a.as_str()); }
+                if let Some(a) = &e.captions { out.insert(a.as_str()); }
+                if let Some(a) = &e.poster { out.insert(a.as_str()); }
+            }
             if let Kind::Slider(Slider { thumb: Some(a), .. }) = &o.kind { out.insert(a.as_str()); }
         }
         if let Some(a) = &self.player.logo { out.insert(a.as_str()); }
@@ -2159,7 +2264,9 @@ impl Project {
         out.extend(self.resources.iter().filter_map(|r| r.asset.as_deref()));
         if let Some(l) = &self.lesson {
             for (_, _, b) in l.blocks() { out.extend(b.kind.assets()); }
+            for sec in &l.sections { if let Some(a) = sec.image.as_deref() { out.insert(a); } }
             if let Some(a) = l.cover.as_ref().and_then(|c| c.image.as_deref()) { out.insert(a); }
+            if let Some(a) = l.logo.as_deref() { out.insert(a); }
         }
         for s in &self.slides {
             if let SlideKind::Question(q) = &s.kind {
@@ -2189,6 +2296,17 @@ impl Project {
 
     pub fn to_json(&self) -> serde_json::Result<Vec<u8>> {
         serde_json::to_vec_pretty(self)
+    }
+
+    /// A number that changes when anything in the project does (its slides, settings, or which files it holds and how big they are),
+    /// cheap enough to ask a few times a second: the bytes of the files themselves are not read.
+    pub fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let json = { let _leave_out = LeaveOutBytes::new(); serde_json::to_vec(self).unwrap_or_default() };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        json.hash(&mut h);
+        for (k, a) in &self.assets { k.hash(&mut h); a.bytes.len().hash(&mut h); }
+        h.finish()
     }
 
     pub fn from_json(bytes: &[u8]) -> Result<Self, String> {
@@ -2236,6 +2354,7 @@ impl Project {
         self.normalize_scenes();
         self.ensure_layouts();
         self.retire_heading_one();
+        if let Some(l) = self.lesson.as_mut() { l.migrate(); }
         for s in self.slides.iter_mut() {
             if s.layers.is_empty() {
                 s.layers.push(Layer { id: format!("{}-base", s.id), name: "Base layer".into(), objects: vec![], duration_ms: None, modal: true, hide_others: false, pause_base: false, group_names: Default::default(), focus_order: vec![] });
@@ -2343,6 +2462,23 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_fingerprint_moves_with_any_change_and_ignores_the_bytes_of_files_but_not_their_size() {
+        let mut p = super::Project::new("t");
+        let first = p.fingerprint();
+        assert_eq!(first, p.fingerprint(), "the same project, the same number");
+        p.name = "Other".into();
+        assert_ne!(first, p.fingerprint(), "a change to the project");
+        let before = p.fingerprint();
+        p.assets.insert("a".into(), super::Asset { name: "a.png".into(), mime: "image/png".into(), bytes: vec![1, 2, 3], file: None });
+        let with_file = p.fingerprint();
+        assert_ne!(before, with_file, "a file was added");
+        p.assets.get_mut("a").unwrap().bytes = vec![9, 9, 9];
+        assert_eq!(with_file, p.fingerprint(), "the bytes themselves are not read");
+        p.assets.get_mut("a").unwrap().bytes = vec![9, 9, 9, 9];
+        assert_ne!(with_file, p.fingerprint(), "but a file that changes size is a change");
+    }
+
     use super::*;
 
     #[test]
@@ -2407,12 +2543,38 @@ mod tests {
     }
 
     #[test]
+    fn shapes_inside_a_state_are_saved_and_their_pictures_are_kept() {
+        let mut p = Project::new("t");
+        p.slides.push(Slide::new("s", "S", 100.0, 100.0));
+        let mut b = Object::new("b", "Button", Kind::Rect, 0.0, 0.0, 80.0, 30.0);
+        let mut tick = Object::new("tick", "Tick", Kind::Image, 5.0, 5.0, 10.0, 10.0);
+        tick.asset = Some("check".into());
+        let st = |name: &str, extras: Vec<Object>| ObjectState { extras, shine: None, gradient: None, name: name.into(), rich: None, fill: None, stroke: None, shadow: None, text: String::new(), style: b.style.clone(), asset: None, size: None };
+        b.states = vec![st("Normal", vec![]), st("Visited", vec![tick])];
+        p.slides[0].layers[0].objects.push(b);
+        p.assets.insert("check".into(), Asset { name: "check".into(), mime: "image/png".into(), bytes: vec![1], file: None });
+        assert_eq!(p.referenced_assets().into_iter().collect::<Vec<_>>(), ["check"]);
+        assert_eq!(p.prune_unused_assets(), 0, "a picture used only inside a state is kept");
+        // It comes back the way it went in, with its place measured from the object's corner.
+        let json = serde_json::to_string(&p).unwrap();
+        let back: Project = serde_json::from_str(&json).unwrap();
+        let states = &back.slides[0].layers[0].objects[0].states;
+        assert!(states[0].extras.is_empty());
+        assert_eq!((states[1].extras.len(), states[1].extras[0].x, states[1].extras[0].y), (1, 5.0, 5.0));
+        // A state with none writes nothing, so files without them are unchanged; and older files load.
+        let plain = serde_json::to_string(&states[0]).unwrap();
+        assert!(!plain.contains("extras"), "{plain}");
+        let old: ObjectState = serde_json::from_str(&plain).unwrap();
+        assert!(old.extras.is_empty());
+    }
+
+    #[test]
     fn state_pictures_and_slider_thumbs_count_as_used_assets() {
         let mut p = Project::new("t");
         p.slides.push(Slide::new("s", "S", 100.0, 100.0));
         let mut pic = Object::new("p", "Pic", Kind::Image, 0.0, 0.0, 10.0, 10.0);
         pic.asset = Some("front".into());
-        let st = |asset: &str| ObjectState { shine: None, gradient: None, name: asset.into(), rich: None, fill: None, stroke: None, shadow: None, text: String::new(), style: pic.style.clone(), asset: Some(asset.into()), size: None };
+        let st = |asset: &str| ObjectState { extras: vec![], shine: None, gradient: None, name: asset.into(), rich: None, fill: None, stroke: None, shadow: None, text: String::new(), style: pic.style.clone(), asset: Some(asset.into()), size: None };
         pic.states = vec![st("front"), st("side")];
         let slider = Object::new("sl", "Slider", Kind::Slider(Slider { thumb: Some("knob".into()), ..Slider::new() }), 0.0, 20.0, 100.0, 20.0);
         p.slides[0].layers[0].objects.extend([pic, slider]);
@@ -2580,8 +2742,6 @@ mod tests {
         assert_eq!(p.prune_unused_assets(), 0, "a hotspot picture counts as used");
         assert!(p.check().iter().all(|i| !i.message.contains("hotspot")));
     }
-
-    use super::*;
 
     #[test]
     fn json_round_trip() {
@@ -2846,7 +3006,7 @@ mod alt_use_tests {
         assert_eq!(obj(Kind::Rect, "Next").alt_use(true, None), ButtonText);
         assert_eq!(obj(Kind::Text, "Next").alt_use(true, None), ButtonText);
         let mut states = obj(Kind::Rect, "Go");
-        states.states = vec![ObjectState { shine: None, gradient: None, name: "Hover".into(), rich: None, fill: None, stroke: None, shadow: None, text: String::new(), style: states.style.clone(), asset: None, size: None }];
+        states.states = vec![ObjectState { extras: vec![], shine: None, gradient: None, name: "Hover".into(), rich: None, fill: None, stroke: None, shadow: None, text: String::new(), style: states.style.clone(), asset: None, size: None }];
         assert_eq!(states.alt_use(false, None), ButtonText, "button states make it a button without a trigger");
         let mut check = obj(Kind::Text, "I agree");
         check.check = Some(Check::look(0, None));

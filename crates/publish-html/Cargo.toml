@@ -14,3 +14,6 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 brainbend-import-legacy = { path = "../import-legacy" }
+
+[lints]
+workspace = true

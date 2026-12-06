@@ -43,7 +43,7 @@ fn image_png(w: u32, h: u32) -> Vec<u8> {
     }
     fn adler(data: &[u8]) -> u32 { let (mut a, mut b) = (1u32, 0u32); for &x in data { a = (a + x as u32) % 65521; b = (b + a) % 65521; } (b << 16) | a }
     let mut raw = vec![];
-    for _ in 0..h { raw.push(0); for _ in 0..w { raw.extend([40, 90, 200]); } }
+    for _ in 0..h { raw.extend(std::iter::once(0).chain((0..w).flat_map(|_| [40, 90, 200]))); }
     // zlib with stored blocks
     let mut z = vec![0x78, 0x01];
     for (i, block) in raw.chunks(65535).enumerate() {
@@ -166,7 +166,7 @@ fn notes_too_long_for_their_place_continue_on_extra_pages_and_none_is_lost() {
     let p = long_notes_project(3);
     for (orientation, per_page) in [(HandoutOrientation::Portrait, 1u8), (HandoutOrientation::Portrait, 2), (HandoutOrientation::Portrait, 3), (HandoutOrientation::Landscape, 1), (HandoutOrientation::Landscape, 2), (HandoutOrientation::Landscape, 3)] {
         let o = HandoutOptions { orientation, per_page, slide_notes: true, alt_text: true, note_lines: true, ..Default::default() };
-        let plain = HandoutOptions { slide_notes: false, alt_text: false, note_lines: false, ..o.clone() };
+        let plain = HandoutOptions { slide_notes: false, alt_text: false, note_lines: false, ..o };
         let bytes = export(&p, &[0, 1, 2], &o, &BTreeMap::new()).unwrap();
         let base = pages(&export(&p, &[0, 1, 2], &plain, &BTreeMap::new()).unwrap());
         assert!(pages(&bytes) > base, "{orientation:?} {per_page}: the notes needed more pages");

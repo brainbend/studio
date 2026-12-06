@@ -815,7 +815,7 @@ fn convert_table(cx: &mut Cx, tbl: Node, xf: &Xfrm, tf: Tf, name: &str, out: &mu
             let mut fill = tc_pr.and_then(parse_fill).and_then(|f| f.flat(&cx.ch.cx()));
             let explicit_fill = tc_pr.and_then(parse_fill).is_some();
             if !explicit_fill && styled {
-                fill = Some(if header { cx.ch.color(&ColorSpec { base: Base::Scheme("accent1".into()), mods: vec![] }, None) } else { cx.ch.color(&accent(if banded && (ri - first_row as usize) % 2 == 0 { 40000.0 } else { 20000.0 }), None) });
+                fill = Some(if header { cx.ch.color(&ColorSpec { base: Base::Scheme("accent1".into()), mods: vec![] }, None) } else { cx.ch.color(&accent(if banded && (ri - first_row as usize).is_multiple_of(2) { 40000.0 } else { 20000.0 }), None) });
             }
             // Each side keeps its own line (none when the side is missing or has no fill).
             let mut sides: [Option<Stroke>; 4] = [None; 4];

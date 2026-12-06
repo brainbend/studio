@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use brainbend_doc::*;
 mod equations;
+mod panel;
 mod dock;
 mod view;
 mod editor_windows;
@@ -24,6 +25,8 @@ mod publish_dialog;
 mod word_export;
 mod controls;
 mod doc_tabs;
+mod web_tabs;
+mod palette;
 mod font_store;
 mod crop;
 mod outline;
@@ -41,15 +44,22 @@ mod update;
 mod video_support;
 mod video_export;
 mod mcp_tools;
+mod mcp_lesson;
 mod mcp_access;
 mod mcp_design;
 mod mcp_images;
+mod mcp_build;
 mod mcp_player;
 mod svg;
+mod svg_shapes;
+mod cdp;
+mod preview;
+mod look;
 mod mcp;
 mod assistant;
 mod terminal;
 mod lesson_view;
+mod list_view;
 
 /// The smallest window the layout is designed for: the ribbon, the slide list and the inspector all fit.
 const MIN_WINDOW: [f32; 2] = [1000.0, 640.0];
@@ -94,6 +104,7 @@ fn main() -> eframe::Result {
             font_store::start(&cc.egui_ctx);
             brainbend_spell::warm();
             install_theme(&cc.egui_ctx);
+            cc.egui_ctx.set_theme(font_store::theme_preference(&font_store::theme_choice()));
             let mut app = App::default();
             update::clean_up_after_update();
             app.recent_file = recent::list_path();
@@ -164,19 +175,31 @@ struct App {
     bottom_tab: usize,
     /// Dim the other objects while the States tab is open.
     state_dim: bool,
-    /// "Try it" in the States tab: press buttons on the canvas to see their states, view only.
-    try_mode: bool,
     /// The file the last video or audio was added from, so its still frame can be read from the file itself.
     last_media_path: Option<PathBuf>,
     /// The corner choice in the Button Styles gallery.
     button_corners: button_styles::Corners,
-    /// The layers showing while trying (ids), and the slide they were worked out for.
-    try_layers: Vec<String>,
-    try_slide: Option<usize>,
-    /// What presses left each tried object in (object id -> state name).
-    try_states: HashMap<String, String>,
-    /// What the last press in Try It did that Try It does not run (a jump to another slide, say), for the banner.
-    try_note: Option<String>,
+    /// Which browser Preview opens in (its name; empty for the default browser), and whether it opens as a window with only the page in it.
+    preview_browser: String,
+    preview_app_window: bool,
+    /// The size Preview starts in: a device's key (see `preview::DEVICES`), or empty for the whole window.
+    preview_device: String,
+    /// Whether a phone or tablet frame also acts like a touch device, in the Chrome family (see `cdp`).
+    preview_emulate: bool,
+    /// The look of the interface: "system" (follows the computer), "light" or "dark".
+    ui_theme: String,
+    /// The font the interface is drawn in (one of `font_store::UI_FONTS`).
+    ui_font: String,
+    /// The tools switched off in Studio Settings (by their setting key): out of the menus, command search and keys.
+    tools_hidden: Vec<String>,
+    /// The slides last shown in the browser preview (by id), what the project looked like then, and what has been seen of it since: while the
+    /// preview window is open, an edit that has settled is sent to it.
+    preview_ids: Vec<String>,
+    preview_fp: u64,
+    preview_seen: u64,
+    preview_stable_at: f64,
+    preview_checked: f64,
+    preview_busy: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The States tab's viewed state is on its object for the length of a frame.
     swap: Option<states_panel::Swap>,
     right_tab: usize,
@@ -222,9 +245,23 @@ struct App {
     video_run: Option<video_export::VideoRun>,
     /// Painting a slide for a picture (a video), not for the editor: no play marks or placeholder names on media.
     paint_clean: bool,
+    /// Wavy red underlines under misspelled words on the slide being edited (never in a preview, a thumbnail or the lesson).
+    spell_marks: bool,
     player_pane: usize,
     /// Open slide tabs (see `doc_tabs`), and which one is being edited (`None` = the Scene View).
     tabs: Vec<doc_tabs::SlideTab>,
+    /// A web lesson's tab strip (see `web_tabs`), the one showing, and what is chosen on the Overview.
+    web_tabs: Vec<web_tabs::WebTab>,
+    web_active: usize,
+    toc_pick: web_tabs::TocPick,
+    /// An SVG that can become shapes, waiting for the choice between shapes and a picture.
+    svg_choice: Option<svg_shapes::Pending>,
+    /// The command search box (⌘K), while it is open.
+    palette: Option<palette::State>,
+    /// The objects the author left off the insert bar, by name (the Insert menu and command search still have them).
+    insert_hidden: Vec<String>,
+    /// The buttons the author left off a web lesson's bar, by name.
+    lesson_hidden: Vec<String>,
     active_tab: Option<usize>,
     /// Open a project into the Scene View (the app turns this on; tests keep the slide view).
     open_to_scene_view: bool,
@@ -246,6 +283,10 @@ struct App {
     app_icon: Option<egui::TextureHandle>,
     /// Where the tabs are: groups in the side and bottom panels, and which are windows. Remembered per person.
     dock: dock::Layout,
+    /// The other kind of lesson's layout: a web lesson has its own panels (the Outline, no timeline), so it keeps its own arrangement.
+    /// `dock` is the one in use; `dock_web` says which kind it is, and they swap when the project changes kind.
+    dock_alt: dock::Layout,
+    dock_web: bool,
     /// The Scene View tabs, as their keys in the strip ("scene:0", ...). None until the strip is first drawn, which makes the first one.
     scene_tabs: Option<Vec<String>>,
     /// The Scene View tab that is showing, or that was showing last.
@@ -260,8 +301,17 @@ struct App {
     slide_rename: Option<usize>,
     /// Ids of further selected slides (besides the current one): ⌘-click toggles, ⇧-click selects a range.
     slide_multi: Vec<String>,
+    /// How the Outline of a web lesson and the Slide List of a media lesson show their items (Large, Icons or Text).
+    outline_list: list_view::ListMode,
+    slides_list: list_view::ListMode,
+    /// A branching scene in the Slide List: drawn as a flow (true) or as an outline (false).
+    slides_flow: bool,
     /// The last click was on a slide in the slide list, so the keys act on slides (the Scene View always counts).
     slides_focus: bool,
+    /// The States panel has the keyboard (a press landed in it): the keys are about its states, and `state_cmd` carries one to it.
+    states_focus: bool,
+    states_hit: bool,
+    state_cmd: Option<states_panel::Cmd>,
     /// Slide tabs that were popped out into windows of their own, and the one the panels act on (None: the main window's view).
     editor_windows: Vec<editor_windows::EditorWindow>,
     editor_window_next: u32,
@@ -388,6 +438,9 @@ enum Pending {
 
 /// Recovery copies live outside the project so they survive crashes: `~/.brainbend-studio/recovery.brainbend`.
 fn recovery_path() -> Option<PathBuf> {
+    // A test gets a file of its own (each test runs on a thread of its own), so tests never write over each other, nor over the real
+    // recovery copy of a Studio that is open on the same computer.
+    if cfg!(test) { return Some(std::env::temp_dir().join(format!("brainbend-test-recovery-{}-{:?}", std::process::id(), std::thread::current().id())).join("recovery.brainbend")); }
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".brainbend-studio").join("recovery.brainbend"))
 }
@@ -532,10 +585,10 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, try_mode: false, last_media_path: None, button_corners: Default::default(), try_layers: vec![], try_slide: None, try_states: HashMap::new(), try_note: None, swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(), bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], slides_focus: false, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_emulate: prefs::get_bool("preview_emulate").unwrap_or(true), ui_theme: font_store::theme_choice(), ui_font: font_store::ui_font_choice(), tools_hidden: prefs::get_str("tools_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
             #[cfg(target_os = "macos")]
             native_menu: None,
-            stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false,
+            stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
             last_autosave: std::time::Instant::now(), recovery_offer: false, pending_delete: None, master_stash: None, layout_rename: None, layout_tab: false,
         }
     }
@@ -792,11 +845,14 @@ struct SideWants {
 
 /// The layout of the panels from the settings, with every tab the layout has not heard of put where it starts: a tool that was docked
 /// docks at the right, anything else is a window.
-fn load_dock() -> dock::Layout {
-    let mut l = prefs::get_str("dock_layout").and_then(|s| dock::Layout::from_json(&s)).unwrap_or_default();
+/// Where the layout of a kind of lesson is kept: the media lessons' keeps the name it always had.
+fn dock_key(web: bool) -> &'static str { if web { "dock_layout_web" } else { "dock_layout" } }
+
+fn load_dock(web: bool) -> dock::Layout {
+    let mut l = prefs::get_str(dock_key(web)).and_then(|s| dock::Layout::from_json(&s)).unwrap_or_default();
     let mut start = HashMap::new();
     for t in TOOLS { if prefs::get_bool(t.key()).unwrap_or(false) { start.insert(TOOL_TAB + t.index(), dock::Edge::Right); } }
-    for g in PANEL_IDS { start.insert(g, if g == P_SLIDES { dock::Edge::Left } else if g >= P_TIMELINE { dock::Edge::Bottom } else { dock::Edge::Right }); }
+    for g in PANEL_IDS { start.insert(g, if g == P_SLIDES || g == P_PROJECT { dock::Edge::Left } else if g >= P_TIMELINE { dock::Edge::Bottom } else { dock::Edge::Right }); }
     start.insert(dock::LAYERS, dock::Edge::Right);
     let all: Vec<usize> = PANEL_IDS.iter().copied().chain([dock::LAYERS]).chain(TOOLS.iter().map(|t| TOOL_TAB + t.index())).collect();
     l.include(&all, &start);
@@ -813,7 +869,8 @@ const P_TIMELINE: usize = 20;
 const P_NOTES: usize = 21;
 const P_STATES: usize = 22;
 const P_SLIDES: usize = dock::SLIDES;
-const PANEL_IDS: [usize; 7] = [0, 1, 2, P_TIMELINE, P_NOTES, P_STATES, P_SLIDES];
+const P_PROJECT: usize = dock::PROJECT;
+const PANEL_IDS: [usize; 8] = [0, 1, 2, P_TIMELINE, P_NOTES, P_STATES, P_SLIDES, P_PROJECT];
 
 /// Where a tab is: in the side panel, in the bottom panel, or in a window of its own outside the app.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -826,8 +883,10 @@ impl Area {
 
 impl Tool {
     fn title(self) -> &'static str {
-        match self { Tool::Variables => "Variables", Tool::FocusOrder => "Focus Order", Tool::Spelling => "Spelling", Tool::Find => "Find and Replace", Tool::Check => "Project check", Tool::Colors => "Brand Colors" }
+        match self { Tool::Variables => "Variables", Tool::FocusOrder => "Focus Order", Tool::Spelling => "Spelling", Tool::Find => "Find and Replace", Tool::Check => "Project Check", Tool::Colors => "Brand Colors" }
     }
+    /// Whether Studio Settings has a switch for the tool. (Find and Replace stays: Edit > Find and its key are everyday commands.)
+    fn can_hide(self) -> bool { self != Tool::Find }
     fn index(self) -> usize { TOOLS.iter().position(|t| *t == self).unwrap_or(0) }
     /// The setting that remembers where the tool was left.
     fn key(self) -> &'static str {
@@ -835,7 +894,7 @@ impl Tool {
     }
     /// How big the tool's floating window starts.
     fn size(self) -> [f32; 2] {
-        match self { Tool::Variables => [420.0, 360.0], Tool::FocusOrder => [340.0, 360.0], Tool::Spelling => [460.0, 440.0], Tool::Find => [420.0, 320.0], Tool::Check => [520.0, 440.0], Tool::Colors => [360.0, 300.0] }
+        match self { Tool::Variables => [420.0, 360.0], Tool::FocusOrder => [340.0, 360.0], Tool::Spelling => [460.0, 440.0], Tool::Find => [420.0, 320.0], Tool::Check => [520.0, 440.0], Tool::Colors => [360.0, 520.0] }
     }
 }
 
@@ -925,8 +984,8 @@ fn spot_at(ctx: &egui::Context, pos: egui::Pos2) -> Option<(dock::Spot, egui::Re
         // Like the top strip, the bottom one runs along the slide area, not the whole window.
         let canvas: Option<egui::Rect> = ctx.data(|d| d.get_temp(egui::Id::new("canvas-rect")));
         let bottom = canvas.map(|c| egui::Rect::from_min_max(egui::pos2(c.left(), c.bottom() - EDGE_STRIP), c.max)).unwrap_or_else(|| egui::Rect::from_min_max(egui::pos2(root.left(), root.bottom() - EDGE_STRIP), root.max));
-        if right.contains(pos) && over.map_or(true, |g| g.edge == Edge::Right) { return Some((Spot::EdgeEnd(Edge::Right), right)); }
-        if bottom.contains(pos) && over.map_or(true, |g| g.edge == Edge::Bottom) { return Some((Spot::EdgeEnd(Edge::Bottom), bottom)); }
+        if right.contains(pos) && over.is_none_or(|g| g.edge == Edge::Right) { return Some((Spot::EdgeEnd(Edge::Right), right)); }
+        if bottom.contains(pos) && over.is_none_or(|g| g.edge == Edge::Bottom) { return Some((Spot::EdgeEnd(Edge::Bottom), bottom)); }
     }
     // The left and top edges of the slide area: a new column on its left, a new row above it.
     if let Some(canvas) = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("canvas-rect"))) {
@@ -1012,31 +1071,90 @@ fn dock_drag_overlay(ctx: &egui::Context) {
 }
 
 impl App {
+    /// Whether the tool has been switched off in Studio Settings.
+    fn tool_hidden(&self, t: Tool) -> bool { t.can_hide() && self.tools_hidden.iter().any(|k| k == t.key()) }
+
     fn is_tool_id(g: usize) -> bool { (TOOL_TAB..TOOL_TAB + TOOLS.len()).contains(&g) }
 
     fn tool_of(g: usize) -> Option<Tool> { if Self::is_tool_id(g) { TOOLS.get(g - TOOL_TAB).copied() } else { None } }
 
     /// Whether a panel (not a tool) is switched on in Studio Settings.
     fn panel_shown(&self, g: usize) -> bool {
-        match g { 0 => self.panels.properties, 1 => self.panels.triggers, 2 => self.panels.ai, P_TIMELINE => self.panels.timeline, P_NOTES => self.panels.notes, P_STATES => self.panels.states, dock::LAYERS => self.panels.layers, P_SLIDES => self.panels.slides, _ => false }
+        match g { 0 => self.panels.properties, 1 => self.panels.triggers, 2 => self.panels.ai, P_TIMELINE => self.panels.timeline, P_NOTES => self.panels.notes, P_STATES => self.panels.states, dock::LAYERS => self.panels.layers, P_SLIDES => self.panels.slides, P_PROJECT => self.panels.project, _ => false }
     }
 
     fn panel_title(g: usize) -> &'static str {
-        match g { 0 => "Properties", 1 => "Triggers", 2 => "AI", P_TIMELINE => "Timeline", P_NOTES => "Slide Notes", dock::LAYERS => "Slide Layers", P_SLIDES => "Slide List", _ => "States" }
+        match g { 0 => "Properties", 1 => "Triggers", 2 => "AI", P_TIMELINE => "Timeline", P_NOTES => "Slide Notes", dock::LAYERS => "Slide Layers", P_SLIDES => "Slide List", P_PROJECT => "Project Settings", _ => "States" }
     }
 
     /// Whether a tab shows where it is: a panel that is on in Studio Settings (Slide Layers is not part of the Layout Builder), or a
     /// tool that is open and can dock here.
     fn tab_visible(&self, g: usize) -> bool {
+        if g == P_PROJECT { return self.project_view() && self.panel_shown(g); }
         match Self::tool_of(g) {
             Some(t) => self.tool_open(t) && self.can_dock_here(),
-            None => self.panel_shown(g) && !(g == dock::LAYERS && self.in_master_view()),
+            // A web lesson has the Outline (in the Slide List's place), Properties and AI; the rest belong to slides. The Overview has the
+            // Outline, Project settings and AI, and Properties for a chosen card.
+            None if self.is_web_lesson() && self.toc_showing() => g == 2 && self.panel_shown(g),
+            None if self.is_web_lesson() => (g == 0 || g == 2 || g == P_SLIDES) && self.panel_shown(g),
+            // The Scene View has the Project settings and AI, and nothing about a slide.
+            None => (!self.scene_view || g == 2) && self.panel_shown(g) && !(g == dock::LAYERS && self.in_master_view()),
         }
+    }
+
+    /// Whether what shows is the whole project and not a slide or a section: the Scene View, or the Overview.
+    fn project_view(&self) -> bool {
+        if self.is_web_lesson() { self.toc_showing() } else { self.scene_view && !self.in_master_view() && self.pano.edit.is_none() }
     }
 
     /// Where a tab is: in the side panel, the bottom panel or a window of its own.
     fn area_of(&self, g: usize) -> Area {
         Area::of(self.dock.edge_of(g))
+    }
+
+    /// Tools > Update Old Icons: icons from before icons had outline and fill colors and a weight of their own become live ones
+    /// that look the same, so the Properties panel can change them like any other icon. One undo step.
+    fn update_old_icons(&mut self) {
+        let Some(p) = self.project.as_ref() else { return };
+        let count = |p: &Project| -> usize {
+            p.slides.iter().flat_map(|s| s.layers.iter()).flat_map(|l| l.objects.iter())
+                .chain(p.master.objects.iter()).chain(p.layouts.iter().flat_map(|l| l.objects.iter()))
+                .filter(|o| icons::is_old_icon(o)).count()
+        };
+        if count(p) == 0 { self.status = "No old icons: every icon here already has its own colors and weight".into(); return; }
+        self.snapshot();
+        let Some(p) = self.project.as_mut() else { return };
+        let mut each = |o: &mut Object| { icons::make_old_icon_live(o); };
+        for s in p.slides.iter_mut() { for l in s.layers.iter_mut() { l.objects.iter_mut().for_each(&mut each); } }
+        p.master.objects.iter_mut().for_each(&mut each);
+        for l in p.layouts.iter_mut() { l.objects.iter_mut().for_each(&mut each); }
+        let left = count(p);
+        self.status = if left == 0 { "Updated the old icons: they look the same and now take an outline color, a fill and a weight".into() }
+            else { format!("Updated the old icons that could be; {left} are not from the icon library and stay as they are") };
+    }
+
+    /// An icon keeps the weight of its lines whatever its size (see `IconSrc`): any whose size or weight changed gets its path drawn again.
+    fn refresh_icons(&mut self) {
+        let Some(p) = self.project.as_mut() else { return };
+        for s in p.slides.iter_mut() { for l in s.layers.iter_mut() { for o in l.objects.iter_mut() { if o.icon_src.is_some() { icons::refresh(o); } } } }
+    }
+
+    /// Remember the layout of the kind of lesson that is open.
+    fn save_dock(&self) { crate::prefs::set_str(dock_key(self.dock_web), &self.dock.to_json()); }
+
+    /// Use the layout of this kind of lesson: when a web lesson opens after a media lesson, or the other way round, the two layouts swap places.
+    fn use_dock_for(&mut self, web: bool) {
+        if self.dock_web == web { return; }
+        std::mem::swap(&mut self.dock, &mut self.dock_alt);
+        self.dock_web = web;
+        // The tab showing in a group that is not in this layout means nothing here.
+        self.right_tab = 0;
+        self.bottom_tab = P_TIMELINE;
+        for t in TOOLS {
+            let docked = self.dock.edge_of(TOOL_TAB + t.index()).is_some();
+            if docked && !self.docked.contains(&t) { self.docked.push(t); }
+            if !docked { self.docked.retain(|x| *x != t); }
+        }
     }
 
     /// Remember the layout, and keep the list of docked tools (the setting that says a tool opens docked) in step with it.
@@ -1047,7 +1165,7 @@ impl App {
             if !docked { self.docked.retain(|x| *x != t); }
             crate::prefs::set_bool(t.key(), docked);
         }
-        crate::prefs::set_str("dock_layout", &self.dock.to_json());
+        self.save_dock();
         self.sync_current_out();
     }
 
@@ -1059,6 +1177,7 @@ impl App {
     }
 
     /// Back to the layout the app starts with: the tabs where they began, and the tools in windows.
+    #[cfg(test)]
     fn reset_layout(&mut self) { self.apply_preset(dock::Preset::Standard); }
 
     /// Lay the panels out the way a preset says, with every tool a window again.
@@ -1115,8 +1234,10 @@ impl App {
         self.dock.lanes(edge).iter().flat_map(|l| l.groups.iter()).flat_map(|g| g.tabs.iter().copied()).filter(|g| self.tab_visible(*g)).collect()
     }
 
+    #[cfg(test)]
     fn side_tab_ids(&self) -> Vec<usize> { self.tabs_in(Area::Side) }
 
+    #[cfg(test)]
     fn bottom_tab_ids(&self) -> Vec<usize> { self.tabs_in(Area::Bottom) }
 
     /// The names on the tabs, with the number of triggers on the one for Triggers and a dot on AI while a tool is connected.
@@ -1125,6 +1246,7 @@ impl App {
             1 => { let n = self.trigger_count(slide_idx); if n > 0 { format!("Triggers ({n})") } else { "Triggers".to_string() } }
             2 => if self.mcp.running() { "AI •".to_string() } else { "AI".to_string() },
             // In the Layout Builder the slide list's place holds the layouts.
+            P_SLIDES if self.is_web_lesson() => "Outline".to_string(),
             P_SLIDES if self.in_master_view() => "Layouts".to_string(),
             _ => match Self::tool_of(g) { Some(t) => t.title().to_string(), None => Self::panel_title(g).to_string() },
         })).collect()
@@ -1158,21 +1280,59 @@ impl App {
         let cur_scene = self.current_scene();
         let mut goto_scene: Option<usize> = None;
         let mut new_scene = false;
-        {
+        // What the scene's "..." menu asked for: 0 rename, 1 move earlier, 2 move later, 3 delete.
+        let mut scene_act: Option<u8> = None;
+        let n_scenes = self.project.as_ref().unwrap().scenes.len();
+        ui.horizontal(|ui| {
+            // A scene being renamed is a text box in the picker's place; otherwise the picker, and the menu of what can be done to the chosen scene.
+            if self.scene_rename == Some(cur_scene) {
+                let mut name = self.project.as_ref().unwrap().scenes[cur_scene].name.clone();
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(ui.available_width() - 4.0));
+                if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
+                if r.changed() && !name.trim().is_empty() { self.project.as_mut().unwrap().scenes[cur_scene].name = name; self.dirty = true; }
+                if r.lost_focus() { self.scene_rename = None; }
+                return;
+            }
             let proj = self.project.as_ref().unwrap();
             let names: Vec<String> = proj.scenes.iter().map(|c| match c.bank { Some(b) => format!("{} (bank: {})", c.name, if b.draw == 0 { "all".to_string() } else { format!("draw {}", b.draw) }), None => c.name.clone() }).collect();
-            combo("scene-picker").width(ui.available_width() - 8.0).selected_text(names.get(cur_scene).cloned().unwrap_or_default()).show_ui(ui, |ui| {
+            combo("scene-picker").width(ui.available_width() - 44.0).selected_text(names.get(cur_scene).cloned().unwrap_or_default()).show_ui(ui, |ui| {
                 for (si, n) in names.iter().enumerate() {
                     if ui.selectable_label(si == cur_scene, n).clicked() { goto_scene = Some(si); }
                 }
                 ui.separator();
-                if ui.button("+ New scene").clicked() { new_scene = true; ui.close(); }
-            });
+                if ui.button("+ New Scene").clicked() { new_scene = true; ui.close(); }
+            }).response.on_hover_text("Choose a scene");
+            ui.menu_button(crate::ribbon::icon_text(crate::ribbon::GEAR, 15.0), |ui| {
+                if ui.add(egui::Button::new("Rename Scene")).clicked() { scene_act = Some(0); ui.close(); }
+                if ui.add_enabled(cur_scene > 0, egui::Button::new("Move Earlier")).clicked() { scene_act = Some(1); ui.close(); }
+                if ui.add_enabled(cur_scene + 1 < n_scenes, egui::Button::new("Move Later")).clicked() { scene_act = Some(2); ui.close(); }
+                ui.separator();
+                if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete Scene")).on_hover_text("Deletes the scene and its slides").clicked() { scene_act = Some(3); ui.close(); }
+            }).response.on_hover_text("Scene Options: rename, move or delete this scene");
+        });
+        match scene_act {
+            Some(0) => { self.snapshot(); self.scene_rename = Some(cur_scene); }
+            Some(1) => self.move_scene(cur_scene, false),
+            Some(2) => self.move_scene(cur_scene, true),
+            Some(3) => self.delete_scene(cur_scene),
+            _ => {}
         }
         if let Some(si) = goto_scene {
             if let Some(&i) = self.project.as_ref().unwrap().scene_slides(si).first() { self.open_slide(i); }
         }
         if new_scene { self.add_scene(); self.scene_view = false; }
+        ui.add_space(4.0);
+        let branching = self.scene_branches(cur_scene);
+        let mut flow = self.slides_flow;
+        list_view::mode_bar_with(ui, &mut self.slides_list, "slides", &mut |ui| {
+            if !branching { return; }
+            ui.add_space(6.0);
+            for (on, label, tip) in [(false, "Outline", "Each slide under the slide that jumps to it"), (true, "Flow", "The branches drawn with arrows between the slides")] {
+                let r = ui.add(egui::Button::new(label).selected(flow == on).min_size(egui::vec2(0.0, 24.0))).on_hover_text(tip);
+                if r.clicked() { flow = on; }
+            }
+        });
+        if flow != self.slides_flow { self.slides_flow = flow; if !cfg!(test) { prefs::set_bool("slides_flow", flow); } }
         ui.add_space(4.0);
         let mut clicked: Option<usize> = None;
         let fit_w = ui.available_width() - 6.0;
@@ -1180,8 +1340,10 @@ impl App {
         // Right-clicking between the slides adds one (or a scene); the thumbnails above this take their own clicks.
         let list_bg = ui.interact(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), list_h)), egui::Id::new("slides-bg"), egui::Sense::click());
         list_bg.context_menu(|ui| self.new_slide_items(ui, Some(cur_scene)));
+        let mode = self.slides_list;
         egui::ScrollArea::both().id_salt("slides").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
-            let (sel, opn) = self.scene_flow(ui, ctx, cur_scene, 64.0, Some(fit_w));
+            // A branching scene is a flow or an outline as chosen (the three modes only change the size of a slide); a sequential scene is a flow in Large and a list in Icons and Text.
+            let (sel, opn) = if self.slides_as_flow(cur_scene) { self.scene_flow(ui, ctx, cur_scene, 64.0, Some(fit_w), mode) } else { self.scene_rows(ui, ctx, cur_scene, mode) };
             clicked = sel.or(opn);
         });
         if let Some(i) = clicked {
@@ -1192,13 +1354,15 @@ impl App {
             ui.weak(format!("{} slides selected", self.slide_multi.len() + 1));
         }
         ui.horizontal(|ui| {
-            ui.menu_button("+ Add slide", |ui| self.new_slide_items(ui, None));
+            ui.menu_button("+ Add Slide", |ui| self.new_slide_items(ui, None));
             ui.menu_button("Slide", |ui| {
                 if ui.button("Duplicate").clicked() { self.duplicate_slides(); ui.close(); }
-                if ui.button("Move up").clicked() { self.move_slides(false); ui.close(); }
-                if ui.button("Move down").clicked() { self.move_slides(true); ui.close(); }
-                ui.separator();
-                ui.menu_button("Move to scene", |ui| {
+                if self.move_slides_offered() {
+                    if ui.button("Move Up").clicked() { self.move_slides(false); ui.close(); }
+                    if ui.button("Move Down").clicked() { self.move_slides(true); ui.close(); }
+                    ui.separator();
+                }
+                ui.menu_button("Move to Scene", |ui| {
                     let names: Vec<String> = self.project.as_ref().unwrap().scenes.iter().map(|c| c.name.clone()).collect();
                     let here = self.current_scene();
                     for (si, n) in names.iter().enumerate() {
@@ -1206,13 +1370,17 @@ impl App {
                     }
                 });
                 ui.separator();
-                if ui.button(if self.slide_multi.is_empty() { "Delete" } else { "Delete selected slides" }).clicked() { self.pending_delete = Some(self.slide_selection()); ui.close(); }
+                if ui.button(if self.slide_multi.is_empty() { "Delete" } else { "Delete Selected Slides" }).clicked() { self.pending_delete = Some(self.slide_selection()); ui.close(); }
             });
         });
     }
 
     /// What a tab shows: its panel's body, or its tool.
     fn panel_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, slide_idx: usize, g: usize, wants: &mut SideWants) {
+        if self.is_web_lesson() {
+            match g { 0 => self.lesson_properties(ui, ctx), 2 => self.ai_panel(ui), P_SLIDES => self.lesson_outline(ui, ctx), P_PROJECT => { egui::ScrollArea::vertical().id_salt("project-scroll").auto_shrink([false, false]).show(ui, |ui| self.project_settings_body(ui, ctx)); } _ => if let Some(t) = Self::tool_of(g) { self.show_tool(ctx, t, ui); } }
+            return;
+        }
         match g {
             0 => self.properties_body(ui, ctx, slide_idx, wants),
             1 => self.triggers_panel(ui, ctx, slide_idx),
@@ -1223,6 +1391,7 @@ impl App {
             P_NOTES => self.notes_panel(ui, slide_idx),
             dock::LAYERS => self.layers_panel(ui, ctx, slide_idx, true),
             P_SLIDES => self.slides_body(ui, ctx),
+            P_PROJECT => { egui::ScrollArea::vertical().id_salt("project-scroll").auto_shrink([false, false]).show(ui, |ui| self.project_settings_body(ui, ctx)); }
             _ => if let Some(t) = Self::tool_of(g) { self.show_tool(ctx, t, ui); },
         }
     }
@@ -1238,7 +1407,7 @@ impl App {
         match t {
             Tool::Variables => self.variables_open = false,
             Tool::FocusOrder => self.focus_open = false,
-            Tool::Spelling => self.spell = None,
+            Tool::Spelling => {}
             Tool::Find => self.find = None,
             Tool::Check => self.check_results = None,
             Tool::Colors => self.theme_colors_open = false,
@@ -1249,7 +1418,7 @@ impl App {
         match t {
             Tool::Variables => self.variables_open,
             Tool::FocusOrder => self.focus_open,
-            Tool::Spelling => self.spell.is_some(),
+            Tool::Spelling => false,
             Tool::Find => self.find.is_some(),
             Tool::Check => self.check_results.is_some(),
             Tool::Colors => self.theme_colors_open,
@@ -1259,14 +1428,16 @@ impl App {
     /// Whether a tool shows as a tab of the side panel: where it was left, except in the 360° editor, whose panel is its own.
     fn tool_docked(&self, t: Tool) -> bool {
         let area = self.area_of(TOOL_TAB + t.index());
-        // The Scene View has only the side panel, so a tool docked anywhere else shows as a window there.
-        area != Area::Window && self.can_dock_here() && (!self.scene_view || area == Area::Side)
+        area != Area::Window && self.can_dock_here()
     }
 
     /// Docking needs the side panel: the 360° editor and a web lesson have their own.
-    fn can_dock_here(&self) -> bool { self.pano.edit.is_none() && !self.project.as_ref().is_some_and(|p| p.is_web()) }
+    fn can_dock_here(&self) -> bool { self.pano.edit.is_none() }
+
+    fn is_web_lesson(&self) -> bool { self.project.as_ref().is_some_and(|p| p.is_web()) }
 
     /// The tools that are open and docked in the side panel, in the order they were docked.
+    #[cfg(test)]
     fn docked_open(&self) -> Vec<Tool> { self.docked.iter().copied().filter(|t| self.tool_open(*t) && self.can_dock_here() && self.area_of(TOOL_TAB + t.index()) == Area::Side).collect() }
 
     fn show_tool(&mut self, ctx: &egui::Context, t: Tool, ui: &mut egui::Ui) {
@@ -1274,7 +1445,7 @@ impl App {
         match t {
             Tool::Variables => self.variables_window(ctx, ui),
             Tool::FocusOrder => self.focus_order_window(ui),
-            Tool::Spelling => self.spelling_tool(ui),
+            Tool::Spelling => {}
             Tool::Find => self.find_tool(ui),
             Tool::Check => self.check_tool(ui),
             Tool::Colors => self.theme_colors_window(ctx, ui),
@@ -1358,9 +1529,9 @@ impl App {
     /// The panels that are windows of their own, each with a tab strip at the top to drag it onto a panel.
     fn panel_windows(&mut self, ctx: &egui::Context, slide_idx: usize, wants: &mut SideWants) {
         if self.file_view || self.project.is_none() { return; }
-        let editable = !self.try_mode;
+        let editable = true;
         for g in self.tabs_in(Area::Window) {
-            let title = Self::panel_title(g);
+            let title = if g == P_SLIDES && self.is_web_lesson() { "Outline" } else { Self::panel_title(g) };
             let size = if g >= P_TIMELINE && g != dock::LAYERS { [760.0, 300.0] } else { [380.0, 640.0] };
             let mut open = true;
             let mut closed_here = false;
@@ -1468,7 +1639,7 @@ impl App {
             out
         };
         let lane_rects = split(full, &plan.iter().map(|l| l.1).collect::<Vec<_>>(), across, if across { 220.0 } else { 120.0 });
-        let editable = !self.try_mode;
+        let editable = true;
         let line = ui.visuals().widgets.noninteractive.bg_stroke.color;
         let mut resizes: Vec<(bool, u32, u32, f32)> = vec![]; // (lane?, first id, second id, share to move from the second to the first)
         let mut rects_out: Vec<GroupRect> = vec![];
@@ -1486,7 +1657,7 @@ impl App {
                         let salt = format!("g{gid}");
                         let mut cur = *current;
                         if let Some((f, t)) = doc_tabs::panel_tabs_movable(ui, &labels, &mut cur, &salt) { self.move_in_group(*gid, f, t); }
-                        if cur != *current { self.dock.group_mut(*gid).map(|g| g.current = cur); self.sync_current_out_to(cur); crate::prefs::set_str("dock_layout", &self.dock.to_json()); }
+                        if cur != *current { if let Some(g) = self.dock.group_mut(*gid) { g.current = cur; } self.sync_current_out_to(cur); self.save_dock(); }
                         // The buttons on the tab, and the tab let go somewhere else.
                         if let Some(g) = ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(("tab-closed", salt.as_str())))) { self.close_panel_tab(g); }
                         if let Some(k) = ctx.data_mut(|d| d.remove_temp::<usize>(egui::Id::new(("tab-tear", salt.as_str())))) { if let Some(&(g, _)) = labels.get(k) { self.begin_tear(ctx, g); } }
@@ -1547,7 +1718,7 @@ impl App {
                     }
                 }
             }
-            crate::prefs::set_str("dock_layout", &self.dock.to_json());
+            self.save_dock();
         }
     }
 
@@ -1578,17 +1749,9 @@ impl App {
                 ui.add_space(2.0);
                 let layer_idx = self.view.layer;
                 // With no object chosen, the panel is about the layer picked in the list below, or the slide when that is the base layer.
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(if layer_idx > 0 { "LAYER" } else { "SLIDE" }).strong().size(12.5).color(egui::Color32::from_rgb(70, 150, 230)));
-                    if let Some(n) = self.active_window_note() { ui.add(egui::Label::new(egui::RichText::new(format!("· {n}")).weak().size(12.0)).truncate()); }
-                    if layer_idx > 0 {
-                        let name = self.project.as_ref().and_then(|p| p.slide_get(slide_idx)).and_then(|s| s.layers.get(layer_idx)).map(|l| l.name.clone()).unwrap_or_default();
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.add(egui::Label::new(egui::RichText::new(name).weak()).truncate()); });
-                    } else {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ribbon::format_panel::expand_buttons(ui));
-                    }
-                });
-                ui.add_space(2.0);
+                let layer_name = if layer_idx > 0 { self.project.as_ref().and_then(|p| p.slide_get(slide_idx)).and_then(|s| s.layers.get(layer_idx)).map(|l| l.name.clone()) } else { None };
+                let note = match (self.active_window_note(), layer_name) { (Some(n), Some(l)) => Some(format!("{l} · {n}")), (Some(n), None) => Some(n), (None, Some(l)) => Some(l), (None, None) => None };
+                panel::heading_with(ui, if layer_idx > 0 { "Layer" } else { "Slide" }, note.as_deref(), |_| {});
                 let mut ctr = self.id_counter;
                 let t0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
                 let mut gen = || { ctr += 1; format!("ch-{t0:x}-{ctr}") };
@@ -1600,39 +1763,15 @@ impl App {
                 let mut want_asset: Option<AssetWant> = None;
                 let mut want_bg_picture = false;
                 let number_vars: Vec<(String, String)> = proj.variables.iter().filter(|v| !v.built_in && matches!(v.initial, Value::Num(_))).map(|v| (v.id.clone(), v.name.clone())).collect();
-                let mut delete_layer = None;
+                let delete_layer = None;
                 let mut show_master_set: Option<(String, bool)> = None;
                 // The slide's own bars, the layer's and an object's are separate lists: each remembers which bar of it is open.
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), if layer_idx > 0 { 2u8 } else { 1u8 }));
                 if layer_idx == 0 {
                 // A question or results slide opens on what makes it that; any other slide opens on its settings.
                 let plain_slide = matches!(proj.slide(slide_idx).kind, SlideKind::Normal);
-                ribbon::format_panel::section(ui, "slide-settings", "Settings", plain_slide, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Name");
-                    changed |= ui.text_edit_singleline(&mut proj.slide_mut(slide_idx).name).changed();
-                });
-                // The master's and layout's shapes only exist for a slide that uses a layout.
-                if let (true, Some(id)) = (in_layout, proj.slide(slide_idx).layout.clone()) {
-                    // In the Layout Builder the slide is a layout: its switch decides whether the master's shapes show behind it.
-                    if let Some(l) = proj.layouts.iter().find(|l| l.id == id) {
-                        let mut on = l.show_master;
-                        if ui.checkbox(&mut on, "Show master shapes").on_hover_text("Draw the master's shapes behind this layout").changed() { show_master_set = Some((id, on)); }
-                    }
-                } else if in_layout {
-                    ui.label(egui::RichText::new("Shapes and background here appear on every layout").weak().size(12.0));
-                } else if proj.slide(slide_idx).layout.is_some() {
-                    changed |= ui.checkbox(&mut proj.slide_mut(slide_idx).hide_backdrop, "Hide Background Graphics").on_hover_text("Do not draw the master's and layout's shapes on this slide").changed();
-                }
-                });
+                // A question or results slide puts what makes it that first.
                 let (slide_w, slide_h) = (proj.slide(slide_idx).width, proj.slide(slide_idx).height);
-                // The slide's (or layout's) background, in the Layout Builder too.
-                let picture_name = match &proj.slide(slide_idx).background { Some(Background::Image { asset }) => proj.assets.get(asset).map(|a| a.name.clone()), _ => None };
-                ribbon::format_panel::section(ui, "slide-background", "Background", false, |ui| {
-                    let theme = proj.theme.clone();
-                    let inherits = if in_layout { proj.slide(slide_idx).layout.is_some() } else { slide_idx > 0 };
-                    changed |= ribbon::background_controls(ui, &mut proj.slide_mut(slide_idx).background, &theme, (slide_w, slide_h), inherits, picture_name, &mut want_bg_picture);
-                });
                 match &mut proj.slide_mut(slide_idx).kind {
                     SlideKind::Question(q) => {
                         ribbon::format_panel::section(ui, "question", "Question", true, |ui| {
@@ -1649,34 +1788,69 @@ impl App {
                     }
                     SlideKind::Normal => {}
                 }
+                // The slide's name is written in the Slide List, not here; this group is only for what the slide shows from the master and layout.
+                if in_layout || proj.slide(slide_idx).layout.is_some() { ribbon::format_panel::section(ui, "slide-settings", "Settings", plain_slide, |ui| {
+                // The master's and layout's shapes only exist for a slide that uses a layout.
+                if let (true, Some(id)) = (in_layout, proj.slide(slide_idx).layout.clone()) {
+                    // In the Layout Builder the slide is a layout: its switch decides whether the master's shapes show behind it.
+                    if let Some(l) = proj.layouts.iter().find(|l| l.id == id) {
+                        let mut on = l.show_master;
+                        if crate::panel::toggle(ui, &mut on, "Show Master Shapes", "Draw the master's shapes behind this layout") { show_master_set = Some((id, on)); }
+                    }
+                } else if in_layout {
+                    ui.label(egui::RichText::new("Shapes and background here appear on every layout").weak().size(12.0));
+                } else if proj.slide(slide_idx).layout.is_some() {
+                    changed |= crate::panel::toggle(ui, &mut proj.slide_mut(slide_idx).hide_backdrop, "Hide Background Graphics", "Do not draw the master's and layout's shapes on this slide");
+                }
+                }); }
+                // The slide's (or layout's) background, in the Layout Builder too.
+                let picture_name = match &proj.slide(slide_idx).background { Some(Background::Image { asset }) => proj.assets.get(asset).map(|a| a.name.clone()), _ => None };
+                ribbon::format_panel::section(ui, "slide-background", "Background", false, |ui| {
+                    let theme = proj.theme.clone();
+                    let inherits = if in_layout { proj.slide(slide_idx).layout.is_some() } else { slide_idx > 0 };
+                    changed |= ribbon::background_controls(ui, &mut proj.slide_mut(slide_idx).background, &theme, (slide_w, slide_h), inherits, picture_name, &mut want_bg_picture);
+                });
                 ribbon::format_panel::section(ui, "timeline", "Timeline", false, |ui| {
                     let last = proj.slide(slide_idx).layers.len() - 1;
                     let li = layer_idx.min(last);
-                    ui.horizontal(|ui| {
+                    {
                         let layer = &mut proj.slide_mut(slide_idx).layers[li];
                         let mut timed = layer.duration_ms.is_some();
-                        if ui.checkbox(&mut timed, if li == 0 { "Slide length" } else { "Layer length" }).on_hover_text("Length of the timeline; timed objects follow it").changed() {
+                        if crate::panel::toggle(ui, &mut timed, if li == 0 { "Slide Length" } else { "Layer Length" }, "Length of the timeline; timed objects follow it") {
                             layer.duration_ms = if timed { Some(5000) } else { None };
                             changed = true;
                         }
                         if let Some(d) = layer.duration_ms.as_mut() {
-                            changed |= ui.add(egui::DragValue::new(d).range(250..=3_600_000).speed(50.0).suffix(" ms")).changed();
+                            changed |= panel::number(ui, "Length", "", d, 250..=3_600_000, " ms");
                         }
-                    });
+                    }
                     if li == 0 {
-                        changed |= ui.checkbox(&mut proj.slide_mut(slide_idx).auto_advance, "Go to the next slide when it ends").changed();
+                        changed |= crate::panel::toggle(ui, &mut proj.slide_mut(slide_idx).auto_advance, "Go to the Next Slide When It Ends", "");
                     }
                 });
                 if !in_layout { ribbon::format_panel::section(ui, "transition", "Transition", false, |ui| {
                     use brainbend_doc::{Transition, TransitionKind};
                     let sl = proj.slide_mut(slide_idx);
                     let cur = sl.transition;
-                    let mut opts: Vec<(Option<TransitionKind>, &str)> = vec![(None, "None")];
-                    opts.extend(TransitionKind::ALL.iter().map(|k| (Some(*k), k.label())));
                     let now = (sl.fade_ms > 0).then_some(cur.kind);
-                    ribbon::format_panel::row(ui, "Effect", |ui, w| {
-                        if let Some(v) = ribbon::format_panel::pick(ui, "slide-transition", w, now.map(|k| k.label()).unwrap_or("None"), &opts, Some(now)) {
-                            match v {
+                    // Each effect is a small drawing of what it does; None is first.
+                    type A<'a> = crate::panel::Art<'a>;
+                    let arts: [(Option<TransitionKind>, &str, &str, A); 9] = [
+                        (None, "None", "The next slide just appears", &crate::panel::art::tr_none),
+                        (Some(TransitionKind::Fade), "Fade", "One slide fades into the next", &crate::panel::art::tr_fade),
+                        (Some(TransitionKind::Push), "Push", "The new slide pushes the old one out", &crate::panel::art::tr_push),
+                        (Some(TransitionKind::Wipe), "Wipe", "An edge moves across and uncovers the new slide", &crate::panel::art::tr_wipe),
+                        (Some(TransitionKind::Split), "Split", "The new slide opens from the middle, or closes in from the edges", &crate::panel::art::tr_split),
+                        (Some(TransitionKind::Cover), "Cover", "The new slide slides over the old one", &crate::panel::art::tr_cover),
+                        (Some(TransitionKind::Uncover), "Uncover", "The old slide slides away and shows the new one", &crate::panel::art::tr_uncover),
+                        (Some(TransitionKind::Zoom), "Zoom", "The new slide grows from the middle", &crate::panel::art::tr_zoom),
+                        (Some(TransitionKind::Dissolve), "Dissolve", "The new slide appears in scattered pieces", &crate::panel::art::tr_dissolve),
+                    ];
+                    let tiles: Vec<crate::panel::Tile> = arts.iter().map(|(_, l, tip, art)| crate::panel::Tile { label: l, tip, art: *art }).collect();
+                    let at = arts.iter().position(|a| a.0 == now).unwrap_or(0);
+                    crate::panel::stack(ui, "Effect", "", |ui| {
+                        if let Some(i) = crate::panel::picker(ui, &tiles, at) {
+                            match arts[i].0 {
                                 None => sl.fade_ms = 0,
                                 Some(k) => { sl.transition = Transition::of(k); if sl.fade_ms == 0 { sl.fade_ms = 500; } }
                             }
@@ -1694,7 +1868,7 @@ impl App {
                     }
                     if sl.fade_ms > 0 {
                         ribbon::format_panel::row(ui, "Duration", |ui, w| { changed |= ui.add_sized([w, 22.0], egui::DragValue::new(&mut sl.fade_ms).range(50..=5000).speed(10.0).suffix(" ms")).changed(); });
-                        if ui.button("Apply to all slides").clicked() {
+                        if ui.button("Apply to All Slides").clicked() {
                             let (ms, tr) = (proj.slide_mut(slide_idx).fade_ms, proj.slide_mut(slide_idx).transition);
                             for s2 in proj.slides.iter_mut() { s2.fade_ms = ms; s2.transition = tr; }
                             changed = true;
@@ -1703,24 +1877,16 @@ impl App {
                 }); }
                 ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
                     let nav = &mut proj.slide_mut(slide_idx).nav;
-                    ui.horizontal(|ui| {
-                        ui.label("Next button");
-                        let label = match nav.next { NextRule::Always => "always works", NextRule::AfterTimeline => "after the timeline ends", NextRule::Never => "never works" };
-                        combo("nav-next").selected_text(label).show_ui(ui, |ui| {
-                            for (r, l) in [(NextRule::Always, "always works"), (NextRule::AfterTimeline, "after the timeline ends"), (NextRule::Never, "never works")] {
-                                if ui.selectable_label(nav.next == r, l).clicked() { nav.next = r; changed = true; }
-                            }
-                        });
+                    ribbon::format_panel::row(ui, "Next Button", |ui, w| {
+                        let opts = [(NextRule::Always, "Always works"), (NextRule::AfterTimeline, "After the timeline ends"), (NextRule::Never, "Never works")];
+                        let shown = opts.iter().find(|o| o.0 == nav.next).map(|o| o.1).unwrap_or("Always works");
+                        if let Some(r) = ribbon::format_panel::pick(ui, "nav-next", w, shown, &opts, Some(nav.next)) { nav.next = r; changed = true; }
                     });
-                    changed |= ui.checkbox(&mut nav.previous_allowed, "Previous button works").changed();
-                    ui.horizontal(|ui| {
-                        ui.label("On return");
-                        let label = match nav.revisit { Revisit::Reset => "start over", Revisit::Resume => "resume where left" };
-                        combo("nav-revisit").selected_text(label).show_ui(ui, |ui| {
-                            for (r, l) in [(Revisit::Reset, "start over"), (Revisit::Resume, "resume where left")] {
-                                if ui.selectable_label(nav.revisit == r, l).clicked() { nav.revisit = r; changed = true; }
-                            }
-                        });
+                    changed |= crate::panel::toggle(ui, &mut nav.previous_allowed, "Previous Button Works", "");
+                    ribbon::format_panel::row(ui, "On Return", |ui, w| {
+                        let opts = [(Revisit::Reset, "Start over"), (Revisit::Resume, "Resume where left")];
+                        let shown = opts.iter().find(|o| o.0 == nav.revisit).map(|o| o.1).unwrap_or("Start over");
+                        if let Some(r) = ribbon::format_panel::pick(ui, "nav-revisit", w, shown, &opts, Some(nav.revisit)) { nav.revisit = r; changed = true; }
                     });
                 });
                 // Random questions: a scene can show each learner a different selection of its question slides.
@@ -1730,17 +1896,13 @@ impl App {
                     ribbon::format_panel::section(ui, "random-questions", "Random Questions", false, |ui| {
                     if let Some(sc) = proj.scenes.iter_mut().find(|c| c.id == scene_id) {
                         let mut on = sc.bank.is_some();
-                        if ui.checkbox(&mut on, "Show a random selection of this scene's questions").on_hover_text("Each attempt draws different question slides from this scene, so two learners (or two tries) do not see the same quiz. The score counts only the questions shown.").changed() {
-                            sc.bank = if on { Some(Bank { draw: (questions as u32).min(5).max(1), shuffle: false }) } else { None };
+                        if crate::panel::toggle(ui, &mut on, "Show a Random Selection of This Scene's Questions", "Each attempt draws different question slides from this scene, so two learners (or two tries) do not see the same quiz. The score counts only the questions shown.") {
+                            sc.bank = if on { Some(Bank { draw: (questions as u32).clamp(1, 5), shuffle: false }) } else { None };
                             changed = true;
                         }
                         if let Some(b) = sc.bank.as_mut() {
-                            ui.horizontal(|ui| {
-                                ui.label("Show");
-                                changed |= ui.add(egui::DragValue::new(&mut b.draw).range(0..=999).speed(0.2)).changed();
-                                ui.label(format!("of {questions} (0 = all)"));
-                            });
-                            changed |= ui.checkbox(&mut b.shuffle, "Shuffle the order").changed();
+                            changed |= panel::number(ui, "Questions Shown", &format!("Of {questions} in this scene (0 shows all of them)"), &mut b.draw, 0..=999, "");
+                            changed |= crate::panel::toggle(ui, &mut b.shuffle, "Shuffle the Order", "");
                         }
                     }
                     });
@@ -1749,22 +1911,20 @@ impl App {
                     // A layer other than the base layer: what it does to the slide while it shows, and how long it runs.
                     ribbon::format_panel::section(ui, "layer-shows", "When This Layer Shows", true, |ui| {
                         let layer = &mut proj.slide_mut(slide_idx).layers[layer_idx];
-                        changed |= ui.checkbox(&mut layer.modal, "Block clicks on the layers beneath").on_hover_text("While this layer shows, learners cannot click the base layer").changed();
-                        changed |= ui.checkbox(&mut layer.hide_others, "Hide the slide's other layers when it shows").changed();
-                        changed |= ui.checkbox(&mut layer.pause_base, "Pause the base layer while it shows").on_hover_text("The slide's timeline and its video or audio stop, and run on when this layer hides").changed();
+                        changed |= crate::panel::toggle(ui, &mut layer.modal, "Block Clicks on the Layers Beneath", "While this layer shows, learners cannot click the base layer");
+                        changed |= crate::panel::toggle(ui, &mut layer.hide_others, "Hide the Slide's Other Layers When It Shows", "");
+                        changed |= crate::panel::toggle(ui, &mut layer.pause_base, "Pause the Base Layer While It Shows", "The slide's timeline and its video or audio stop, and run on when this layer hides");
                     });
                     ribbon::format_panel::section(ui, "layer-timeline", "Timeline", false, |ui| {
                         let layer = &mut proj.slide_mut(slide_idx).layers[layer_idx];
-                        ui.horizontal(|ui| {
-                            let mut timed = layer.duration_ms.is_some();
-                            if ui.checkbox(&mut timed, "Layer length").on_hover_text("Length of the timeline; timed objects follow it").changed() {
-                                layer.duration_ms = if timed { Some(5000) } else { None };
-                                changed = true;
-                            }
-                            if let Some(d) = layer.duration_ms.as_mut() {
-                                changed |= ui.add(egui::DragValue::new(d).range(250..=3_600_000).speed(50.0).suffix(" ms")).changed();
-                            }
-                        });
+                        let mut timed = layer.duration_ms.is_some();
+                        if crate::panel::toggle(ui, &mut timed, "Layer Length", "Length of the timeline; timed objects follow it") {
+                            layer.duration_ms = if timed { Some(5000) } else { None };
+                            changed = true;
+                        }
+                        if let Some(d) = layer.duration_ms.as_mut() {
+                            changed |= panel::number(ui, "Length", "", d, 250..=3_600_000, " ms");
+                        }
                     });
                 }
                 ui.add_space(8.0);
@@ -1825,105 +1985,39 @@ impl App {
             let Some(obj) = proj.slide_mut(slide_idx).layers.get_mut(li).and_then(|l| l.objects.get_mut(oi)) else { return; };
             let mut changed = false;
             // What is selected, in the main color, with the Format Painter beside it.
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                let title = kind_title.map(str::to_string).unwrap_or_else(|| kind_name(&obj.kind).to_uppercase());
-                ui.label(egui::RichText::new(title).strong().size(12.5).color(egui::Color32::from_rgb(70, 150, 230)));
-                if let Some(n) = editor_note.as_ref() { ui.add(egui::Label::new(egui::RichText::new(format!("· {n}")).weak().size(12.0)).truncate()); }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ribbon::format_panel::expand_buttons(ui);
-                    let (copy, paste) = ribbon::format_panel::style_buttons(ui, can_paste);
-                    if copy { w.copy_look = true; }
-                    if paste { w.paste_look = true; }
-                });
+            let title = panel::title_case(&kind_title.map(str::to_string).unwrap_or_else(|| kind_name(&obj.kind).to_string()));
+            panel::heading_with(ui, &title, editor_note.as_deref(), |ui| {
+                let (copy, paste) = ribbon::format_panel::style_buttons(ui, can_paste);
+                if copy { w.copy_look = true; }
+                if paste { w.paste_look = true; }
             });
-            ui.add_space(2.0);
-            ribbon::format_panel::section(ui, "settings", "Settings", true, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Name");
-                changed |= ui.add(egui::TextEdit::singleline(&mut obj.name).desired_width(f32::INFINITY)).changed();
-            });
-            match obj.alt_use(clickable, group_role) {
-                AltUse::Hidden => {}
-                AltUse::ButtonText => {
-                    // "Use the text" is an empty alt text; unticking it shows the box (remembered while it is still empty).
-                    let id = egui::Id::new(("alt-uses-text", obj.id.clone()));
-                    let mut uses_text = obj.alt.trim().is_empty() && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
-                    let what = if group_role.is_some() { "group's text" } else if obj.check.is_some() { "label text" } else { "button text" };
-                    if ui.checkbox(&mut uses_text, format!("Use the {what} for screen readers")).on_hover_text("Screen readers read the text on it. Untick to give it a different description, such as \"Next: Fire exits\".").changed() {
-                        ctx.data_mut(|d| d.insert_temp(id, uses_text));
-                        if uses_text { obj.alt.clear(); }
-                        changed = true;
-                    }
-                    if !uses_text {
-                        ui.horizontal(|ui| {
-                            ui.label("Alt text");
-                            changed |= ui.add(egui::TextEdit::singleline(&mut obj.alt).hint_text("what it does, if not its text").desired_width(f32::INFINITY)).changed();
-                        });
-                    }
-                }
-                AltUse::Field(label, hint) => {
-                    ui.horizontal(|ui| {
-                        ui.label(label);
-                        changed |= ui.add(egui::TextEdit::singleline(&mut obj.alt).hint_text(hint).desired_width(f32::INFINITY)).changed();
-                    });
-                    changed |= ui.checkbox(&mut obj.decorative, "Decorative (screen readers skip it)").changed();
-                }
-            }
-            if !matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Path(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_)) {
-                ui.horizontal(|ui| {
-                    ui.label("Read as");
-                    combo("text-role").selected_text(obj.role.label()).show_ui(ui, |ui| {
-                        for r in TextRole::CHOICES {
-                            changed |= ui.selectable_value(&mut obj.role, r, r.label()).changed();
-                        }
-                    }).response.on_hover_text("What screen readers announce this text as: a heading (a Heading 1 is the page's main heading) or ordinary text");
-                });
-            }
-            let mut pick_captions = false;
-            if matches!(obj.kind, Kind::Video) {
-                ui.horizontal(|ui| {
-                    ui.label(if obj.captions.is_some() { "Captions: attached" } else { "Captions: none" });
-                    if ui.button("Choose .vtt…").clicked() { pick_captions = true; }
-                    if obj.captions.is_some() && ui.small_button("Remove").clicked() { obj.captions = None; changed = true; }
-                });
-            }
-            if pick_captions { w.want_captions = Some((li, oi)); }
+            // What the object says is edited on the slide, not here; Settings holds only what the slide cannot show.
+            let has_settings = matches!(obj.kind, Kind::Video | Kind::Input(_) | Kind::Pano(_) | Kind::Web(_)) || obj.equation.is_some() || obj.marker.is_some();
+            if has_settings { ribbon::format_panel::section(ui, "settings", "Settings", true, |ui| {
             if matches!(obj.kind, Kind::Video) {
                 // The picture shown before the video plays: its first frame unless the author picks another.
-                ui.label("Poster frame").on_hover_text("The picture shown before the video plays. It starts as the video's first frame.");
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Choose picture…").on_hover_text("Use a picture from a file").clicked() { w.want_poster = Some((li, oi, PosterWant::Picture)); }
-                    if ui.button("First frame").on_hover_text("Go back to the video's first frame").clicked() { w.want_poster = Some((li, oi, PosterWant::Frame(0.0))); }
-                });
-                ui.horizontal(|ui| {
+                let tip = "The picture shown before the video plays. It starts as the video's first frame.";
+                panel::row(ui, "Poster Frame", tip, |ui, _| { if panel::button(ui, "Choose Picture…", "Use a picture from a file").clicked() { w.want_poster = Some((li, oi, PosterWant::Picture)); } });
+                panel::row(ui, "", "", |ui, _| { if panel::button(ui, "First Frame", "Go back to the video's first frame").clicked() { w.want_poster = Some((li, oi, PosterWant::Frame(0.0))); } });
+                {
                     let id = ui.id().with(("poster-secs", &obj.id));
                     let mut secs: f64 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
-                    ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=36000.0).suffix(" s"));
+                    panel::number(ui, "Frame At", "", &mut secs, 0.0..=36000.0, " s");
                     ui.data_mut(|d| d.insert_temp(id, secs));
-                    if ui.button("Use frame at this time").clicked() { w.want_poster = Some((li, oi, PosterWant::Frame(secs))); }
-                });
+                    panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Use Frame at This Time", "").clicked() { w.want_poster = Some((li, oi, PosterWant::Frame(secs))); } });
+                }
             }
             if let Some(e) = &obj.equation {
-                ui.horizontal(|ui| {
-                    ui.label("Equation");
-                    if ui.button("Edit equation…").clicked() { w.want_equation = Some((li, oi)); }
-                });
+                panel::row(ui, "Equation", "", |ui, _| { if panel::button(ui, "Edit Equation…", "").clicked() { w.want_equation = Some((li, oi)); } });
                 ui.label(egui::RichText::new(&e.latex).monospace().size(12.0).weak());
                 ui.weak("Its color is Shape Fill; resize it like any shape. Screen readers get the equation as MathML.");
             }
             if let Some(m) = obj.marker.as_mut() {
-                ui.horizontal(|ui| {
-                    ui.label("Title");
-                    changed |= ui.add(egui::TextEdit::singleline(&mut m.title).desired_width(f32::INFINITY).hint_text("shown when the marker is hovered")).changed();
-                });
+                panel::row(ui, "Title", "", |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut m.title).hint_text("Shown when the marker is hovered")).changed(); });
                 ui.label("Description");
                 changed |= ui.add(egui::TextEdit::multiline(&mut m.description).desired_rows(4).desired_width(f32::INFINITY).hint_text("shown in a card when the marker is clicked")).changed();
-                ui.horizontal(|ui| {
-                    ui.label("Card");
-                    changed |= ui.add(egui::DragValue::new(&mut m.card_w).range(160.0..=1800.0).speed(2.0).suffix(" wide")).changed();
-                    changed |= ui.add(egui::DragValue::new(&mut m.card_h).range(100.0..=1000.0).speed(2.0).suffix(" high")).changed();
-                });
+                changed |= panel::number(ui, "Card Width", "", &mut m.card_w, 160.0..=1800.0, " px");
+                changed |= panel::number(ui, "Card Height", "", &mut m.card_h, 100.0..=1000.0, " px");
                 ui.weak("The title shows on hover or keyboard focus; clicking opens the card, and clicking anywhere else closes it. The card is shown here while the marker is selected.");
             }
             if let Kind::Input(f) = &mut obj.kind {
@@ -1931,63 +2025,45 @@ impl App {
                 ui.weak("What the learner types is kept in the variable; triggers can react when it changes. Add a label above: it is the field's name for screen readers.");
             }
             if let Kind::Pano(p) = &obj.kind {
-                ui.horizontal(|ui| {
-                    ui.label("360° image");
-                    if ui.button("Edit markers and hotspots…").clicked() { w.want_pano = Some((li, oi)); }
-                });
+                panel::row(ui, "360° Image", "", |ui, _| { if panel::button(ui, "Edit Markers and Hotspots…", "").clicked() { w.want_pano = Some((li, oi)); } });
                 ui.weak(format!("{} annotation{}. Starts looking {:.0}° across, {:.0}° up, zoom {:.0}°{}.", p.pins.len(), if p.pins.len() == 1 { "" } else { "s" }, p.yaw, p.pitch, p.fov, if p.auto_rotate { ", turning slowly" } else { "" }));
                 ui.weak("Add alt text above: it describes the scene for screen readers. The learner can look around with the mouse, touch or the arrow keys.");
             }
             if let Kind::Web(w) = &mut obj.kind {
-                ui.horizontal(|ui| {
-                    ui.label("Web address");
-                    changed |= ui.add(egui::TextEdit::singleline(&mut w.url).hint_text("https://example.com").desired_width(f32::INFINITY)).changed();
-                });
-                changed |= ui.checkbox(&mut w.scroll, "Learner can scroll the page").changed();
+                panel::row(ui, "Web Address", "", |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut w.url).hint_text("https://example.com")).changed(); });
+                changed |= crate::panel::toggle(ui, &mut w.scroll, "Learner Can Scroll the Page", "");
                 if !w.url.trim().is_empty() && w.safe_url().is_none() { ui.colored_label(ui.visuals().warn_fg_color, "The address must start with https:// (or http://)."); }
                 else if w.url.trim_start().starts_with("http://") { ui.colored_label(ui.visuals().warn_fg_color, "http:// pages are blocked inside https:// courses by most browsers. Use https:// if the site has it."); }
                 ui.weak("Some sites refuse to be shown inside another page. Add alt text above: it names the frame for screen readers.");
             }
-            if !matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Path(_) | Kind::Slider(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_)) {
-                let old_text = obj.text.clone();
-                ui.label("Text");
-                let mut buf = obj.text.clone();
-                if ui.add(egui::TextEdit::multiline(&mut buf).desired_rows(4).desired_width(f32::INFINITY)).changed() {
-                    // Characters you did not touch keep their formatting.
-                    obj.edit_text(&buf);
-                    // Objects with states (buttons) draw their text from the initial state, so keep it in step.
-                    let (new_text, new_rich, init) = (obj.text.clone(), obj.rich.clone(), obj.initial_state.clone());
-                    for s in obj.states.iter_mut() {
-                        if s.text == old_text || s.name == init { s.text = new_text.clone(); s.rich = new_rich.clone(); }
-                    }
-                    changed = true;
-                }
-                ui.weak("To format part of the text, double-click it on the slide, select words, and press ⌘B / ⌘I / ⌘U.");
-            }
-            });
+            }); }
             if matches!(obj.kind, Kind::Video | Kind::Audio) {
                 ribbon::format_panel::section(ui, "playback", "Playback", true, |ui| {
                     let m = &mut obj.media;
-                    changed |= ui.checkbox(&mut m.autoplay, "Start automatically").on_hover_text("Plays when the object's turn on the timeline comes; otherwise the learner presses play").changed();
-                    changed |= ui.checkbox(&mut m.looped, "Loop").changed();
-                    changed |= ui.checkbox(&mut m.muted, "Muted").changed();
-                    ui.horizontal(|ui| {
-                        ui.label("Volume");
+                    changed |= crate::panel::toggle(ui, &mut m.autoplay, "Start Automatically", "Plays when the object's turn on the timeline comes; otherwise the learner presses play");
+                    changed |= crate::panel::toggle(ui, &mut m.looped, "Loop", "");
+                    changed |= crate::panel::toggle(ui, &mut m.muted, "Muted", "");
+                    panel::row(ui, "Volume", "", |ui, cw| {
+                        ui.spacing_mut().slider_width = (cw - 64.0).max(40.0);
                         let mut pct = (m.volume * 100.0).round();
-                        if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%")).changed() { m.volume = pct / 100.0; changed = true; }
+                        if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %")).changed() { m.volume = pct / 100.0; changed = true; }
                     });
                 });
             }
             ribbon::format_panel::section(ui, "size-position", "Size and Position", false, |ui| {
-                for (label, v) in [("X", &mut obj.x), ("Y", &mut obj.y), ("Width", &mut obj.w), ("Height", &mut obj.h)] {
-                    ribbon::format_panel::row(ui, label, |ui, w| { changed |= ui.add_sized([w, 22.0], egui::DragValue::new(v).speed(1.0)).changed(); });
-                }
-                ribbon::format_panel::row(ui, "Rotation", |ui, w| {
-                    changed |= ui.add_sized([w, 22.0], egui::DragValue::new(&mut obj.rotation).speed(1.0).range(0.0..=359.0).suffix("°")).on_hover_text("Turns the object clockwise about its centre").changed();
+                let (mut x, mut y, mut wd, mut ht) = (obj.x, obj.y, obj.w, obj.h);
+                panel::pair(ui, ("X", "Distance from the left edge of the slide"), ("Y", "Distance from the top edge of the slide"), |ui, cw, i| {
+                    changed |= ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(if i == 0 { &mut x } else { &mut y }).speed(1.0)).changed();
                 });
-                if matches!(obj.kind, Kind::Image | Kind::Video) {
-                    if ui.add_sized([ui.available_width(), 22.0], egui::Button::new("Restore Aspect Ratio")).on_hover_text("Keep the width and set the height to match the picture or video's own proportions").clicked() { w.restore_ratio = true; }
-                }
+                panel::pair(ui, ("Width", ""), ("Height", ""), |ui, cw, i| {
+                    changed |= ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(if i == 0 { &mut wd } else { &mut ht }).speed(1.0)).changed();
+                });
+                (obj.x, obj.y, obj.w, obj.h) = (x, y, wd, ht);
+                panel::pair(ui, ("Rotation", "Turns the object clockwise about its centre"), ("", ""), |ui, cw, _| {
+                    changed |= ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(&mut obj.rotation).speed(1.0).range(0.0..=359.0).suffix("°")).changed();
+                });
+                if matches!(obj.kind, Kind::Image | Kind::Video)
+                    && ui.add_sized([ui.available_width(), 22.0], egui::Button::new("Restore Aspect Ratio")).on_hover_text("Keep the width and set the height to match the picture or video's own proportions").clicked() { w.restore_ratio = true; }
             });
             // What the object is (its name, text and size) is above; its formatting follows, then what it does.
             let commit = |this: &mut App, before: Vec<Slide>, changed: bool| {
@@ -2024,21 +2100,63 @@ impl App {
                     ui.weak("This object is not drawn while any ticked layer is showing.");
                     for (lid, lname) in layer_choices.iter().skip(1) {
                         let mut on = obj.hide_on_layers.contains(lid);
-                        if ui.checkbox(&mut on, lname).changed() {
+                        if crate::panel::toggle(ui, &mut on, lname, "") {
                             if on { obj.hide_on_layers.push(lid.clone()); } else { obj.hide_on_layers.retain(|x| x != lid); }
                             changed = true;
                         }
                     }
                 });
             }
-            if states_panel::supports_states(obj) && !obj.states.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.label("Button set").on_hover_text("Buttons that share a name work as a set: pressing one selects it and releases the others");
-                    let mut set = obj.button_set.clone().unwrap_or_default();
-                    if ui.add(egui::TextEdit::singleline(&mut set).desired_width(120.0).hint_text("none")).changed() {
-                        obj.button_set = (!set.trim().is_empty()).then_some(set);
-                        changed = true;
+            // How the object is described to assistive technology: its alt text, whether it is decorative, how it is read, and a video's captions.
+            let role_applies = !matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Path(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_)) && obj.equation.is_none() && obj.marker.is_none();
+            let alt_use = obj.alt_use(clickable, group_role);
+            if !matches!(alt_use, AltUse::Hidden) || role_applies || matches!(obj.kind, Kind::Video) {
+                ribbon::format_panel::section(ui, "accessibility", "Accessibility", false, |ui| {
+                    match alt_use {
+                        AltUse::Hidden => {}
+                        AltUse::ButtonText => {
+                            // "Use the text" is an empty alt text; unticking it shows the box (remembered while it is still empty).
+                            let id = egui::Id::new(("alt-uses-text", obj.id.clone()));
+                            let mut uses_text = obj.alt.trim().is_empty() && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
+                            let what = if group_role.is_some() { "group's text" } else if obj.check.is_some() { "label text" } else { "button text" };
+                            if crate::panel::toggle(ui, &mut uses_text, &format!("Use the {what} for screen readers"), "Screen readers read the text on it. Untick to give it a different description, such as \"Next: Fire exits\".") {
+                                ctx.data_mut(|d| d.insert_temp(id, uses_text));
+                                if uses_text { obj.alt.clear(); }
+                                changed = true;
+                            }
+                            if !uses_text {
+                                panel::row(ui, "Alt Text", "", |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut obj.alt).hint_text("What it does, if not its text")).changed(); });
+                            }
+                        }
+                        AltUse::Field(label, hint) => {
+                            let label = panel::title_case(label);
+                            panel::row(ui, &label, "", |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut obj.alt).hint_text(hint)).changed(); });
+                            changed |= crate::panel::toggle(ui, &mut obj.decorative, "Decorative", "Screen readers skip it");
+                        }
                     }
+                    if role_applies {
+                        panel::row(ui, "Read As", "What screen readers announce this text as: a heading (a Heading 1 is the page's main heading) or ordinary text", |ui, cw| {
+                            combo("text-role").width(cw + 8.0).truncate().selected_text(obj.role.label()).show_ui(ui, |ui| {
+                                for r in TextRole::CHOICES { changed |= ui.selectable_value(&mut obj.role, r, r.label()).changed(); }
+                            });
+                        });
+                    }
+                    if matches!(obj.kind, Kind::Video) {
+                        let name = if obj.captions.is_some() { "Captions Attached" } else { "Choose Captions (.vtt)…" };
+                        panel::row(ui, "Captions", "", |ui, _| { if panel::button(ui, name, "").clicked() { w.want_captions = Some((li, oi)); } });
+                        if obj.captions.is_some() { panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Remove Captions", "").clicked() { obj.captions = None; changed = true; } }); }
+                    }
+                });
+            }
+            if states_panel::supports_states(obj) && !obj.states.is_empty() {
+                ribbon::format_panel::section(ui, "button-set", "Button Set", obj.button_set.is_some(), |ui| {
+                    panel::row(ui, "Name", "Buttons that share a name work as a set: pressing one selects it and releases the others", |ui, cw| {
+                        let mut set = obj.button_set.clone().unwrap_or_default();
+                        if ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut set).hint_text("None")).changed() {
+                            obj.button_set = (!set.trim().is_empty()).then_some(set);
+                            changed = true;
+                        }
+                    });
                 });
             }
             if changed {
@@ -2055,75 +2173,6 @@ impl App {
             });
     }
 
-    fn spelling_tool(&mut self, ui: &mut egui::Ui) {
-        // Spelling: misspelled words across the project, each with suggestions.
-        if self.spell.is_some() && self.project.is_some() {
-            let mut open = true;
-            let mut st = self.spell.take().unwrap();
-            let found = brainbend_spell::check_project(self.project.as_ref().unwrap(), &st.ignore);
-            let mut jump: Option<(usize, Option<(usize, usize)>, Option<usize>)> = None;
-            let web = self.project.as_ref().unwrap().is_web();
-            let mut change: Option<(brainbend_spell::Misspelling, String)> = None;
-            let mut add: Option<String> = None;
-            let mut ignore: Option<String> = None;
-            crate::dock_tool(ui, "Spelling", &mut open, |ui| {
-                if found.is_empty() {
-                    ui.label("No misspelled words found.");
-                } else {
-                    ui.label(format!("{} possible misspelling{}", found.len(), if found.len() == 1 { "" } else { "s" }));
-                }
-                ui.weak("English (US). Add names and terms you use to the dictionary, or ignore them.");
-                ui.separator();
-                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                    for m in &found {
-                        ui.group(|ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.strong(&m.word);
-                                ui.label(format!("{} {}: {}", if web { "Section" } else { "Slide" }, m.slide + 1, m.context));
-                            });
-                            let sugg = st.suggestions.entry(m.word.clone()).or_insert_with(|| brainbend_spell::suggest(&m.word)).clone();
-                            ui.horizontal_wrapped(|ui| {
-                                for s in &sugg { if ui.small_button(s).on_hover_text("Change this word here").clicked() { change = Some((m.clone(), s.clone())); } }
-                                if sugg.is_empty() { ui.weak("No suggestions"); }
-                            });
-                            ui.horizontal(|ui| {
-                                if ui.small_button("Go to").clicked() {
-                                    jump = Some((m.slide, if let brainbend_doc::find::Place::Object(l, o) = m.place { Some((l, o)) } else { None }, if let brainbend_doc::find::Place::Block(b) = m.place { Some(b) } else { None }));
-                                }
-                                if ui.small_button("Ignore").clicked() { ignore = Some(m.word.to_lowercase()); }
-                                if ui.small_button("Add to dictionary").on_hover_text("Saved with the project").clicked() { add = Some(m.word.to_lowercase()); }
-                            });
-                        });
-                    }
-                });
-            });
-            if let Some((m, to)) = change {
-                self.snapshot();
-                let hit = brainbend_doc::find::Hit { slide: m.slide, place: m.place.clone(), count: 1, context: String::new() };
-                let opts = brainbend_doc::find::FindOpts { match_case: true, whole_word: true };
-                self.project.as_mut().unwrap().replace_text(&m.word, &to, opts, Some(&hit));
-            }
-            if let Some(w) = add {
-                self.snapshot();
-                let p = self.project.as_mut().unwrap();
-                if !p.custom_words.contains(&w) { p.custom_words.push(w); }
-            }
-            if let Some(w) = ignore { st.ignore.insert(w); }
-            if let Some((slide, object, block)) = jump {
-                if web {
-                    self.sec = slide;
-                    self.blk = block;
-                } else {
-                    self.view.slide = slide;
-                    self.view.layer = object.map(|o| o.0).unwrap_or(0);
-                    self.view.selected = object;
-                    self.reset_visibility();
-                }
-            }
-            if open { self.spell = Some(st); }
-        }
-    }
-
     fn find_tool(&mut self, ui: &mut egui::Ui) {
         // Find and Replace: matches across slide text, notes, names and question text.
         if self.find.is_some() && self.project.is_some() {
@@ -2134,22 +2183,16 @@ impl App {
             let mut st = self.find.take().unwrap();
             let hits = self.project.as_ref().unwrap().find_text(&st.query, st.opts);
             crate::dock_tool(ui, "Find and Replace", &mut open, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Find     ");
-                    let r = ui.add(egui::TextEdit::singleline(&mut st.query).desired_width(f32::INFINITY));
+                panel::row(ui, "Find", "", |ui, cw| {
+                    let r = ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut st.query));
                     if st.focus { r.request_focus(); st.focus = false; }
                 });
-                ui.horizontal(|ui| {
-                    ui.label("Replace");
-                    ui.add(egui::TextEdit::singleline(&mut st.with).desired_width(f32::INFINITY));
-                });
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut st.opts.match_case, "Match case");
-                    ui.checkbox(&mut st.opts.whole_word, "Whole word");
-                });
+                panel::row(ui, "Replace", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut st.with)); });
+                crate::panel::toggle(ui, &mut st.opts.match_case, "Match Case", "");
+                crate::panel::toggle(ui, &mut st.opts.whole_word, "Whole Word", "");
                 let total: usize = hits.iter().map(|h| h.count).sum();
                 ui.horizontal(|ui| {
-                    ui.add_enabled_ui(total > 0, |ui| { if ui.button("Replace all").clicked() { replace = Some(None); } });
+                    ui.add_enabled_ui(total > 0, |ui| { if ui.button("Replace All").clicked() { replace = Some(None); } });
                     if !st.query.is_empty() { ui.label(format!("{total} match{} in {} place{}", if total == 1 { "" } else { "es" }, hits.len(), if hits.len() == 1 { "" } else { "s" })); }
                 });
                 if !st.message.is_empty() { ui.weak(&st.message); }
@@ -2166,7 +2209,7 @@ impl App {
                                 brainbend_doc::find::Place::Block(_) => "block",
                             };
                             ui.label(format!("{} {} ({what}): {}", if web { "Section" } else { "Slide" }, h.slide + 1, h.context));
-                            if ui.small_button("Go to").clicked() {
+                            if ui.small_button("Go To").clicked() {
                                 jump = Some((h.slide, if let brainbend_doc::find::Place::Object(l, o) = h.place { Some((l, o)) } else { None }, if let brainbend_doc::find::Place::Block(b) = h.place { Some(b) } else { None }));
                             }
                             if ui.small_button("Replace").clicked() { replace = Some(Some(h.clone())); }
@@ -2195,41 +2238,119 @@ impl App {
     }
 
     fn check_tool(&mut self, ui: &mut egui::Ui) {
-        // Project check report: errors and warnings, each with a button that jumps to the problem.
+        // Project check: the accessibility problems and the misspelled words, each with a button that jumps to it. A misspelling also has
+        // the suggestions, Ignore and Add to Dictionary, so the words are fixed from here.
         if let Some(issues) = self.check_results.clone() {
             let mut open = true;
             let mut jump: Option<brainbend_doc::check::Location> = None;
             let web_check = self.project.as_ref().is_some_and(|p| p.is_web());
-            crate::dock_tool(ui, "Project check", &mut open, |ui| {
-                if issues.is_empty() {
-                    ui.label("No problems found.");
+            let mut st = self.spell.take().unwrap_or_default();
+            let found = self.project.as_ref().map(|p| brainbend_spell::check_project(p, &st.ignore)).unwrap_or_default();
+            let mut spell_jump: Option<(usize, Option<(usize, usize)>, Option<usize>)> = None;
+            let mut change: Option<(brainbend_spell::Misspelling, String)> = None;
+            let mut add: Option<String> = None;
+            let mut ignore: Option<String> = None;
+            crate::dock_tool(ui, "Project Check", &mut open, |ui| {
+                let errors = issues.iter().filter(|i| i.severity == brainbend_doc::check::Severity::Error).count();
+                let warnings = issues.len() - errors;
+                let card = |ui: &mut egui::Ui, tint: egui::Color32, add: &mut dyn FnMut(&mut egui::Ui)| {
+                    egui::Frame::new().fill(tint.gamma_multiply(0.10)).stroke(egui::Stroke::new(1.0, tint.gamma_multiply(0.35))).corner_radius(4).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        add(ui);
+                    });
+                    ui.add_space(4.0);
+                };
+                if issues.is_empty() && found.is_empty() {
+                    card(ui, egui::Color32::from_rgb(70, 170, 110), &mut |ui| { ui.label(egui::RichText::new("No problems found.").color(egui::Color32::from_rgb(90, 190, 125))); });
                 } else {
-                    let errors = issues.iter().filter(|i| i.severity == brainbend_doc::check::Severity::Error).count();
-                    ui.label(format!("{} problem(s): {} error(s), {} warning(s)", issues.len(), errors, issues.len() - errors));
-                    ui.separator();
-                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                        for i in &issues {
-                            ui.horizontal_wrapped(|ui| {
-                                let (tag, col) = match i.severity {
-                                    brainbend_doc::check::Severity::Error => ("Error", egui::Color32::from_rgb(220, 70, 60)),
-                                    brainbend_doc::check::Severity::Warning => ("Warning", egui::Color32::from_rgb(220, 170, 40)),
-                                };
-                                ui.colored_label(col, tag);
-                                if web_check { ui.label(&i.message); } else { ui.label(format!("Slide {}: {}", i.at.slide + 1, i.message)); }
-                                if ui.small_button("Go to").clicked() { jump = Some(i.at.clone()); }
-                            });
-                        }
+                    let n = |c: usize, one: &str, many: &str| format!("{c} {}", if c == 1 { one } else { many });
+                    let total = issues.len() + found.len();
+                    ui.label(egui::RichText::new(n(total, "problem", "problems")).strong());
+                    // The counts, each in its own color (grey when there are none), so what needs fixing first is plain.
+                    let weak = ui.visuals().weak_text_color();
+                    let tint = |c: usize, col: egui::Color32| if c == 0 { weak } else { col };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(tint(errors, egui::Color32::from_rgb(220, 70, 60)), n(errors, "error", "errors"));
+                        ui.weak("·");
+                        ui.colored_label(tint(warnings, egui::Color32::from_rgb(220, 170, 40)), n(warnings, "warning", "warnings"));
+                        ui.weak("·");
+                        ui.colored_label(tint(found.len(), egui::Color32::from_rgb(90, 150, 230)), format!("{} misspelled", found.len()));
                     });
                 }
-                if ui.button("Run again").clicked() {
+                if crate::panel::button(ui, "Run Again", "Check the project again").clicked() {
                     self.check_results = self.project.as_ref().map(|p| p.check());
                 }
+                if issues.is_empty() && found.is_empty() { return; }
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    for i in &issues {
+                        let col = match i.severity {
+                            brainbend_doc::check::Severity::Error => egui::Color32::from_rgb(220, 70, 60),
+                            brainbend_doc::check::Severity::Warning => egui::Color32::from_rgb(220, 170, 40),
+                        };
+                        let tag = if i.severity == brainbend_doc::check::Severity::Error { "Error" } else { "Warning" };
+                        card(ui, col, &mut |ui| {
+                            egui::Sides::new().shrink_left().truncate().show(ui,
+                                |ui| { ui.colored_label(col, egui::RichText::new(if web_check { tag.to_string() } else { format!("{tag}  ·  Slide {}", i.at.slide + 1) }).strong()); },
+                                |ui| { if ui.small_button("Go To").clicked() { jump = Some(i.at.clone()); } });
+                            ui.add(egui::Label::new(&i.message).wrap());
+                        });
+                    }
+                    for m in &found {
+                        let col = egui::Color32::from_rgb(90, 150, 230);
+                        card(ui, col, &mut |ui| {
+                            egui::Sides::new().shrink_left().truncate().show(ui,
+                                |ui| { ui.colored_label(col, egui::RichText::new("Spelling").strong()); ui.strong(&m.word); },
+                                |ui| {
+                                    if ui.small_button("Go To").clicked() {
+                                        spell_jump = Some((m.slide, if let brainbend_doc::find::Place::Object(l, o) = m.place { Some((l, o)) } else { None }, if let brainbend_doc::find::Place::Block(b) = m.place { Some(b) } else { None }));
+                                    }
+                                });
+                            ui.add(egui::Label::new(egui::RichText::new(format!("{} {}: {}", if web_check { "Section" } else { "Slide" }, m.slide + 1, m.context)).weak()).wrap());
+                            let sugg = st.suggestions.entry(m.word.clone()).or_insert_with(|| brainbend_spell::suggest(&m.word)).clone();
+                            ui.horizontal_wrapped(|ui| {
+                                for s in &sugg { if ui.small_button(s).on_hover_text("Change this word here").clicked() { change = Some((m.clone(), s.clone())); } }
+                                if sugg.is_empty() { ui.weak("No suggestions"); }
+                            });
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.small_button("Ignore").clicked() { ignore = Some(m.word.to_lowercase()); }
+                                if ui.small_button("Add to Dictionary").on_hover_text("Saved with the project").clicked() { add = Some(m.word.to_lowercase()); }
+                            });
+                        });
+                    }
+                });
             });
+            if let Some((m, to)) = change {
+                self.snapshot();
+                let hit = brainbend_doc::find::Hit { slide: m.slide, place: m.place.clone(), count: 1, context: String::new() };
+                let opts = brainbend_doc::find::FindOpts { match_case: true, whole_word: true };
+                self.project.as_mut().unwrap().replace_text(&m.word, &to, opts, Some(&hit));
+            }
+            if let Some(w) = add {
+                self.snapshot();
+                let p = self.project.as_mut().unwrap();
+                if !p.custom_words.contains(&w) { p.custom_words.push(w); }
+            }
+            if let Some(w) = ignore { st.ignore.insert(w); }
+            self.spell = Some(st);
+            if let Some((slide, object, block)) = spell_jump {
+                if web_check {
+                    self.web_show_section_in_new_tab(slide);
+                    self.blk = block;
+                } else {
+                    self.new_tab_request = true;
+                    self.view.slide = slide;
+                    self.view.layer = object.map(|o| o.0).unwrap_or(0);
+                    self.view.selected = object;
+                    self.reset_visibility();
+                }
+            }
             if let Some(at) = jump {
                 if web_check {
-                    self.sec = at.slide;
+                    self.web_show_section_in_new_tab(at.slide);
                     self.blk = at.object.map(|o| o.0);
                 } else {
+                    self.new_tab_request = true;
                     self.view.slide = at.slide;
                     self.view.layer = at.object.map(|o| o.0).unwrap_or(0);
                     self.view.selected = at.object;
@@ -2285,7 +2406,7 @@ pub(crate) fn os_window_inner(ctx: &egui::Context, key: &str, title: &str, size:
         else {
             // No space above the tabs: they are the top of the window. Without tabs it is an ordinary window.
             let frame = if closer { egui::Frame::central_panel(&ui.ctx().global_style()) } else { egui::Frame::central_panel(&ui.ctx().global_style()).inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 8 }) };
-            egui::CentralPanel::default().frame(frame).show_inside(ui, |ui| {
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
                 c(ui)
             });
         }
@@ -2470,15 +2591,16 @@ fn ellipse_poly(r: egui::Rect) -> Vec<egui::Pos2> {
     }).collect()
 }
 
-/// Flatten a path into one screen-space polygon per figure (Beziers sampled at 12 steps).
-fn path_polygons(cmds: &[PathCmd], r: egui::Rect) -> Vec<Vec<egui::Pos2>> {
+/// Flatten a path into its figures in screen space (Beziers sampled at 12 steps), each with whether the path closed it. A figure of two points
+/// is kept, so that a straight line can be stroked; fills use `path_polygons`, which has only the figures that enclose something.
+fn path_figures(cmds: &[PathCmd], r: egui::Rect) -> Vec<(Vec<egui::Pos2>, bool)> {
     let at = |x: f32, y: f32| egui::pos2(r.min.x + x * r.width(), r.min.y + y * r.height());
-    let mut out: Vec<Vec<egui::Pos2>> = vec![];
+    let mut out: Vec<(Vec<egui::Pos2>, bool)> = vec![];
     let mut cur: Vec<egui::Pos2> = vec![];
     for c in cmds {
         match *c {
             PathCmd::Move(x, y) => {
-                if cur.len() > 2 { out.push(std::mem::take(&mut cur)); } else { cur.clear(); }
+                if cur.len() > 1 { out.push((std::mem::take(&mut cur), false)); } else { cur.clear(); }
                 cur.push(at(x, y));
             }
             PathCmd::Line(x, y) => cur.push(at(x, y)),
@@ -2493,12 +2615,29 @@ fn path_polygons(cmds: &[PathCmd], r: egui::Rect) -> Vec<Vec<egui::Pos2>> {
                 }
             }
             PathCmd::Close => {
-                if cur.len() > 2 { out.push(std::mem::take(&mut cur)); } else { cur.clear(); }
+                if cur.len() > 1 { out.push((std::mem::take(&mut cur), true)); } else { cur.clear(); }
             }
         }
     }
-    if cur.len() > 2 { out.push(cur); }
+    if cur.len() > 1 { out.push((cur, false)); }
     out
+}
+
+/// One screen-space polygon per figure that encloses something (an open figure is filled as if it were closed, as in SVG).
+fn path_polygons(cmds: &[PathCmd], r: egui::Rect) -> Vec<Vec<egui::Pos2>> {
+    path_figures(cmds, r).into_iter().filter(|f| f.0.len() > 2).map(|f| f.0).collect()
+}
+
+/// The outline of one figure of a path: round it when the path closed it, along it when it did not.
+fn figure_outline(poly: Vec<egui::Pos2>, closed: bool, stroke: egui::Stroke, dash: brainbend_doc::LineDash) -> Vec<egui::Shape> {
+    use brainbend_doc::LineDash;
+    if closed { return outline_shapes(poly, stroke, dash); }
+    let w = stroke.width.max(1.0);
+    match dash {
+        LineDash::Solid => vec![egui::Shape::line(poly, stroke)],
+        LineDash::Dotted => egui::Shape::dashed_line(&poly, stroke, w, w * 1.5),
+        LineDash::Dashed => egui::Shape::dashed_line(&poly, stroke, w * 4.0, w * 2.0),
+    }
 }
 
 /// Triangles for the figures of a path, filled the way the published SVG fills it (non-zero winding: a figure wound
@@ -2534,7 +2673,7 @@ fn fill_figures(painter: &egui::Painter, figs: &[Vec<egui::Pos2>], map: &dyn Fn(
     for (pts, tris) in figure_triangles(figs) {
         let base = mesh.vertices.len() as u32;
         for p in &pts { mesh.colored_vertex(map(*p), shade(*p)); }
-        for t in tris.chunks_exact(3) { mesh.add_triangle(base + t[0] as u32, base + t[1] as u32, base + t[2] as u32); }
+        for t in tris.as_chunks::<3>().0 { mesh.add_triangle(base + t[0] as u32, base + t[1] as u32, base + t[2] as u32); }
     }
     painter.add(egui::Shape::mesh(mesh));
 }
@@ -2575,6 +2714,14 @@ fn triangulate(poly: &[egui::Pos2]) -> Vec<[usize; 3]> {
 
 fn plain_style(size: f32, color: Rgba, bold: bool, align: Align) -> TextStyle {
     TextStyle { font_family: "Open Sans".into(), size, bold, italic: false, underline: false, color, align, valign: VAlign::Middle }
+}
+
+/// What a shape starts as: a black outline and nothing inside, with words (when it has any) black and centered both ways. Shapes, callouts and
+/// icons all begin like this, and fill, outline and text are then set in Properties.
+fn outlined(o: &mut Object) {
+    o.fill = None;
+    o.stroke = Some(Stroke { color: Rgba(0, 0, 0, 255), width: 4.0 });
+    o.style = plain_style(40.0, Rgba(0, 0, 0, 255), false, Align::Center);
 }
 
 fn blank_object(id: String, name: &str, kind: Kind, x: f32, y: f32, w: f32, h: f32) -> Object {
@@ -2624,10 +2771,11 @@ impl App {
                         report.push(format!("Fonts not available here ({}) are shown in Open Sans. Install them, or add them from Google Fonts, to see them as designed.", missing.join(", ")));
                     }
                 }
-                self.status = format!("Opened {} ({} slides, {} import notes)", file_label(&path), p.slides.len(), report.len());
+                self.status = format!("Opened {} ({} slides, {} import notes)", file_label(path), p.slides.len(), report.len());
                 self.import_report = report;
                 self.scene_view = self.open_to_scene_view;
                 self.tabs.clear();
+                self.web_tabs.clear();
                 self.active_tab = None;
                 self.editor_windows.clear();
                 self.focus_window = None;
@@ -2652,7 +2800,7 @@ impl App {
                 self.restore_editor_windows();
                 self.offer_video_support_for_open_project();
             }
-            Err(e) => self.status = format!("Could not open {}: {e}", file_label(&path)),
+            Err(e) => self.status = format!("Could not open {}: {e}", file_label(path)),
         }
     }
 
@@ -2777,6 +2925,36 @@ impl App {
         }
     }
 
+    /// While a preview window is open: the lesson to send it when an edit has settled (the same slides that were shown), or nothing.
+    /// `open` is whether a window is open. It looks at the project twice a second, and sends it once it has not changed for a moment.
+    fn preview_due(&mut self, now: f64, open: bool) -> Option<Project> {
+        if self.preview_ids.is_empty() || !open || now - self.preview_checked < 0.5 { return None; }
+        self.preview_checked = now;
+        let p = self.project.as_ref()?;
+        let fp = p.fingerprint();
+        if fp == self.preview_fp { self.preview_seen = fp; return None; }
+        if fp != self.preview_seen { self.preview_seen = fp; self.preview_stable_at = now; return None; }
+        if now - self.preview_stable_at < 0.6 || self.preview_busy.load(std::sync::atomic::Ordering::SeqCst) { return None; }
+        let idx: Vec<usize> = p.slides.iter().enumerate().filter(|(_, s)| self.preview_ids.contains(&s.id)).map(|(i, _)| i).collect();
+        if idx.is_empty() { return None; }
+        self.preview_fp = fp;
+        Some(if p.is_web() { p.clone() } else { p.subset(&idx) })
+    }
+
+    /// Sends the open preview window the lesson as it is now, written and swapped in off the editing thread.
+    fn follow_preview(&mut self, ctx: &egui::Context) {
+        let open = !cfg!(test) && preview::window_open();
+        if open { ctx.request_repaint_after(std::time::Duration::from_millis(500)); }
+        let Some(part) = self.preview_due(ctx.input(|i| i.time), open) else { return };
+        let busy = self.preview_busy.clone();
+        busy.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let dir = preview::next_dir();
+            if brainbend_publish_html::export(&part, &dir).is_ok() { preview::update(&dir); }
+            busy.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
+    }
+
     /// Preview in the browser: all of the project, or a scene, or slides from the current one on.
     fn preview(&mut self, scope: PreviewScope) {
         self.end_state_swap();
@@ -2792,15 +2970,18 @@ impl App {
         };
         let part = if whole.is_web() { whole.clone() } else { whole.subset(&indices) };
         let p = &part;
-        let dir = std::env::temp_dir().join("brainbend-preview");
+        let dir = preview::next_dir();
+        let ids: Vec<String> = indices.iter().filter_map(|i| whole.slides.get(*i)).map(|s| s.id.clone()).collect();
+        let fingerprint = whole.fingerprint();
         match brainbend_publish_html::export(p, &dir) {
             Ok(()) => {
-                let index = dir.join("index.html");
-                let opener = if cfg!(target_os = "macos") { "open" } else if cfg!(target_os = "windows") { "explorer" } else { "xdg-open" };
-                match std::process::Command::new(opener).arg(&index).spawn() {
-                    Ok(_) => self.status = format!("Preview opened from {}", index.display()),
-                    Err(e) => self.status = format!("Exported preview to {} but could not open it: {e}", index.display()),
-                }
+                // A window the shape of the slide (a web lesson is a page, so a taller one), with the bar of the window itself on top.
+                let size = { let s = p.slide(0); preview::whole_window_size(p.is_web(), (s.width, s.height)) };
+                self.preview_ids = ids;
+                self.preview_fp = fingerprint;
+                self.preview_seen = fingerprint;
+                // Under test nothing is opened.
+                self.status = if cfg!(test) { "Preview exported".to_string() } else { preview::show(&dir, size, &self.preview_browser, self.preview_app_window, &self.preview_device, self.preview_emulate) };
             }
             Err(e) => self.status = format!("Preview failed: {e}"),
         }
@@ -2863,14 +3044,25 @@ impl App {
         let sig = (self.undo.len(), self.redo.len(), self.project.as_ref().map(|p| p.slides.len() + 1).unwrap_or(0));
         if now - self.status_issues.0 > 2.0 || sig != self.status_sig {
             self.status_sig = sig;
-            self.status_issues = (now, self.project.as_ref().map(|p| p.check().len()).unwrap_or(0));
+            let ignored = self.spell.as_ref().map(|s| s.ignore.clone()).unwrap_or_default();
+            self.status_issues = (now, self.project.as_ref().map(|p| p.check().len() + brainbend_spell::check_project(p, &ignored).len()).unwrap_or(0));
         }
         let info = self.project.as_ref().map(|p| {
+            // A web lesson counts its sections and blocks; a media lesson its slides, with their size.
+            if let Some(l) = p.lesson.as_ref().filter(|_| p.is_web()) {
+                let sec = self.sec.min(l.sections.len().saturating_sub(1));
+                let n = l.sections.get(sec).map(|s| s.blocks.len()).unwrap_or(0);
+                let plural = |n: usize| if n == 1 { "block" } else { "blocks" };
+                let blocks = match self.blk.filter(|b| *b < n) { Some(b) => format!("Block {} of {n}", b + 1), None => format!("{n} {}", plural(n)) };
+                if self.cover_showing() { return ("Cover".to_string(), if l.cover.is_some() { "Title banner on".to_string() } else { "Title banner off".to_string() }, p.theme.name.clone()); }
+                if self.toc_showing() { return ("Overview".to_string(), format!("{} section{}", l.sections.len(), if l.sections.len() == 1 { "" } else { "s" }), p.theme.name.clone()); }
+                return (format!("Section {} of {}", sec + 1, l.sections.len()), blocks, p.theme.name.clone());
+            }
             let i = self.view.slide.min(p.slide_count().saturating_sub(1));
             let s = p.slide(i);
             // A layout (in the Layout Builder) is named; a slide is counted.
             let label = if i >= p.slides.len() { s.name.clone() } else { format!("Slide {} of {}", i + 1, p.slides.len()) };
-            (label, s.width as i32, s.height as i32, p.theme.name.clone())
+            (label, format!("{} × {}", s.width as i32, s.height as i32), p.theme.name.clone())
         });
         let editing_slide = self.project.is_some() && !self.file_view && !self.scene_view && self.pano.edit.is_none() && !self.project.as_ref().is_some_and(|p| p.is_web());
         let mut open_checker = false;
@@ -2878,16 +3070,16 @@ impl App {
         let mut fit = false;
         egui::Panel::bottom("status").show(root, |ui| {
             ui.horizontal(|ui| {
-                if let Some((label, w, h, theme)) = &info {
+                if let Some((label, size, theme)) = &info {
                     ui.label(label.clone());
                     ui.separator();
-                    ui.label(format!("{w} × {h}"));
+                    ui.label(size.clone());
                     ui.separator();
                     ui.label(format!("\"{theme}\""));
                     ui.separator();
                     let count = self.status_issues.1;
-                    let glyph = ui.add(egui::Label::new(egui::RichText::new(ribbon::ACCESS.to_string()).family(ribbon::icons())).sense(egui::Sense::click())).on_hover_text("Open the Accessibility Checker");
-                    let words = ui.add(egui::Label::new(format!("{} {}", count, if count == 1 { "issue" } else { "issues" })).sense(egui::Sense::click())).on_hover_text("Open the Accessibility Checker");
+                    let glyph = ui.add(egui::Label::new(egui::RichText::new(ribbon::ACCESS.to_string()).family(ribbon::icons())).sense(egui::Sense::click())).on_hover_text("Open the Project Check: accessibility problems and misspelled words");
+                    let words = ui.add(egui::Label::new(format!("{} {}", count, if count == 1 { "issue" } else { "issues" })).sense(egui::Sense::click())).on_hover_text("Open the Project Check: accessibility problems and misspelled words");
                     if glyph.clicked() || words.clicked() { open_checker = true; }
                     ui.separator();
                 }
@@ -2904,7 +3096,7 @@ impl App {
                         if ui.add(egui::Button::new(format!("{:.0}%", scale * 100.0)).frame(false)).on_hover_text("Actual size").clicked() { zoom_to = Some(1.0); }
                         // A view setting, with the zoom: it only changes how the canvas draws, and is not saved with the project.
                         ui.separator();
-                        ui.checkbox(&mut self.view.show_hidden, "Outline hidden objects").on_hover_text("Draw a dashed outline where an object that is hidden when the slide starts sits");
+                        crate::panel::toggle(ui, &mut self.view.show_hidden, "Outline Hidden Objects", "Draw a dashed outline where an object that is hidden when the slide starts sits");
                     });
                 }
             });
@@ -2955,7 +3147,8 @@ impl App {
         p.normalize_scenes();
         p.ensure_layouts();
         self.project = Some(p);
-        self.scene_view = false;
+        // A new project opens on its Scene View, as an opened one does: slides are added and opened from there.
+        self.scene_view = self.open_to_scene_view;
         self.file_view = false;
         self.file_page = backstage::FilePage::Info;
         self.path = None;
@@ -2978,6 +3171,7 @@ impl App {
             for b in l.sections[0].blocks.iter_mut() { b.id = self.new_id("block"); }
         }
         self.project = Some(p);
+        self.web_tabs.clear();
         self.scene_view = false;
         self.file_view = false;
         self.file_page = backstage::FilePage::Info;
@@ -3004,6 +3198,13 @@ impl App {
         let cascade = (slide.layers[li].objects.len() % 8) as f32 * 36.0;
         obj.x = ((slide.width - obj.w) / 2.0 + cascade - 120.0).round().max(0.0);
         obj.y = ((slide.height - obj.h) / 2.0 + cascade - 120.0).round().max(0.0);
+        // A shape added while a state is edited starts on the object that state belongs to.
+        if let (true, Some(sw)) = (self.view.state_editing, self.swap.as_ref()) {
+            if let Some(o) = slide.layers.iter().flat_map(|l| l.objects.iter()).find(|o| o.id == sw.owner()) {
+                obj.x = (o.x + (o.w - obj.w) / 2.0).round();
+                obj.y = (o.y + (o.h - obj.h) / 2.0).round();
+            }
+        }
         self.snapshot();
         let slide = &mut self.project.as_mut().unwrap().slide_mut(self.view.slide);
         slide.layers[li].objects.push(obj);
@@ -3033,7 +3234,7 @@ impl App {
 
     fn insert_ellipse(&mut self) {
         let mut o = blank_object(self.new_id("obj"), "Ellipse", Kind::Ellipse, 0.0, 0.0, 360.0, 360.0);
-        o.fill = Some(Rgba(3, 83, 158, 255));
+        outlined(&mut o);
         self.insert(o);
     }
 
@@ -3103,7 +3304,6 @@ impl App {
             "line" => return self.insert_line(),
             _ => {}
         }
-        let accent = self.project.as_ref().map(|p| p.theme.color(4)).unwrap_or(Rgba(3, 83, 158, 255));
         let (w, h) = match name { "rightArrow" | "leftArrow" | "leftRightArrow" | "chevron" | "homePlate" | "trapezoid" | "parallelogram" | "wedgeRectCallout" | "roundRect" | "flowChartTerminator" => (480.0, 280.0), _ => (320.0, 320.0) };
         let (kind, radius) = match preset(name, w, h, &|_, d| d) {
             Preset::Path(cmds) => (Kind::Path(cmds), 0.0),
@@ -3114,13 +3314,13 @@ impl App {
         let label = brainbend_doc::shapes::GALLERY.iter().find(|g| g.0 == name).map(|g| g.1).unwrap_or("Shape");
         let mut o = blank_object(self.new_id("obj"), label, kind, 0.0, 0.0, w, h);
         o.radius = radius;
-        o.fill = Some(accent);
+        outlined(&mut o);
         self.insert(o);
     }
 
     fn insert_rect(&mut self) {
         let mut o = blank_object(self.new_id("obj"), "Rectangle", Kind::Rect, 0.0, 0.0, 480.0, 280.0);
-        o.fill = Some(Rgba(3, 83, 158, 255));
+        outlined(&mut o);
         self.insert(o);
     }
 
@@ -3222,6 +3422,12 @@ impl App {
     }
 
     fn insert_image_file(&mut self, path: &std::path::Path) -> bool {
+        // An SVG that can become shapes asks which it should be.
+        if self.offer_svg_shapes(path) { return true; }
+        self.insert_picture_file(path)
+    }
+
+    fn insert_picture_file(&mut self, path: &std::path::Path) -> bool {
         let Some((key, name, w, h)) = self.load_image_file(path) else { return false };
         let fit = (900.0 / w).min(700.0 / h).min(1.0);
         let mut o = blank_object(self.new_id("obj"), &name, Kind::Image, 0.0, 0.0, (w * fit).round(), (h * fit).round());
@@ -3292,6 +3498,8 @@ impl App {
         if self.scene_tabs.as_ref().is_some_and(|t| t.len() > 1) { self.scene_to_slide = true; } else { self.new_tab_request = true; }
         self.open_slide(i);
     }
+
+
 
     fn open_slide(&mut self, i: usize) {
         self.view.slide = i;
@@ -3457,6 +3665,41 @@ impl App {
         (cells, edges)
     }
 
+    /// Whether any slide of the scene jumps to another slide of it. Such a scene is drawn as a flow in every list view; a sequential one is a plain list.
+    fn scene_branches(&self, si: usize) -> bool {
+        let Some(p) = self.project.as_ref() else { return false };
+        let slides = p.scene_slides(si);
+        slides.iter().any(|&i| p.slide(i).triggers.iter().any(|t| matches!(&t.action, Action::JumpToSlide(to) if slides.iter().any(|&j| j != i && p.slide(j).id == *to))))
+    }
+
+    /// A scene that branches as an outline: (slide, depth, how many other slides also jump to it), each slide under the one that reaches
+    /// it first, in the order the flow uses. Empty for a sequential scene.
+    fn scene_outline(&self, si: usize) -> Vec<(usize, usize, usize)> {
+        if !self.scene_branches(si) { return vec![]; }
+        let p = self.project.as_ref().unwrap();
+        let slides = p.scene_slides(si);
+        let jumps_to = |j: usize, id: &str| p.slide(j).triggers.iter().any(|t| matches!(&t.action, Action::JumpToSlide(to) if to == id));
+        let (_, edges) = self.scene_layout(si);
+        let mut kids: HashMap<usize, Vec<usize>> = HashMap::new();
+        for &(a, b) in &edges { kids.entry(a).or_default().push(b); }
+        fn walk(v: usize, depth: usize, kids: &HashMap<usize, Vec<usize>>, out: &mut Vec<(usize, usize)>) {
+            out.push((v, depth));
+            for &k in kids.get(&v).into_iter().flatten() { walk(k, depth + 1, kids, out); }
+        }
+        let mut flat: Vec<(usize, usize)> = vec![];
+        for &r in slides.iter().filter(|r| !edges.iter().any(|e| e.1 == **r)) { walk(r, 0, &kids, &mut flat); }
+        flat.into_iter().map(|(v, depth)| {
+            let id = p.slide(v).id.clone();
+            let from = slides.iter().filter(|&&j| j != v && jumps_to(j, &id)).count();
+            (v, depth, from.saturating_sub(1))
+        }).collect()
+    }
+
+    /// Whether the Slide List draws scene `si` as a flow: a branching scene as the author chose (Flow or Outline), a sequential one in the Large view.
+    fn slides_as_flow(&self, si: usize) -> bool {
+        if self.scene_branches(si) { self.slides_flow } else { self.slides_list == list_view::ListMode::Large }
+    }
+
     /// Display number of each slide in a scene: reading order of the flow (top to bottom, left to right),
     /// so the numbers follow what the layout shows. Keyed by slide index.
     fn scene_numbers(&self, si: usize) -> HashMap<usize, usize> {
@@ -3465,26 +3708,150 @@ impl App {
         cells.iter().enumerate().map(|(n, c)| (c.0, n + 1)).collect()
     }
 
+    /// One scene as rows in the order of its slides (the Icons and Text modes of the Slide List): the same clicks as the flow's thumbnails.
+    /// Returns the slide clicked and the slide double-clicked.
+    fn scene_rows(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, si: usize, mode: list_view::ListMode) -> (Option<usize>, Option<usize>) {
+        // A scene that branches is an outline: each slide under the one that reaches it. A sequential scene is a plain list.
+        let outline = self.scene_outline(si);
+        let order: Vec<(usize, usize, usize)> = if outline.is_empty() { self.project.as_ref().unwrap().scene_slides(si).into_iter().map(|i| (i, 0, 0)).collect() } else { outline.clone() };
+        let numbers = if outline.is_empty() { None } else { Some(self.scene_numbers(si)) };
+        let (mut select, mut open) = (None, None);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let drag_id = egui::Id::new("slides-drag");
+        let mut dragging: Option<usize> = ui.data(|d| d.get_temp(drag_id));
+        let mut rects: Vec<(egui::Rect, usize)> = vec![];
+        for (i, depth, also) in order {
+            let sl = self.project.as_ref().unwrap().slide(i).clone();
+            let in_selection = i == self.view.slide || self.slide_multi.contains(&sl.id);
+            let marked = in_selection || self.menu_pick.as_ref().is_some_and(|mp| mp.picked == sl.id);
+            if self.slide_rename == Some(i) {
+                let mut name = sl.name.clone();
+                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(ui.available_width()));
+                if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
+                if r.changed() && !name.trim().is_empty() { self.project.as_mut().unwrap().slide_mut(i).name = name; self.dirty = true; }
+                if r.lost_focus() {
+                    self.slide_rename = None;
+                    let t = self.project.as_ref().unwrap().slide(i).name.trim().to_string();
+                    self.project.as_mut().unwrap().slide_mut(i).name = t;
+                }
+                continue;
+            }
+            let kind = match &sl.kind { SlideKind::Normal => "Slide", SlideKind::Question(_) => "Question", SlideKind::Results => "Results" };
+            let icon = match &sl.kind { SlideKind::Normal => ribbon::FRAME, SlideKind::Question(_) => ribbon::QUESTION, SlideKind::Results => ribbon::CHECK };
+            let objects: usize = sl.layers.iter().map(|l| l.objects.len()).sum();
+            let mut detail = format!("{kind}, {objects} object{}", if objects == 1 { "" } else { "s" });
+            let mut title = sl.name.clone();
+            if also > 0 {
+                title = format!("{title} (+{also})");
+                detail = format!("{detail}, also reached from {also} other slide{}", if also == 1 { "" } else { "s" });
+            }
+            let number = match &numbers { Some(n) => n.get(&i).map(|n| format!("{}.{}", si + 1, n)), None => Some(self.slide_number(i)) };
+            let spec = list_view::RowSpec { icon, title: &title, detail: &detail, number, depth, selected: marked, bold: false, caret: None };
+            let out = list_view::row(ui, mode, &spec, &mut |p, r| {
+                if matches!(sl.kind, SlideKind::Normal) {
+                    self.paint_backdrop(ctx, p, r.min, r.width() / sl.width, &sl);
+                    let layers = start_layers(&sl);
+                    self.paint_slide(ctx, p, r.min, r.width() / sl.width, &sl, &layers, None);
+                } else {
+                    p.rect_filled(r, 1.0, egui::Color32::from_rgb(244, 246, 249));
+                    p.text(r.center(), egui::Align2::CENTER_CENTER, kind, egui::FontId::proportional(11.0), egui::Color32::from_rgb(3, 83, 158));
+                }
+            });
+            let resp = out.resp;
+            rects.push((resp.rect, i));
+            // A slide that takes part in a branch is placed by its links, so it is not dragged to a new place in the list.
+            if resp.drag_started() && self.slide_follows_order(i) { dragging = Some(i); }
+            // Pressing on a slide gives the slide list the keyboard.
+            if resp.hovered() && ctx.input(|inp| inp.pointer.any_pressed()) { self.slides_focus = true; self.slide_hit = true; }
+            if resp.secondary_clicked() && !in_selection && !self.scene_view {
+                self.menu_pick = Some(MenuPick { picked: sl.id.clone(), pass: ctx.cumulative_pass_nr() });
+            } else if resp.secondary_clicked() && !in_selection {
+                self.slide_multi.clear();
+                select = Some(i);
+                self.view.slide = i;
+            }
+            resp.context_menu(|ui| {
+                if !in_selection && !self.scene_view { self.with_menu_target(i, |a| a.slide_context_menu(ui)); } else { self.slide_context_menu(ui); }
+            });
+            if resp.double_clicked() || resp.middle_clicked() { open = Some(i); }
+            else if resp.clicked() {
+                let (cmd, shift) = ctx.input(|inp| (inp.modifiers.command, inp.modifiers.shift));
+                if cmd && i != self.view.slide {
+                    if let Some(k) = self.slide_multi.iter().position(|m| *m == sl.id) { self.slide_multi.remove(k); } else { self.slide_multi.push(sl.id.clone()); }
+                } else if shift {
+                    let (a, b) = (self.view.slide.min(i), self.view.slide.max(i));
+                    let ids: Vec<String> = self.project.as_ref().unwrap().slides[a..=b].iter().map(|s| s.id.clone()).collect();
+                    let cur_id = self.project.as_ref().unwrap().slide(self.view.slide).id.clone();
+                    self.slide_multi = ids.into_iter().filter(|x| *x != cur_id).collect();
+                } else {
+                    self.slide_multi.clear();
+                    select = Some(i);
+                }
+            }
+        }
+        // A drag in progress: the line where the slide (or the selected slides) would land, and the move when the pointer is let go.
+        if let Some(from) = dragging {
+            let over = ctx.input(|i| i.pointer.interact_pos()).and_then(|p| rects.iter().find(|(r, _)| r.contains(p)).map(|(r, t)| (*r, *t, p.y > r.center().y)));
+            if let Some((r, _, below)) = over { list_view::drop_line(ui, r, below); }
+            if ctx.input(|i| i.pointer.any_released()) {
+                if let Some((_, target, below)) = over { self.move_slides_to(from, target, below); }
+                dragging = None;
+            }
+        }
+        ui.data_mut(|d| match dragging { Some(v) => { d.insert_temp(drag_id, v); } None => d.remove::<usize>(drag_id) });
+        (select, open)
+    }
+
+    /// Drop slide `from` (with the rest of the selection, when it is part of it) just above or below slide `target`, in the same scene.
+    fn move_slides_to(&mut self, from: usize, target: usize, below: bool) {
+        let Some(p) = &self.project else { return };
+        let scene = p.slide(target).scene.clone();
+        let mut sel = self.slide_selection();
+        if !sel.contains(&from) { sel = vec![from]; }
+        sel.retain(|&i| p.slide(i).scene == scene);
+        sel.sort_unstable();
+        if sel.is_empty() || sel.contains(&target) { return; }
+        // Dropped where it already is.
+        let (first, last) = (sel[0], *sel.last().unwrap());
+        if (!below && target == last + 1) || (below && target + 1 == first) { return; }
+        let ids: Vec<String> = sel.iter().map(|&i| p.slide(i).id.clone()).collect();
+        let target_id = p.slide(target).id.clone();
+        let keep = p.slide(self.view.slide).id.clone();
+        let before: Vec<String> = p.slides.iter().map(|s| s.id.clone()).collect();
+        self.snapshot();
+        let p = self.project.as_mut().unwrap();
+        let mut moving = vec![];
+        for id in &ids { if let Some(k) = p.slides.iter().position(|s| s.id == *id) { moving.push(p.slides.remove(k)); } }
+        let at = p.slides.iter().position(|s| s.id == target_id).map(|k| if below { k + 1 } else { k }).unwrap_or(p.slides.len());
+        for (n, s) in moving.into_iter().enumerate() { p.slides.insert(at + n, s); }
+        self.view.slide = p.slides.iter().position(|s| s.id == keep).unwrap_or(0);
+        if p.slides.iter().map(|s| &s.id).ne(before.iter()) { self.dirty = true; }
+    }
+
     /// Draw one scene as a flow of slide thumbnails `tw` wide. Returns the slide clicked and the slide double-clicked.
-    fn scene_flow(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, si: usize, tw: f32, fit: Option<f32>) -> (Option<usize>, Option<usize>) {
+    fn scene_flow(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, si: usize, tw: f32, fit: Option<f32>, mode: list_view::ListMode) -> (Option<usize>, Option<usize>) {
         let (cells, edges) = self.scene_layout(si);
         // With `fit` (the width available), thumbnails scale to fill it and the flow is centred.
         let n_cols = cells.iter().map(|c| c.2).fold(0.0f32, f32::max) + 1.0;
-        let tw = fit.map(|w| ((w + 14.0) / n_cols - 22.0).clamp(40.0, 130.0)).unwrap_or(tw);
+        // Icons and Text draw the same flow with small nodes (the row of the plain list) in place of thumbnails.
+        let compact = mode != list_view::ListMode::Large;
+        let tw = fit.map(|w| ((w + 14.0) / n_cols - 22.0).clamp(if compact { 116.0 } else { 72.0 }, if compact { 190.0 } else { 130.0 })).unwrap_or(tw);
         let (sw, sh) = {
             let p = self.project.as_ref().unwrap();
             let f = &p.slide(cells[0].0);
             (f.width, f.height)
         };
-        let th = tw * sh / sw;
-        let (cw, ch) = (tw + 8.0 + 14.0, th + 8.0 + 18.0 + 24.0);
+        // A name wraps onto two lines under a thumbnail and inside a small node, so enough of it shows to tell the slides apart.
+        let node_h = 40.0;
+        let th = if compact { node_h - 8.0 - 18.0 } else { tw * sh / sw };
+        let (cw, ch) = (tw + 8.0 + 14.0, if compact { node_h + 22.0 } else { th + 8.0 + 32.0 + 22.0 });
         let cols = cells.iter().map(|c| c.2).fold(0.0f32, f32::max) + 1.0;
         let rows = cells.iter().map(|c| c.1).max().unwrap_or(0) + 1;
         // The last column has no trailing gap, so the flow is centred on what is actually drawn.
         let flow_w = cols * cw - 14.0;
         let (outer, _) = ui.allocate_exact_size(egui::vec2(flow_w.max(fit.unwrap_or(0.0)), rows as f32 * ch), egui::Sense::hover());
         let rect = egui::Rect::from_min_size(outer.min + egui::vec2((outer.width() - flow_w) / 2.0, 0.0), egui::vec2(flow_w, outer.height()));
-        let cell_rect = |row: usize, col: f32| egui::Rect::from_min_size(rect.min + egui::vec2(col * cw, row as f32 * ch), egui::vec2(tw + 8.0, th + 8.0 + 18.0));
+        let cell_rect = |row: usize, col: f32| egui::Rect::from_min_size(rect.min + egui::vec2(col * cw, row as f32 * ch), egui::vec2(tw + 8.0, if compact { node_h } else { th + 8.0 + 32.0 }));
         let mut by_slide: HashMap<usize, egui::Rect> = HashMap::new();
         for &(i, row, col) in &cells { by_slide.insert(i, cell_rect(row, col)); }
         let stroke = egui::Stroke::new(1.5, ui.visuals().text_color().gamma_multiply(0.55));
@@ -3523,7 +3890,42 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let marked = i == self.view.slide || self.slide_multi.contains(&self.project.as_ref().unwrap().slide(i).id) || self.menu_pick.as_ref().is_some_and(|mp| mp.picked == self.project.as_ref().unwrap().slide(i).id);
                 let in_selection = i == self.view.slide || self.slide_multi.contains(&self.project.as_ref().unwrap().slide(i).id);
-                let resp = self.slide_thumbnail(ui, ctx, i, tw, marked);
+                let resp = if compact {
+                    let name = self.project.as_ref().unwrap().slide(i).name.clone();
+                    if self.slide_rename == Some(i) {
+                        let mut name = name;
+                        let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(tw));
+                        if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
+                        if r.changed() && !name.trim().is_empty() { self.project.as_mut().unwrap().slide_mut(i).name = name; self.dirty = true; }
+                        if r.lost_focus() {
+                            self.slide_rename = None;
+                            let t = self.project.as_ref().unwrap().slide(i).name.trim().to_string();
+                            self.project.as_mut().unwrap().slide_mut(i).name = t;
+                        }
+                        return;
+                    }
+                    let sl = self.project.as_ref().unwrap().slide(i);
+                    let icon = match &sl.kind { SlideKind::Normal => ribbon::FRAME, SlideKind::Question(_) => ribbon::QUESTION, SlideKind::Results => ribbon::CHECK };
+                    let (nr, resp) = ui.allocate_exact_size(egui::vec2(tw + 8.0, node_h), egui::Sense::click_and_drag());
+                    let painter = ui.painter_at(nr);
+                    if marked { painter.rect_filled(nr, 4.0, ribbon::ACCENT); } else if resp.hovered() { painter.rect_filled(nr, 4.0, ui.visuals().text_color().gamma_multiply(0.08)); }
+                    let fg = if marked { egui::Color32::WHITE } else { ui.visuals().text_color() };
+                    let mut x = nr.left() + 6.0;
+                    if mode == list_view::ListMode::Icon {
+                        painter.text(egui::pos2(x + 8.0, nr.center().y), egui::Align2::CENTER_CENTER, ribbon::icon_str(icon), ribbon::icon_font(icon, 16.0), fg);
+                        x += 24.0;
+                    }
+                    // (room is kept at the right for the jump marker when there is one)
+                    let right = nr.right() - 6.0 - if chips.iter().any(|c| c.0 == i) { 20.0 } else { 0.0 };
+                    let mut job = egui::text::LayoutJob::simple(name.clone(), egui::FontId::proportional(12.5), fg, (right - x).max(20.0));
+                    job.wrap.max_rows = 2;
+                    let g = painter.layout_job(job);
+                    painter.galley(egui::pos2(x, nr.center().y - g.size().y / 2.0), g, fg);
+                    // (a narrow node has room for the name, not the number; the number is in the tip)
+                    resp.on_hover_text(format!("{}.{}  {}", si + 1, numbers.get(&i).copied().unwrap_or(0), name))
+                } else {
+                    self.slide_thumbnail(ui, ctx, i, tw, marked)
+                };
                 // Pressing on a slide gives the slide list (or Scene View) the keyboard.
                 if resp.hovered() && ctx.input(|inp| inp.pointer.any_pressed()) { self.slides_focus = true; self.slide_hit = true; }
                 if resp.secondary_clicked() && !in_selection && !self.scene_view {
@@ -3538,7 +3940,9 @@ impl App {
                 resp.context_menu(|ui| {
                     if !in_selection && !self.scene_view { self.with_menu_target(i, |a| a.slide_context_menu(ui)); } else { self.slide_context_menu(ui); }
                 });
-                if resp.double_clicked() || resp.middle_clicked() { open = Some(i); }
+                // On a small node the name is the node, so a double-click renames it (as on the name under a thumbnail); middle-click opens.
+                if compact && resp.double_clicked() { start_slide_rename = Some(i); }
+                else if (!compact && resp.double_clicked()) || resp.middle_clicked() { open = Some(i); }
                 else if resp.clicked() {
                     let (cmd, shift) = ctx.input(|inp| (inp.modifiers.command, inp.modifiers.shift));
                     let id = self.project.as_ref().unwrap().slide(i).id.clone();
@@ -3557,7 +3961,9 @@ impl App {
                     }
                 }
                 let n = numbers.get(&i).copied().unwrap_or(0);
-                if self.slide_rename == Some(i) {
+                if compact {
+                    // (the name and number are on the node)
+                } else if self.slide_rename == Some(i) {
                     let mut name = self.project.as_ref().unwrap().slide(i).name.clone();
                     let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(tw));
                     if !r.has_focus() && !r.lost_focus() { r.request_focus(); }
@@ -3570,14 +3976,16 @@ impl App {
                     }
                 } else {
                     let p = self.project.as_ref().unwrap();
-                    let l = ui.add(egui::Label::new(egui::RichText::new(format!("{}.{} {}", si + 1, n, p.slide(i).name)).size(11.5)).truncate().sense(egui::Sense::click()));
+                    let mut job = egui::text::LayoutJob::simple(format!("{}.{} {}", si + 1, n, p.slide(i).name), egui::FontId::proportional(11.5), ui.visuals().text_color(), tw + 8.0);
+                    job.wrap.max_rows = 2;
+                    let l = ui.add(egui::Label::new(job).sense(egui::Sense::click()));
                     if l.double_clicked() { start_slide_rename = Some(i); }
                 }
             });
             if let Some((_, targets)) = chips.iter().find(|c| c.0 == i) {
                 let p = self.project.as_ref().unwrap();
                 let icon = if targets[0] < i { ribbon::ARROW_UP } else { ribbon::ARROW_DOWN };
-                let chip = egui::Rect::from_center_size(egui::pos2(r.left() + 4.0 + tw - 11.0, r.top() + 4.0 + th - 11.0), egui::vec2(16.0, 16.0));
+                let chip = if compact { egui::Rect::from_center_size(egui::pos2(r.right() - 12.0, r.center().y), egui::vec2(16.0, 16.0)) } else { egui::Rect::from_center_size(egui::pos2(r.left() + 4.0 + tw - 11.0, r.top() + 4.0 + th - 11.0), egui::vec2(16.0, 16.0)) };
                 let resp = ui.interact(chip, egui::Id::new(("jump-chip", i)), egui::Sense::click());
                 let fill = if resp.hovered() { ribbon::ACCENT_HOVER } else { ribbon::ACCENT };
                 ui.painter().circle_filled(chip.center(), 8.0, fill);
@@ -3610,6 +4018,7 @@ impl App {
         let mut delete: Option<usize> = None;
         let mut mv: Option<(usize, bool)> = None;
         let mut rename: Option<usize> = None;
+        let mut add_scene = false;
         let card_bg = if ui.visuals().dark_mode { egui::Color32::from_gray(48) } else { egui::Color32::WHITE };
         let avail = ui.available_width();
         // Pack scene cards into rows that fit the window, then centre each row.
@@ -3655,27 +4064,27 @@ impl App {
                                     let l = ui.add(egui::Label::new(egui::RichText::new(format!("{} {}", si + 1, name)).strong()).sense(egui::Sense::click()));
                                     if l.double_clicked() { rename = Some(si); }
                                     l.context_menu(|ui| {
-                                        ui.menu_button("New slide here", |ui| self.new_slide_items(ui, Some(si)));
+                                        ui.menu_button("New Slide Here", |ui| self.new_slide_items(ui, Some(si)));
                                         ui.separator();
                                         if ui.button("Rename").clicked() { rename = Some(si); ui.close(); }
-                                        if ui.add_enabled(si > 0, egui::Button::new("Move earlier")).clicked() { mv = Some((si, false)); ui.close(); }
-                                        if ui.add_enabled(si + 1 < n_scenes, egui::Button::new("Move later")).clicked() { mv = Some((si, true)); ui.close(); }
+                                        if ui.add_enabled(si > 0, egui::Button::new("Move Earlier")).clicked() { mv = Some((si, false)); ui.close(); }
+                                        if ui.add_enabled(si + 1 < n_scenes, egui::Button::new("Move Later")).clicked() { mv = Some((si, true)); ui.close(); }
                                         ui.separator();
-                                        if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete scene")).clicked() { delete = Some(si); ui.close(); }
+                                        if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete Scene")).clicked() { delete = Some(si); ui.close(); }
                                     });
                                 }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.menu_button(egui::RichText::new(ribbon::CARET.to_string()).family(ribbon::icons()), |ui| {
                                         if ui.button("Rename").clicked() { rename = Some(si); ui.close(); }
-                                        if ui.add_enabled(si > 0, egui::Button::new("Move earlier")).clicked() { mv = Some((si, false)); ui.close(); }
-                                        if ui.add_enabled(si + 1 < n_scenes, egui::Button::new("Move later")).clicked() { mv = Some((si, true)); ui.close(); }
+                                        if ui.add_enabled(si > 0, egui::Button::new("Move Earlier")).clicked() { mv = Some((si, false)); ui.close(); }
+                                        if ui.add_enabled(si + 1 < n_scenes, egui::Button::new("Move Later")).clicked() { mv = Some((si, true)); ui.close(); }
                                         ui.separator();
-                                        if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete scene")).on_hover_text("Deletes the scene and its slides").clicked() { delete = Some(si); ui.close(); }
+                                        if ui.add_enabled(n_scenes > 1, egui::Button::new("Delete Scene")).on_hover_text("Deletes the scene and its slides").clicked() { delete = Some(si); ui.close(); }
                                     });
                                 });
                             });
                             ui.add_space(6.0);
-                            let (sel, opn) = self.scene_flow(ui, ctx, si, 84.0, None);
+                            let (sel, opn) = self.scene_flow(ui, ctx, si, 84.0, None, list_view::ListMode::Large);
                             if sel.is_some() { select = sel; }
                             if opn.is_some() { open = opn; }
                         });
@@ -3683,6 +4092,12 @@ impl App {
                 }
             });
             }
+            // A visible way to add a scene, the same as the web lesson's "+ Add Section".
+            ui.horizontal(|ui| {
+                ui.add_space(((avail - 110.0) / 2.0).max(0.0));
+                if ui.button("+ Add Scene").clicked() { add_scene = true; }
+            });
+            ui.add_space(24.0);
         });
         if rename.is_some() { self.snapshot(); self.scene_rename = rename; }
         if let Some(i) = select { self.view.slide = i; self.view.layer = 0; self.view.selected = None; self.reset_visibility(); }
@@ -3691,6 +4106,7 @@ impl App {
         }
         if let Some((si, down)) = mv { self.move_scene(si, down); }
         if let Some(si) = delete { self.delete_scene(si); }
+        if add_scene { self.add_scene(); }
     }
 
     #[allow(dead_code)]
@@ -3860,6 +4276,22 @@ impl App {
         self.reset_visibility();
     }
 
+    /// Whether a slide's place in the list is what decides where Next goes: no trigger jumps from it, and no trigger jumps to it. A slide
+    /// that takes part in a branch is placed by its links instead, so moving it up or down means nothing.
+    fn slide_follows_order(&self, i: usize) -> bool {
+        let Some(p) = &self.project else { return false };
+        let id = &p.slide(i).id;
+        let jumps = |s: &brainbend_doc::Slide| s.triggers.iter().any(|t| matches!(&t.action, Action::JumpToSlide(_)));
+        !jumps(p.slide(i)) && !p.slides.iter().any(|s| s.triggers.iter().any(|t| matches!(&t.action, Action::JumpToSlide(to) if to == id)))
+    }
+
+    /// Whether the menus offer Move up and Move down at all. Not in the flow views (the Large slide list and the Scene View), where a slide sits
+    /// where its links put it, and not when a chosen slide takes part in a branch.
+    fn move_slides_offered(&self) -> bool {
+        if self.scene_view || (self.project.is_some() && self.slides_as_flow(self.current_scene())) { return false; }
+        self.slide_selection().iter().all(|&i| self.slide_follows_order(i))
+    }
+
     /// Whether the selected slides can move one place up or down (they stay inside their scene).
     fn can_move_slides(&self, down: bool) -> bool {
         let Some(p) = &self.project else { return false };
@@ -3923,6 +4355,28 @@ impl App {
 
     /// Right-click menu on the slide canvas.
     fn object_context_menu(&mut self, ui: &mut egui::Ui) {
+        if let Some((w, li, oi)) = ui.data(|d| d.get_temp::<Option<(String, usize, usize)>>(egui::Id::new("spell-canvas-pick"))).flatten() {
+            let sugg = brainbend_spell::suggest(&w);
+            for s in &sugg {
+                if ui.button(s).clicked() {
+                    let slide = self.view.slide;
+                    self.snapshot();
+                    if let Some(o) = self.project.as_mut().and_then(|p| p.slide_get_mut(slide)).and_then(|sl| sl.layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) {
+                        if let Some(at) = o.text.find(&w) { o.text.replace_range(at..at + w.len(), s); }
+                    }
+                    ui.close();
+                }
+            }
+            if sugg.is_empty() { ui.weak("No suggestions"); }
+            if ui.button("Ignore").clicked() { self.spell.get_or_insert_with(Default::default).ignore.insert(w.to_lowercase()); ui.close(); }
+            if ui.button("Add to Dictionary").clicked() {
+                self.snapshot();
+                let lw = w.to_lowercase();
+                if let Some(p) = self.project.as_mut() { if !p.custom_words.contains(&lw) { p.custom_words.push(lw); } }
+                ui.close();
+            }
+            ui.separator();
+        }
         let has_sel = self.view.selected.is_some();
         let n = self.selection().len();
         let normal = self.project.is_some();
@@ -3941,10 +4395,10 @@ impl App {
                 ui.separator();
                 let can_merge = self.cell_block().is_some_and(|(_, (r0, c0, r1, c1))| (r0, c0) != (r1, c1));
                 let can_split = self.selected_object().is_some_and(|o| o.table_span.is_some());
-                if ui.add_enabled(can_merge, egui::Button::new("Merge cells")).clicked() { self.merge_cells(); ui.close(); }
-                if ui.add_enabled(can_split, egui::Button::new("Split cell")).clicked() { self.split_cell(); ui.close(); }
+                if ui.add_enabled(can_merge, egui::Button::new("Merge Cells")).clicked() { self.merge_cells(); ui.close(); }
+                if ui.add_enabled(can_split, egui::Button::new("Split Cell")).clicked() { self.split_cell(); ui.close(); }
             });
-            ui.menu_button("Table style", |ui| {
+            ui.menu_button("Table Style", |ui| {
                 for st in brainbend_doc::tables::TableStyle::ALL {
                     if ui.button(st.label()).clicked() { self.restyle_table(st, self.table_opts); ui.close(); }
                 }
@@ -3956,10 +4410,10 @@ impl App {
             if ui.button("Delete").clicked() { self.delete_selected(); ui.close(); }
             ui.separator();
             ui.menu_button("Arrange", |ui| {
-                if ui.button("Bring to front").clicked() { self.reorder_selected(true); ui.close(); }
-                if ui.button("Bring forward").clicked() { self.reorder_step(true); ui.close(); }
-                if ui.button("Send backward").clicked() { self.reorder_step(false); ui.close(); }
-                if ui.button("Send to back").clicked() { self.reorder_selected(false); ui.close(); }
+                if ui.button("Bring to Front").clicked() { self.reorder_selected(true); ui.close(); }
+                if ui.button("Bring Forward").clicked() { self.reorder_step(true); ui.close(); }
+                if ui.button("Send Backward").clicked() { self.reorder_step(false); ui.close(); }
+                if ui.button("Send to Back").clicked() { self.reorder_selected(false); ui.close(); }
             });
             let can_restore = self.project.as_ref().is_some_and(|p| self.selection().iter().any(|&(li, oi)| p.slide_get(self.view.slide).and_then(|s| s.layers.get(li)).and_then(|l| l.objects.get(oi)).is_some_and(|o| natural_ratio(p, o).is_some())));
             if can_restore && ui.button("Restore Aspect Ratio").on_hover_text("Put a stretched picture or video back to the proportions of its file").clicked() { self.restore_aspect_ratio(); ui.close(); }
@@ -3967,25 +4421,30 @@ impl App {
                 for (label, axis, mode) in [("Left", 0u8, 0u8), ("Center", 0, 1), ("Right", 0, 2), ("Top", 1, 0), ("Middle", 1, 1), ("Bottom", 1, 2)] {
                     if ui.button(label).clicked() { self.align_selected_or_slide(axis, mode); ui.close(); }
                 }
+                ui.separator();
+                ui.add_enabled_ui(n > 2, |ui| {
+                    if ui.button("Distribute Horizontally").clicked() { self.align_selected(0, 3); ui.close(); }
+                    if ui.button("Distribute Vertically").clicked() { self.align_selected(1, 3); ui.close(); }
+                });
             });
             ui.separator();
             ui.add_enabled_ui(n > 1, |ui| { if ui.button("Group").clicked() { self.group_selected(); ui.close(); } });
             if ui.button("Ungroup").clicked() { self.ungroup_selected(); ui.close(); }
             ui.separator();
-            if self.panels.states && self.selected_object().is_some_and(states_panel::supports_states) && ui.button("Edit states…").clicked() { self.show_panel_tab(P_STATES); ui.close(); }
+            if self.panels.states && self.selected_object().is_some_and(states_panel::supports_states) && ui.button("Edit States…").clicked() { self.show_panel_tab(P_STATES); ui.close(); }
             if self.panels.triggers && ui.button("Triggers…").on_hover_text("Show this object's triggers").clicked() { self.right_tab = 1; ui.close(); }
         });
         if !has_sel {
             // On empty canvas: put something on the slide.
             ui.separator();
             ui.menu_button("Objects", |ui| {
-                if ui.button("Text box").clicked() { self.insert_text(); ui.close(); }
+                if ui.button("Text Box").clicked() { self.insert_text(); ui.close(); }
                 if ui.button("Rectangle").clicked() { self.insert_rect(); ui.close(); }
                 if ui.button("Ellipse").clicked() { self.insert_ellipse(); ui.close(); }
                 if ui.button("Button").clicked() { self.insert_button(); ui.close(); }
                 if ui.button("Picture…").clicked() { self.insert_image(); ui.close(); }
             });
-            if ui.button("New layer").clicked() { self.add_layer(); ui.close(); }
+            if ui.button("New Layer").clicked() { self.add_layer(); ui.close(); }
         }
     }
 
@@ -4009,11 +4468,14 @@ impl App {
     fn slide_context_menu(&mut self, ui: &mut egui::Ui) {
         let n = self.slide_selection().len();
         let many = n > 1;
-        ui.menu_button("New slide after", |ui| self.new_slide_items(ui, None));
+        ui.menu_button("New Slide After", |ui| self.new_slide_items(ui, None));
         if ui.button(if many { format!("Duplicate {n} slides") } else { "Duplicate".to_string() }).clicked() { self.duplicate_slides(); ui.close(); }
-        ui.add_enabled_ui(self.can_move_slides(false), |ui| { if ui.button("Move up").clicked() { self.move_slides(false); ui.close(); } });
-        ui.add_enabled_ui(self.can_move_slides(true), |ui| { if ui.button("Move down").clicked() { self.move_slides(true); ui.close(); } });
-        ui.menu_button("Move to scene", |ui| {
+        if !many && ui.button("Rename").on_hover_text("Or double-click its name").clicked() { self.snapshot(); self.slide_rename = Some(self.view.slide); ui.close(); }
+        if self.move_slides_offered() {
+            ui.add_enabled_ui(self.can_move_slides(false), |ui| { if ui.button("Move Up").clicked() { self.move_slides(false); ui.close(); } });
+            ui.add_enabled_ui(self.can_move_slides(true), |ui| { if ui.button("Move Down").clicked() { self.move_slides(true); ui.close(); } });
+        }
+        ui.menu_button("Move to Scene", |ui| {
             let names: Vec<String> = self.project.as_ref().unwrap().scenes.iter().map(|c| c.name.clone()).collect();
             for (si, nm) in names.iter().enumerate() {
                 if ui.button(nm).clicked() { self.move_selected_slides_to_scene(si); ui.close(); }
@@ -4021,7 +4483,7 @@ impl App {
         });
         // The slide that is showing in the tab already has it.
         let open_here = !self.scene_view && self.active_tab.and_then(|k| self.tabs.get(k)).zip(self.project.as_ref().and_then(|p| p.slide_get(self.view.slide))).is_some_and(|(t, s)| t.slide_id == s.id);
-        if ui.add_enabled(!open_here, egui::Button::new("Open in new tab")).on_disabled_hover_text("This slide is open in the tab that is showing").clicked() {
+        if ui.add_enabled(!open_here, egui::Button::new("Open in New Tab")).on_disabled_hover_text("This slide is open in the tab that is showing").clicked() {
             self.new_tab_request = true;
             self.scene_view = false;
             self.view.layer = 0;
@@ -4029,10 +4491,10 @@ impl App {
             self.reset_visibility();
             ui.close();
         }
-        if ui.button("Open in new window").on_hover_text("Work on this slide in a window of its own").clicked() { let i = self.view.slide; self.open_slide_window(i); ui.close(); }
+        if ui.button("Open in New Window").on_hover_text("Work on this slide in a window of its own").clicked() { let i = self.view.slide; self.open_slide_window(i); ui.close(); }
         ui.separator();
-        if ui.button("Preview from here").clicked() { self.preview(PreviewScope::FromHere); ui.close(); }
-        if many && ui.button("Preview selected slides").clicked() { self.preview(PreviewScope::Selected); ui.close(); }
+        if ui.button("Preview From Here").clicked() { self.preview(PreviewScope::FromHere); ui.close(); }
+        if many && ui.button("Preview Selected Slides").clicked() { self.preview(PreviewScope::Selected); ui.close(); }
         ui.separator();
         if ui.button(if many { format!("Delete {n} slides") } else { "Delete".to_string() }).clicked() { self.pending_delete = Some(self.slide_selection()); ui.ctx().request_repaint(); ui.close(); }
     }
@@ -4142,10 +4604,12 @@ impl App {
         let (w, h) = if aspect >= 1.0 { (200.0, 200.0 / aspect) } else { (200.0 * aspect, 200.0) };
         let silhouette = brainbend_doc::shapes::silhouette(&cmds);
         let mut o = blank_object(self.new_id("obj"), &icon.title(), Kind::Path(cmds), 0.0, 0.0, w, h);
-        // Lines in the outline color, and no fill until the author gives the inside one.
-        o.stroke = Some(Stroke { color: self.project.as_ref().and_then(|p| p.theme.colors.first().copied()).unwrap_or(Rgba(34, 34, 34, 255)), width: 0.0 });
+        // Artwork: its lines in black, as thick as the library designed them (so it looks as drawn), and no fill until the author gives the inside one. The
+        // outline size is then the thickness of the lines, and it stays that when the icon is made bigger or smaller. (It holds no text.)
+        o.stroke = Some(Stroke { color: Rgba(0, 0, 0, 255), width: (icons::designed_weight(icon.ch, w, h) * 2.0).round() / 2.0 });
         o.icon = Some(silhouette);
         o.alt = icon.title();
+        icons::make_live(&mut o, icon.ch);
         self.insert(o);
     }
 
@@ -4303,8 +4767,6 @@ impl App {
     /// color with readable text, the text kept clear of the pointer.
     fn insert_caption(&mut self, i: usize) {
         use brainbend_doc::shapes::{caption, CAPTIONS, Preset};
-        let accent = self.project.as_ref().map(|p| p.theme.color(4)).unwrap_or(Rgba(3, 83, 158, 255));
-        let ink = self.project.as_ref().and_then(|p| p.theme.colors.first().copied()).unwrap_or(Rgba(34, 34, 34, 255));
         let (w, h) = (520.0, 300.0);
         let (preset, clear) = caption(i, w, h);
         let (kind, radius) = match preset {
@@ -4315,12 +4777,9 @@ impl App {
         };
         let mut o = blank_object(self.new_id("obj"), CAPTIONS[i].0, kind, 0.0, 0.0, w, h);
         o.radius = radius;
-        o.fill = Some(accent);
-        o.stroke = Some(Stroke { color: Rgba(accent.0 / 2, accent.1 / 2, accent.2 / 2, 255), width: 2.0 });
+        outlined(&mut o);
         o.text = "Type your caption".into();
-        let white = Rgba(255, 255, 255, 255);
-        let contrast = |c: Rgba| brainbend_doc::check::contrast_ratio(c, accent);
-        o.style = plain_style(36.0, if contrast(white) >= contrast(ink) { white } else { ink }, false, Align::Center);
+        // The words sit in the bubble, clear of its pointer.
         o.margins = [24.0, 12.0, 24.0, 12.0 + clear * h];
         self.insert(o);
     }
@@ -4350,21 +4809,19 @@ impl App {
     /// The States tab body: the cards and toolbar of the selected object's states. Edits made anywhere in the
     /// editor while a state is viewed go to that state (see `begin_state_swap`).
     fn states_tab(&mut self, ui: &mut egui::Ui, slide_idx: usize) {
-        let Some((li, oi)) = self.view.selected else {
-            ui.horizontal(|ui| {
-                if ui.button("DONE").clicked() { self.show_panel_tab(P_TIMELINE); }
-                ui.weak("Select an object to see its states.");
-            });
+        // The object whose states are shown: the selected one, or, while a state is being edited, the object it belongs to (the selection
+        // may be one of the state's shapes).
+        let owner = if self.view.state_editing { self.view.state_view.as_ref().map(|(id, _)| id.clone()) } else { None };
+        let owner_at = owner.and_then(|id| self.project.as_ref()?.slide_get(slide_idx)?.layers.iter().enumerate().find_map(|(li, l)| l.objects.iter().position(|o| o.id == id).map(|oi| (li, oi))));
+        let Some((li, oi)) = owner_at.or(self.view.selected) else {
+            ui.weak("Select an object to see its states.");
             return;
         };
         let proj = self.project.as_mut().unwrap();
         let before = proj.slides.clone();
         let Some(obj) = proj.slide_mut(slide_idx).layers.get_mut(li).and_then(|l| l.objects.get_mut(oi)) else { return };
         if !states_panel::supports_states(obj) {
-            ui.horizontal(|ui| {
-                if ui.button("DONE").clicked() { self.show_panel_tab(P_TIMELINE); }
-                ui.weak("States are not available for this kind of object.");
-            });
+            ui.weak("States are not available for this kind of object.");
             return;
         }
         let mut viewed = match &self.view.state_view {
@@ -4372,7 +4829,8 @@ impl App {
             _ => obj.initial_state.clone(),
         };
         let id = obj.id.clone();
-        let out = states_panel::editor(ui, obj, &mut viewed, &mut self.state_dim);
+        let out = states_panel::editor(ui, obj, &mut viewed, &mut self.state_dim, self.view.state_editing, self.state_cmd.take());
+        if out.focus { self.states_focus = true; self.states_hit = true; }
         self.view.state_view = Some((id, viewed.clone()));
         if out.changed {
             let mut before = before;
@@ -4380,10 +4838,7 @@ impl App {
             self.push_undo(before);
             self.dirty = true;
         }
-        if out.done {
-            self.show_panel_tab(P_TIMELINE);
-            self.view.state_view = None;
-        }
+        if let (Some((from, to)), Some(sw)) = (&out.renamed, self.swap.as_mut()) { sw.renamed(from, to); }
         if out.want_picture {
             if let Some((key, _, _, _)) = self.load_image_asset() {
                 self.snapshot();
@@ -4437,7 +4892,6 @@ impl App {
             ui.data_mut(|d| d.insert_temp(frozen_id, total));
         }
         let layer_name = layer.name.clone();
-        let timed_layer = layer.duration_ms.is_some();
 
         let mut len_edit: Option<Option<u32>> = None;
         let mut len_snap = false;
@@ -4451,7 +4905,7 @@ impl App {
             if r.changed() { len_edit = Some(Some((secs * 1000.0).round() as u32)); }
             // Shorten (or lengthen) the timeline to where the last object leaves.
             let fit = ((max_end as f32 / 100.0).ceil() * 100.0).max(1000.0) as u32;
-            if max_end > 0 && (total - fit as f32).abs() > 1.0 && ui.small_button("Fit to objects").on_hover_text("Make the timeline as long as the last object to leave. Objects that last until the end simply stay").clicked() {
+            if max_end > 0 && (total - fit as f32).abs() > 1.0 && ui.small_button("Fit to Objects").on_hover_text("Make the timeline as long as the last object to leave. Objects that last until the end simply stay").clicked() {
                 len_edit = Some(Some(fit));
                 len_snap = true;
             }
@@ -4532,12 +4986,12 @@ impl App {
                             if ui.button(if open { "Fold" } else { "Show members" }).clicked() { if !self.tl_open.remove(&gid) { self.tl_open.insert(gid.clone()); } ui.close(); }
                             if ui.button("Rename").clicked() { self.snapshot(); self.view.group_edit = Some(gid.clone()); ui.close(); }
                             ui.separator();
-                            if ui.button("Set start and length").on_hover_text("The same start and length for every member").clicked() { row_action = Some((top, 7)); ui.close(); }
-                            if ui.button("Show for the whole timeline").clicked() { row_action = Some((top, 8)); ui.close(); }
+                            if ui.button("Set Start and Length").on_hover_text("The same start and length for every member").clicked() { row_action = Some((top, 7)); ui.close(); }
+                            if ui.button("Show for the Whole Timeline").clicked() { row_action = Some((top, 8)); ui.close(); }
                             ui.separator();
                             if ui.button("Duplicate").clicked() { row_action = Some((top, 1)); ui.close(); }
-                            if ui.button("Bring to front").clicked() { row_action = Some((top, 5)); ui.close(); }
-                            if ui.button("Send to back").clicked() { row_action = Some((top, 6)); ui.close(); }
+                            if ui.button("Bring to Front").clicked() { row_action = Some((top, 5)); ui.close(); }
+                            if ui.button("Send to Back").clicked() { row_action = Some((top, 6)); ui.close(); }
                             if ui.button("Ungroup").clicked() { row_action = Some((top, 4)); ui.close(); }
                             ui.separator();
                             if ui.button("Delete").clicked() { row_action = Some((top, 0)); ui.close(); }
@@ -4637,8 +5091,23 @@ impl App {
                 name_resp.context_menu(|ui| {
                     if ui.button("Rename").clicked() { self.snapshot(); self.view.obj_edit = Some((li, oi)); ui.close(); }
                     if ui.button("Duplicate").clicked() { row_action = Some((oi, 1)); ui.close(); }
-                    if ui.button("Bring to front").clicked() { row_action = Some((oi, 2)); ui.close(); }
-                    if ui.button("Send to back").clicked() { row_action = Some((oi, 3)); ui.close(); }
+                    if ui.button("Bring to Front").clicked() { row_action = Some((oi, 2)); ui.close(); }
+                    if ui.button("Send to Back").clicked() { row_action = Some((oi, 3)); ui.close(); }
+                    ui.separator();
+                    // Grouping and aligning act on what is chosen: this row, unless it is already one of several chosen.
+                    let choose = |app: &mut App| { if !app.selection().contains(&(li, oi)) { app.view.selected = Some((li, oi)); app.view.multi.clear(); } };
+                    let n_sel = if self.selection().contains(&(li, oi)) { self.selection().len() } else { 1 };
+                    ui.add_enabled_ui(n_sel > 1, |ui| { if ui.button("Group").clicked() { choose(self); self.group_selected(); ui.close(); } });
+                    if ui.button("Ungroup").clicked() { choose(self); self.ungroup_selected(); ui.close(); }
+                    ui.menu_button(if n_sel > 1 { "Align to each other" } else { "Align to the slide" }, |ui| {
+                        for (axis, mode, label) in [(0u8, 0u8, "Left"), (0, 1, "Center"), (0, 2, "Right"), (1, 0, "Top"), (1, 1, "Middle"), (1, 2, "Bottom")] {
+                            if ui.button(label).clicked() { choose(self); self.align_selected_or_slide(axis, mode); ui.close(); }
+                        }
+                    });
+                    ui.add_enabled_ui(n_sel > 2, |ui| {
+                        if ui.button("Distribute Horizontally").clicked() { choose(self); self.align_selected(0, 3); ui.close(); }
+                        if ui.button("Distribute Vertically").clicked() { choose(self); self.align_selected(1, 3); ui.close(); }
+                    });
                     ui.separator();
                     if ui.button("Delete").clicked() { row_action = Some((oi, 0)); ui.close(); }
                 });
@@ -4660,11 +5129,11 @@ impl App {
                 let timed_now = timing.is_some();
                 body_resp.context_menu(|ui| {
                     if timed_now {
-                        if ui.button("Show for the whole timeline").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { o.timing = None; } self.dirty = true; ui.close(); }
-                        if ui.button("Start at the beginning").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.start_ms = 0; } } self.dirty = true; ui.close(); }
-                        if timing.is_some_and(|t| t.dur_ms.is_none()) && ui.button("Leave after 2 seconds").on_hover_text("Gives it an end, so an exit effect can play. Drag the end of its bar to change it").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.dur_ms = Some(2000); } } self.dirty = true; ui.close(); }
-                        if ui.button("Last until the end").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.dur_ms = None; } } self.dirty = true; ui.close(); }
-                    } else if ui.button("Show for part of the timeline").on_hover_text("Gives it a start and an end (2 seconds to begin with). Drag the bar to move it, and drag its end to change when it leaves").clicked() {
+                        if ui.button("Show for the Whole Timeline").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { o.timing = None; } self.dirty = true; ui.close(); }
+                        if ui.button("Start at the Beginning").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.start_ms = 0; } } self.dirty = true; ui.close(); }
+                        if timing.is_some_and(|t| t.dur_ms.is_none()) && ui.button("Leave After 2 Seconds").on_hover_text("Gives it an end, so an exit effect can play. Drag the end of its bar to change it").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.dur_ms = Some(2000); } } self.dirty = true; ui.close(); }
+                        if ui.button("Last Until the End").clicked() { self.snapshot(); if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { if let Some(t) = o.timing.as_mut() { t.dur_ms = None; } } self.dirty = true; ui.close(); }
+                    } else if ui.button("Show for Part of the Timeline").on_hover_text("Gives it a start and an end (2 seconds to begin with). Drag the bar to move it, and drag its end to change when it leaves").clicked() {
                         self.snapshot();
                         if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide_idx).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) { o.timing = Some(Timing { start_ms: 0, dur_ms: Some(2000) }); }
                         self.dirty = true;
@@ -5263,12 +5732,31 @@ impl App {
     }
 
     /// Put the States tab's viewed state on its object for this frame.
+    /// A press outside the States panel that leaves nothing selected is a click away from the object: the next time it is chosen it
+    /// opens in the state it starts in, not the one that was last viewed.
+    fn click_away_from_states(&mut self) {
+        if self.view.selected.is_none() {
+            self.view.state_view = None;
+            self.view.state_editing = false;
+        }
+    }
+
     fn begin_state_swap(&mut self) {
         self.swap = None;
-        if !self.states_showing() || self.try_mode { return; }
-        let Some((li, oi)) = self.view.selected else { return };
+        if !self.states_showing() { self.view.state_editing = false; return; }
         let slide_idx = self.view.slide;
         let Some(proj) = self.project.as_mut() else { return };
+        // While a state is being edited its object is the one whose state is open, wherever the selection is. Editing ends when that
+        // object is gone, the layer was changed, or something else on the slide was chosen.
+        let mut target = self.view.selected;
+        if self.view.state_editing {
+            let id = self.view.state_view.as_ref().map(|(id, _)| id.clone()).unwrap_or_default();
+            let owner = proj.slide_get(slide_idx).and_then(|s| s.layers.iter().enumerate().find_map(|(li, l)| l.objects.iter().position(|o| o.id == id).map(|oi| (li, oi, l.objects.len()))));
+            // The layer's own objects are all there now; the state's shapes come after them, so a selection past them is one of those.
+            let stays = owner.is_some_and(|(li, oi, own_len)| li == self.view.layer && self.view.selected.is_none_or(|(sl, so)| sl == li && (so == oi || so >= own_len)));
+            if stays { target = owner.map(|(li, oi, _)| (li, oi)); } else { self.view.state_editing = false; }
+        }
+        let Some((li, oi)) = target else { return };
         let Some(o) = proj.slide_get(slide_idx).and_then(|s| s.layers.get(li)).and_then(|l| l.objects.get(oi)) else { return };
         let (id, init) = (o.id.clone(), o.initial_state.clone());
         let viewed = match &self.view.state_view {
@@ -5276,7 +5764,11 @@ impl App {
             _ => init,
         };
         self.view.state_view = Some((id.clone(), viewed.clone()));
-        self.swap = states_panel::begin(&mut proj.slides, slide_idx, &id, &viewed);
+        // Choosing a state is editing it: what is added goes into it. The state the object starts in under the name Normal is the object on the
+        // slide itself, so what is added there goes onto the slide.
+        self.view.state_editing = !(viewed == "Normal" && o.initial_state == "Normal");
+        self.swap = states_panel::begin(&mut proj.slides, slide_idx, &id, &viewed, self.view.state_editing);
+        if self.swap.is_none() { self.view.state_editing = false; }
     }
 
     /// Copy the viewed state's edits back into the state and give the object its own look again.
@@ -5353,18 +5845,18 @@ impl App {
         let owner_name = owner.map(|k| slide.layers[li].objects[k].name.clone()).unwrap_or_default();
         let (mut new_name, mut new_alt) = (name.clone(), owner_alt.clone());
         ui.label(egui::RichText::new(format!("Group of {} objects", members.len())).weak());
-        ui.horizontal(|ui| { ui.label("Name"); ui.add(egui::TextEdit::singleline(&mut new_name).hint_text("Group").desired_width(f32::INFINITY)); });
+        panel::row(ui, "Name", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut new_name).hint_text("Group")); });
         match owner {
             None => { ui.weak("Not clickable. Add a click trigger on the Triggers tab and the group works as one button."); }
             Some(_) => {
                 let id = egui::Id::new(("group-alt-uses-text", gid.clone()));
                 if has_text {
                     let mut uses_text = owner_alt.trim().is_empty() && ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(true);
-                    if ui.checkbox(&mut uses_text, "Use the group's text for screen readers").on_hover_text("Screen readers read the words on its parts. Untick to give the group a different description, such as \"Go to Fire exits\".").changed() {
+                    if crate::panel::toggle(ui, &mut uses_text, "Use the Group's Text for Screen Readers", "Screen readers read the words on its parts. Untick to give the group a different description, such as \"Go to Fire exits\".") {
                         ctx.data_mut(|d| d.insert_temp(id, uses_text));
                         if uses_text { new_alt.clear(); }
                     }
-                    if !uses_text { ui.horizontal(|ui| { ui.label("Alt text"); ui.add(egui::TextEdit::singleline(&mut new_alt).hint_text("what it does, if not its text").desired_width(f32::INFINITY)); }); }
+                    if !uses_text { panel::row(ui, "Alt Text", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut new_alt).hint_text("What it does, if not its text")); }); }
                 } else {
                     ui.horizontal(|ui| { ui.label("Label"); ui.add(egui::TextEdit::singleline(&mut new_alt).hint_text("what pressing the group does").desired_width(f32::INFINITY)); });
                 }
@@ -5394,22 +5886,22 @@ impl App {
     }
 
     fn triggers_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, slide_idx: usize) {
-        let (owner, title) = if let Some((id, name, grouped)) = self.trigger_owner(slide_idx).filter(|_| self.selected_object().is_some()) {
-            (Owner::Object(id), if grouped { format!("Triggers: group (kept on {name}); a click on any part runs them") } else { format!("Triggers: {name}") })
+        // What the panel is about, as a short name for the heading and a line of explanation under it.
+        let (owner, who, hint) = if let Some((id, name, grouped)) = self.trigger_owner(slide_idx).filter(|_| self.selected_object().is_some()) {
+            (Owner::Object(id), name.clone(), grouped.then(|| format!("Kept on {name}: a click on any part runs them.")))
         } else {
             let slide = &self.project.as_ref().unwrap().slide(slide_idx);
             let l = &slide.layers[self.view.layer.min(slide.layers.len() - 1)];
-            if self.view.layer == 0 { (Owner::Slide, "Triggers: slide (runs when the slide starts or a variable changes)".to_string()) }
-            else { (Owner::Layer(l.id.clone()), format!("Triggers: layer {}", l.name)) }
+            if self.view.layer == 0 { (Owner::Slide, "Slide".to_string(), Some("Run when the slide starts or a variable changes.".to_string())) }
+            else { (Owner::Layer(l.id.clone()), format!("Layer {}", l.name), None) }
         };
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.trig_all, false, "Selected");
-            ui.selectable_value(&mut self.trig_all, true, "All");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Variables…").on_hover_text("Add or change project variables").clicked() { self.variables_open = true; }
-            });
+        let mut open_variables = false;
+        panel::heading_plain(ui, "Triggers", if self.trig_all { None } else { Some(who.as_str()) }, |ui| {
+            if ui.button("Variables…").on_hover_text("Add or change project variables").clicked() { open_variables = true; }
         });
-        if !self.trig_all { ui.strong(title); }
+        if open_variables { self.variables_open = true; }
+        if let Some(i) = panel::choice(ui, &["Selected", "All"], self.trig_all as usize) { self.trig_all = i == 1; }
+        if !self.trig_all { if let Some(h) = &hint { ui.weak(h); ui.add_space(4.0); } }
         // The slide's whole set: the slide itself, each layer, then each object, with how many triggers each has.
         let groups: Vec<(Owner, String, Option<(usize, usize)>, usize)> = if self.trig_all {
             let slide = &self.project.as_ref().unwrap().slide(slide_idx);
@@ -5440,13 +5932,13 @@ impl App {
         let all = self.trig_all;
         egui::ScrollArea::vertical().id_salt("trigscroll").show(ui, |ui| {
             if !all {
-                changed = triggers_ui(ui, &mut proj.slide_mut(slide_idx), &slide_list, &vars, &owner, None, &mut gen);
+                changed = triggers_ui(ui, proj.slide_mut(slide_idx), &slide_list, &vars, &owner, None, &mut gen);
                 return;
             }
             if groups.is_empty() { ui.weak("No triggers on this slide yet."); }
             for (gi, (o, name, at, n)) in groups.iter().enumerate() {
                 let h = egui::CollapsingHeader::new(format!("{name}  ({n})")).id_salt(("trig-group", gi, name.as_str())).default_open(true).show(ui, |ui| {
-                    changed |= triggers_ui(ui, &mut proj.slide_mut(slide_idx), &slide_list, &vars, o, None, &mut gen);
+                    changed |= triggers_ui(ui, proj.slide_mut(slide_idx), &slide_list, &vars, o, None, &mut gen);
                 });
                 if h.header_response.clicked() {
                     let already = match at { Some((li, oi)) if *oi != usize::MAX => self.view.selected == Some((*li, *oi)), _ => false };
@@ -5504,34 +5996,37 @@ impl App {
         let mut skip: Option<usize> = None;
         let mut pick: Option<usize> = None;
         let mut reset = false;
+        let selected = self.view.selected;
         crate::dock_tool(ui, "Focus Order", &mut open, |ui| {
-            ui.weak(format!("The order the Tab key and screen readers move through \"{title}\", first to last."));
+            crate::panel::note(ui, &format!("The order the Tab key and screen readers move through \"{title}\", first to last."));
+            ui.add_space(4.0);
+            ui.add_enabled_ui(custom, |ui| { if crate::panel::button(ui, "Reset Order", "Reach objects back to front, as they are stacked on the slide").clicked() { reset = true; } });
             ui.add_space(4.0);
             let last = rows.len().saturating_sub(1);
-            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 for (pos, (i, name, icon, heading, decorative, hidden)) in rows.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.add_sized([22.0, 20.0], egui::Label::new(egui::RichText::new(format!("{}", pos + 1)).weak()));
-                        // A heading shows its level (H1, H2...) where other text shows the Text icon.
-                        match heading {
-                            Some(level) => { ui.add_sized([20.0, 20.0], egui::Label::new(egui::RichText::new(format!("H{level}")).strong().size(12.0))).on_hover_text(format!("Heading {level}")); }
-                            None => { ui.label(egui::RichText::new(icon.to_string()).family(ribbon::icons()).size(14.0)); }
-                        }
-                        let dim = *decorative || *hidden;
-                        let mut t = egui::RichText::new(name);
-                        if dim { t = t.weak(); }
-                        if ui.selectable_label(self.view.selected == Some((li, *i)), t).clicked() { pick = Some(*i); }
-                        if *decorative { ui.weak("skipped by screen readers"); } else if *hidden { ui.weak("hidden"); }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add_enabled_ui(pos < last, |ui| { if ui.small_button(egui::RichText::new(ribbon::ARROW_DOWN.to_string()).family(ribbon::icons())).on_hover_text("Later").clicked() { mv = Some((*i, 1)); } });
-                            ui.add_enabled_ui(pos > 0, |ui| { if ui.small_button(egui::RichText::new(ribbon::ARROW_UP.to_string()).family(ribbon::icons())).on_hover_text("Earlier").clicked() { mv = Some((*i, -1)); } });
-                            if ui.small_button(egui::RichText::new(ribbon::EYE_OFF.to_string()).family(ribbon::icons())).on_hover_text("Skip this object for screen readers (decorative)").clicked() { skip = Some(*i); }
+                    // The three buttons are the shared square size at the right; the name gives way to them and ends in an ellipsis.
+                    egui::Sides::new().height(28.0).shrink_left().truncate().show(ui,
+                        |ui| {
+                            ui.add_sized([22.0, 20.0], egui::Label::new(egui::RichText::new(format!("{}", pos + 1)).weak()));
+                            // A heading shows its level (H1, H2...) where other text shows the Text icon.
+                            match heading {
+                                Some(level) => { ui.add_sized([20.0, 20.0], egui::Label::new(egui::RichText::new(format!("H{level}")).strong().size(12.0))).on_hover_text(format!("Heading {level}")); }
+                                None => { ui.add_sized([20.0, 20.0], egui::Label::new(egui::RichText::new(icon.to_string()).family(ribbon::icons()).size(14.0))); }
+                            }
+                            let dim = *decorative || *hidden;
+                            let note = if *decorative { "  ·  skipped by screen readers" } else if *hidden { "  ·  hidden" } else { "" };
+                            let mut t = egui::RichText::new(format!("{name}{note}"));
+                            if dim { t = t.weak(); }
+                            if ui.selectable_label(selected == Some((li, *i)), t).clicked() { pick = Some(*i); }
+                        },
+                        |ui| {
+                            if crate::panel::tool_button(ui, ribbon::ARROW_DOWN, "Later", pos < last).clicked() { mv = Some((*i, 1)); }
+                            if crate::panel::tool_button(ui, ribbon::ARROW_UP, "Earlier", pos > 0).clicked() { mv = Some((*i, -1)); }
+                            if crate::panel::tool_button(ui, ribbon::EYE_OFF, "Skip this object for screen readers (decorative)", true).clicked() { skip = Some(*i); }
                         });
-                    });
                 }
             });
-            ui.add_space(4.0);
-            ui.add_enabled_ui(custom, |ui| { if ui.button("Reset Order").on_hover_text("Reach objects back to front, as they are stacked on the slide").clicked() { reset = true; } });
         });
         if !open { self.focus_open = false; }
         if let Some(i) = pick { self.view.selected = Some((li, i)); self.view.multi.clear(); }
@@ -5602,16 +6097,18 @@ impl App {
         let total = self.project.as_ref().unwrap().variables.iter().filter(|v| !v.built_in).count();
         let filtering = !self.var_query.trim().is_empty() || self.var_kind != 0 || self.var_use != 0;
         if total > 0 {
-            ui.horizontal_wrapped(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.var_query).hint_text("Search variables").desired_width(118.0));
-                combo("varkindfilter").width(78.0).selected_text(["All types", "true/false", "number", "text"][self.var_kind]).show_ui(ui, |ui| {
-                    for (i, l) in ["All types", "true/false", "number", "text"].iter().enumerate() { ui.selectable_value(&mut self.var_kind, i, *l); }
-                });
-                combo("varusefilter").width(112.0).selected_text(["Any use", "Used in a trigger", "In no trigger"][self.var_use]).show_ui(ui, |ui| {
-                    for (i, l) in ["Any use", "Used in a trigger", "In no trigger"].iter().enumerate() { ui.selectable_value(&mut self.var_use, i, *l); }
-                }).response.on_hover_text("Only triggers are checked. A slider, an input, a dial or text that shows %name% can still use a variable that is in no trigger.");
-                if filtering && ui.small_button("Clear").clicked() { self.var_query.clear(); self.var_kind = 0; self.var_use = 0; }
+            panel::row(ui, "Search", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut self.var_query).hint_text("Search variables")); });
+            let (kinds, uses) = (["All Types", "True/False", "Number", "Text"], ["Any Use", "Used in a Trigger", "In No Trigger"]);
+            let (mut kind_now, mut use_now) = (self.var_kind, self.var_use);
+            panel::pair(ui, ("Type", ""), ("Use", "Only triggers are checked. A slider, an input, a dial or text that shows %name% can still use a variable that is in no trigger."), |ui, cw, k| {
+                if k == 0 {
+                    ribbon::format_panel::fit_combo(ui, "varkindfilter", cw, kinds[kind_now], |ui| { for (i, l) in kinds.iter().enumerate() { if ui.selectable_label(kind_now == i, *l).clicked() { kind_now = i; } } });
+                } else {
+                    ribbon::format_panel::fit_combo(ui, "varusefilter", cw, uses[use_now], |ui| { for (i, l) in uses.iter().enumerate() { if ui.selectable_label(use_now == i, *l).clicked() { use_now = i; } } });
+                }
             });
+            self.var_kind = kind_now; self.var_use = use_now;
+            if filtering && panel::button(ui, "Clear Filters", "").clicked() { self.var_query.clear(); self.var_kind = 0; self.var_use = 0; }
             if filtering {
                 let shown = self.project.as_ref().unwrap().variables.iter().filter(|v| !v.built_in && variable_shown(v, &in_triggers, &self.var_query, self.var_kind, self.var_use)).count();
                 ui.weak(format!("Showing {shown} of {total} variables"));
@@ -5641,30 +6138,81 @@ impl App {
         let var_meta_before = Meta::of(self.project.as_ref().unwrap());
         egui::ScrollArea::vertical().id_salt("vars").show(ui, |ui| {
             let proj = self.project.as_mut().unwrap();
+            // A table: one row for each variable, with its kind, its name, what it starts as, whether a trigger uses it, and the way to delete it.
+            let shown = proj.variables.iter().filter(|v| !v.built_in && variable_shown(v, &in_triggers, &query, kind, usage)).count();
+            const BADGE: f32 = 28.0;
+            const DOT: f32 = 14.0;
+            const DEL: f32 = 40.0;
+            const GAPX: f32 = 6.0;
+            // The widths of the name and value columns from the width of a row's inside.
+            // A cell of exactly `w` across, so the columns line up from row to row.
+            fn cell<R>(ui: &mut egui::Ui, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(w, panel::ROW_H), egui::Sense::hover());
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+                add(&mut child)
+            }
+            let columns = |inner: f32| { let rest = (inner - BADGE - DOT - DEL - GAPX * 4.0 - 4.0).max(100.0); (rest * 0.42, rest * 0.58) };
+            if shown > 0 {
+                let weak = ui.visuals().weak_text_color();
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(7, 0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let (nw, vw) = columns(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAPX;
+                        ui.add_space(DOT + GAPX + BADGE + GAPX);
+                        cell(ui, nw, |ui| { ui.label(egui::RichText::new("Name").small().color(weak)); });
+                        cell(ui, vw, |ui| { ui.label(egui::RichText::new("Starts As").small().color(weak)); });
+                    });
+                });
+            }
             for v in proj.variables.iter_mut().filter(|v| !v.built_in && variable_shown(v, &in_triggers, &query, kind, usage)) {
-                let row = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| { ui.style_mut().interaction.selectable_labels = false; ui.horizontal(|ui| {
-                    let renaming = self.var_rename.as_ref().is_some_and(|(id, ..)| *id == v.id);
-                    if renaming {
-                        if let Some((_, buf, fresh)) = self.var_rename.as_mut() {
-                            let r = ui.add(egui::TextEdit::singleline(buf).desired_width(120.0));
-                            if *fresh { r.request_focus(); *fresh = false; }
-                            if ui.input(|i| i.key_pressed(egui::Key::Escape)) { cancel_rename = true; }
-                            else if r.lost_focus() { commit_rename = Some((v.id.clone(), buf.clone())); }
-                        }
-                        ui.label("=");
-                    } else if ui.add(egui::Label::new(format!("{} =", v.name)).sense(egui::Sense::click())).on_hover_text("Double-click to rename").double_clicked() {
-                        start_rename = Some((v.id.clone(), v.name.clone()));
-                    }
-                    if value_editor(ui, &mut v.initial) { var_edited = true; }
-                    if ui.small_button("x").on_hover_text("Delete variable and the triggers that use it").clicked() {
-                        remove_var = Some(v.id.clone());
-                    }
-                }) });
+                let used = in_triggers.contains(&v.id);
+                let row = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+                    ui.style_mut().interaction.selectable_labels = false;
+                    let fill = ui.visuals().faint_bg_color;
+                    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+                    egui::Frame::new().fill(fill).stroke(stroke).corner_radius(6.0).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let (nw, vw) = columns(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = GAPX;
+                            // Whether a trigger uses it: a green dot when one does, a grey ring with a slash through it when none does.
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(DOT, panel::ROW_H), egui::Sense::hover());
+                            let c = r.center();
+                            if used { ui.painter().circle_filled(c, 5.0, egui::Color32::from_rgb(70, 180, 110)); }
+                            else {
+                                let grey = egui::Stroke::new(1.3, ui.visuals().weak_text_color().gamma_multiply(0.8));
+                                ui.painter().circle_stroke(c, 5.0, grey);
+                                ui.painter().line_segment([c + egui::vec2(-3.5, 3.5), c + egui::vec2(3.5, -3.5)], grey);
+                            }
+                            resp.on_hover_text(if used { "Used" } else { "Unused" });
+                            var_type_badge(ui, brainbend_doc::variables::type_of(&v.initial));
+                            cell(ui, nw, |ui| {
+                                let renaming = self.var_rename.as_ref().is_some_and(|(id, ..)| *id == v.id);
+                                if renaming {
+                                    if let Some((_, buf, fresh)) = self.var_rename.as_mut() {
+                                        let r = ui.add_sized([nw, panel::ROW_H], egui::TextEdit::singleline(buf));
+                                        if *fresh { r.request_focus(); *fresh = false; }
+                                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) { cancel_rename = true; }
+                                        else if r.lost_focus() { commit_rename = Some((v.id.clone(), buf.clone())); }
+                                    }
+                                } else if ui.add(egui::Label::new(egui::RichText::new(&v.name).strong()).truncate().sense(egui::Sense::click())).on_hover_text("Double-click to rename").double_clicked() {
+                                    start_rename = Some((v.id.clone(), v.name.clone()));
+                                }
+                            });
+                            cell(ui, vw, |ui| {
+                                if value_editor_fill(ui, &mut v.initial) { var_edited = true; }
+                            });
+                            if panel::tool_button(ui, '\u{e4f6}', "Delete variable and the triggers that use it", true).clicked() { remove_var = Some(v.id.clone()); }
+                        });
+                    });
+                });
+                ui.add_space(3.0);
                 row.response.context_menu(|ui| {
-                    if ui.button("Copy name").clicked() { ui.ctx().copy_text(v.name.clone()); ui.close(); }
+                    if ui.button("Copy Name").clicked() { ui.ctx().copy_text(v.name.clone()); ui.close(); }
                     if ui.button("Duplicate").clicked() { dup_var = Some(v.id.clone()); ui.close(); }
                     if ui.button("Rename…").clicked() { start_rename = Some((v.id.clone(), v.name.clone())); ui.close(); }
-                    ui.menu_button("Change type", |ui| {
+                    ui.menu_button("Change Type", |ui| {
                         use brainbend_doc::variables::{type_of, VarType};
                         let now = type_of(&v.initial);
                         for t in VarType::ALL {
@@ -5683,20 +6231,23 @@ impl App {
                     if ui.button("Delete").on_hover_text("Deletes the variable and the triggers that use it").clicked() { remove_var = Some(v.id.clone()); ui.close(); }
                 });
             }
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.new_var_name).hint_text("new variable").desired_width(110.0));
-                combo("newvarkind").width(80.0).selected_text(["true/false", "number", "text"][self.new_var_kind]).show_ui(ui, |ui| {
-                    for (i, l) in ["true/false", "number", "text"].iter().enumerate() {
-                        ui.selectable_value(&mut self.new_var_kind, i, *l);
-                    }
-                });
+            ui.add_space(panel::GAP);
+            panel::subhead(ui, "New Variable");
+            panel::row(ui, "Name", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut self.new_var_name).hint_text("new variable")); });
+            let new_kinds = ["True/False", "Number", "Text"];
+            let mut kind_now = self.new_var_kind;
+            panel::row(ui, "Type", "", |ui, cw| {
+                ribbon::format_panel::fit_combo(ui, "newvarkind", cw, new_kinds[kind_now], |ui| { for (i, l) in new_kinds.iter().enumerate() { if ui.selectable_label(kind_now == i, *l).clicked() { kind_now = i; } } });
+            });
+            self.new_var_kind = kind_now;
+            {
                 let name = self.new_var_name.trim().to_string();
                 let problem = if name.is_empty() { None } else { brainbend_doc::variables::check_name(&name).err().or_else(|| proj.variables.iter().any(|v| v.name == name).then(|| format!("A variable called \"{name}\" already exists."))) };
-                if ui.add_enabled(!name.is_empty() && problem.is_none(), egui::Button::new("Add")).clicked() {
+                if ui.add_enabled(!name.is_empty() && problem.is_none(), egui::Button::new("Add Variable")).clicked() {
                     add_var = Some((name, self.new_var_kind));
                 }
                 new_var_problem = problem;
-            });
+            }
             if let Some(why) = &new_var_problem { ui.colored_label(egui::Color32::from_rgb(230, 90, 80), why); }
         });
         if var_edited {
@@ -5774,15 +6325,15 @@ impl App {
                 rows.push((li, rect));
                 if resp.secondary_clicked() { self.view.layer = li; self.view.selected = None; }
                 resp.context_menu(|ui| {
-                    if ui.button("New layer").clicked() { self.add_layer(); ui.close(); }
+                    if ui.button("New Layer").clicked() { self.add_layer(); ui.close(); }
                     ui.separator();
                     if ui.button("Rename").clicked() { self.snapshot(); self.view.layer = li; self.layer_edit = Some(li); ui.close(); }
                     ui.add_enabled_ui(li > 0, |ui| {
                         let shown = self.view.visible.get(li).copied().unwrap_or(true);
                         if ui.button(if shown { "Hide" } else { "Show" }).clicked() { if let Some(v) = self.view.visible.get_mut(li) { *v = !*v; } ui.close(); }
                         if ui.button("Duplicate").clicked() { self.duplicate_layer(li); ui.close(); }
-                        ui.add_enabled_ui(li + 1 < n, |ui| { if ui.button("Bring forward").clicked() { self.move_layer(li, li + 1); ui.close(); } });
-                        ui.add_enabled_ui(li > 1, |ui| { if ui.button("Send backward").clicked() { self.move_layer(li, li - 1); ui.close(); } });
+                        ui.add_enabled_ui(li + 1 < n, |ui| { if ui.button("Bring Forward").clicked() { self.move_layer(li, li + 1); ui.close(); } });
+                        ui.add_enabled_ui(li > 1, |ui| { if ui.button("Send Backward").clicked() { self.move_layer(li, li - 1); ui.close(); } });
                         ui.separator();
                         if ui.button("Delete").clicked() { self.delete_layer(li); ui.close(); }
                     });
@@ -5868,50 +6419,14 @@ impl App {
             }
         });
         ui.add_space(6.0);
-        // Footer: new, duplicate, delete, Dim, and layer settings.
+        // Footer: new, duplicate and delete, and whether the base layer is dimmed while another layer is worked on. A layer's name is renamed in the
+        // list above and its length is in Properties, so there is no settings button.
         let can_delete = self.view.layer > 0;
         ui.horizontal(|ui| {
-            let btn = |ui: &mut egui::Ui, icon: char, tip: &str, enabled: bool| {
-                ui.add_enabled(enabled, egui::Button::new(egui::RichText::new(icon.to_string()).family(icons()).size(17.0)).min_size(egui::vec2(30.0, 28.0))).on_hover_text(tip)
-            };
-            if btn(ui, '\u{e236}', "New layer", true).clicked() { self.add_layer(); }
-            if btn(ui, '\u{e1ca}', "Duplicate layer", can_delete).clicked() { self.duplicate_layer(self.view.layer); }
-            if btn(ui, '\u{e4a6}', "Delete layer", can_delete).clicked() { self.delete_layer(self.view.layer); }
-            ui.checkbox(&mut self.dim_base, "Dim").on_hover_text("Dim the base layer while you work on another layer");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let gear = btn(ui, '\u{e270}', "Layer settings", true);
-                egui::Popup::from_toggle_button_response(&gear).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                    ui.set_min_width(220.0);
-                    let li = self.view.layer.min(n - 1);
-                    ui.strong(if li == 0 { "Base layer" } else { "Layer settings" });
-                    if li > 0 {
-                        ui.horizontal(|ui| {
-                            ui.label("Name");
-                            let mut name = self.project.as_ref().unwrap().slide(slide_idx).layers[li].name.clone();
-                            let r = ui.text_edit_singleline(&mut name);
-                            if r.gained_focus() { self.snapshot(); }
-                            if r.changed() {
-                                self.project.as_mut().unwrap().slide_mut(slide_idx).layers[li].name = name;
-                                self.dirty = true;
-                            }
-                        });
-                    } else {
-                        ui.weak("The base layer is named after the slide (rename the slide in Properties).");
-                    }
-                    let dur = self.project.as_ref().unwrap().slide(slide_idx).layers[li].duration_ms;
-                    let mut timed = dur.is_some();
-                    if ui.checkbox(&mut timed, if li == 0 { "Slide length" } else { "Layer length" }).on_hover_text("Length of the timeline").changed() {
-                        self.snapshot();
-                        self.project.as_mut().unwrap().slide_mut(slide_idx).layers[li].duration_ms = if timed { Some(5000) } else { None };
-                    }
-                    if let Some(mut d) = self.project.as_ref().unwrap().slide(slide_idx).layers[li].duration_ms {
-                        if ui.add(egui::DragValue::new(&mut d).range(250..=3_600_000).speed(50.0).suffix(" ms")).changed() {
-                            self.project.as_mut().unwrap().slide_mut(slide_idx).layers[li].duration_ms = Some(d);
-                            self.dirty = true;
-                        }
-                    }
-                });
-            });
+            if panel::tool_button(ui, '\u{e236}', "New layer", true).clicked() { self.add_layer(); }
+            if panel::tool_button(ui, '\u{e1ca}', "Duplicate layer", can_delete).clicked() { self.duplicate_layer(self.view.layer); }
+            if panel::tool_button(ui, '\u{e4a6}', "Delete layer", can_delete).clicked() { self.delete_layer(self.view.layer); }
+            panel::toggle(ui, &mut self.dim_base, "Dim Base Layer", "Dim the base layer while you work on another layer");
         });
     }
 
@@ -5958,9 +6473,7 @@ impl App {
             c.id = format!("{}-c{}", t.id, counter);
             c.owner = owner;
             c.event = t.event.map_objects(&|o| map.get(o).cloned().unwrap_or_else(|| o.to_string()));
-            c.action = match &t.action {
-                a => a.map_objects(&|o| map.get(o).cloned().unwrap_or_else(|| o.to_string())),
-            };
+            c.action = t.action.map_objects(&|o| map.get(o).cloned().unwrap_or_else(|| o.to_string()));
             Some(c)
         }).collect();
         slide.triggers.extend(extra);
@@ -6005,8 +6518,8 @@ impl App {
         let content_w = match qarea { Some(a) => (a.w - 60.0) / qk, None => slide.width - 360.0 };
         match &slide.kind {
             SlideKind::Question(q) => {
-                txt(&painter, 180.0, 110.0, "QUESTION 1 OF 1".into(), 30.0, 400.0, egui::Color32::from_rgb(91, 107, 126), content_w);
-                let ph = txt(&painter, 180.0, 164.0, q.prompt.clone(), 58.0, 700.0, ink, content_w);
+                txt(painter, 180.0, 110.0, "QUESTION 1 OF 1".into(), 30.0, 400.0, egui::Color32::from_rgb(91, 107, 126), content_w);
+                let ph = txt(painter, 180.0, 164.0, q.prompt.clone(), 58.0, 700.0, ink, content_w);
                 let mut y = 164.0 + ph + 48.0;
                 // Non-choice styles: one row per input, in the player's look.
                 let rows: Vec<String> = match &q.style {
@@ -6033,7 +6546,7 @@ impl App {
                     let row = egui::Rect::from_min_size(at(180.0, y), egui::vec2(content_w, 100.0) * scale);
                     painter.rect_filled(row, 16.0 * scale, egui::Color32::WHITE);
                     painter.rect_stroke(row, 16.0 * scale, egui::Stroke::new((3.0 * scale).max(1.0), egui::Color32::from_rgb(184, 196, 214)), egui::StrokeKind::Inside);
-                    txt(&painter, 180.0 + 34.0, y + 26.0, r.clone(), 40.0, 400.0, ink, content_w - 80.0);
+                    txt(painter, 180.0 + 34.0, y + 26.0, r.clone(), 40.0, 400.0, ink, content_w - 80.0);
                     y += 122.0;
                 }
                 for c in &q.choices {
@@ -6050,7 +6563,7 @@ impl App {
                     if c.correct && answers {
                         painter.circle_filled(mark, 9.0 * scale, egui::Color32::from_rgb(30, 142, 62));
                     }
-                    txt(&painter, 180.0 + 34.0 + 40.0 + 28.0, y + 26.0, c.text.clone(), 40.0, 400.0, ink, content_w - 140.0);
+                    txt(painter, 180.0 + 34.0 + 40.0 + 28.0, y + 26.0, c.text.clone(), 40.0, 400.0, ink, content_w - 140.0);
                     y += 122.0;
                 }
                 let picture: Option<(&Option<String>, Vec<(HotRegion, String)>)> = match &q.style {
@@ -6093,10 +6606,10 @@ impl App {
                 painter.text(b.center(), egui::Align2::CENTER_CENTER, "Submit", egui::FontId::new((38.0 * scale).max(1.0), egui::FontFamily::Name("Open Sans".into())), egui::Color32::WHITE);
             }
             _ => {
-                txt(&painter, 180.0, 110.0, "Results".into(), 58.0, 700.0, ink, content_w);
-                txt(&painter, 180.0, 230.0, "86%".into(), 200.0, 800.0, blue, content_w);
-                txt(&painter, 180.0, 470.0, "6 of 7 points. Pass mark: 80%.".into(), 42.0, 400.0, ink, content_w);
-                txt(&painter, 180.0, 540.0, "You passed.".into(), 52.0, 700.0, egui::Color32::from_rgb(30, 142, 62), content_w);
+                txt(painter, 180.0, 110.0, "Results".into(), 58.0, 700.0, ink, content_w);
+                txt(painter, 180.0, 230.0, "86%".into(), 200.0, 800.0, blue, content_w);
+                txt(painter, 180.0, 470.0, "6 of 7 points. Pass mark: 80%.".into(), 42.0, 400.0, ink, content_w);
+                txt(painter, 180.0, 540.0, "You passed.".into(), 52.0, 700.0, egui::Color32::from_rgb(30, 142, 62), content_w);
             }
         }
         if label {
@@ -6199,6 +6712,43 @@ impl App {
 
     /// Paint `objects` (layer `li` of a slide); `selected` outlines the chosen object.
     #[allow(clippy::too_many_arguments)]
+    /// Misspelled words in `text`: (start char, end char, word), skipping the project's own words and the ignored ones.
+    fn misspelled(&self, ctx: &egui::Context, text: &str) -> Vec<(usize, usize, String)> {
+        let (custom, ignored) = (self.project.as_ref().map_or(0, |p| p.custom_words.len()), self.spell.as_ref().map_or(0, |s| s.ignore.len()));
+        let id = egui::Id::new(("spell-wrong", text));
+        if let Some((v, found)) = ctx.data(|d| d.get_temp::<((usize, usize), Vec<(usize, usize, String)>)>(id)) {
+            if v == (custom, ignored) { return found; }
+        }
+        let mut known: std::collections::HashSet<String> = self.project.as_ref().map(|p| p.custom_words.iter().map(|w| w.to_lowercase()).collect()).unwrap_or_default();
+        if let Some(sp) = &self.spell { known.extend(sp.ignore.iter().cloned()); }
+        let found: Vec<(usize, usize, String)> = brainbend_spell::words(text).into_iter()
+            .map(|(a, b)| (a, b, text[a..b].to_string()))
+            .filter(|(_, _, w)| !brainbend_spell::is_correct(w, &known))
+            .map(|(a, b, w)| (text[..a].chars().count(), text[..b].chars().count(), w))
+            .collect();
+        ctx.data_mut(|d| d.insert_temp(id, ((custom, ignored), found.clone())));
+        found
+    }
+
+    /// Red squiggles under the misspelled words of a text object that is not being edited. Each word's screen box is
+    /// remembered for the frame so a right-click on it offers the suggestions.
+    fn spell_squiggles(&mut self, ctx: &egui::Context, painter: &egui::Painter, galley: &egui::Galley, pos: egui::Pos2, at: (usize, usize)) {
+        let wrong = self.misspelled(ctx, &galley.job.text);
+        for (a, b, w) in wrong {
+            let (ra, rb) = (galley.pos_from_cursor(egui::text::CCursor::new(a)), galley.pos_from_cursor(egui::text::CCursor::new(b)));
+            if (ra.min.y - rb.min.y).abs() > 1.0 { continue; }
+            let (x0, x1, y) = (pos.x + ra.min.x, pos.x + rb.min.x, pos.y + ra.max.y - 1.0);
+            let mut pts = vec![];
+            let mut x = x0;
+            let mut up = false;
+            while x < x1 { pts.push(egui::pos2(x, if up { y - 2.0 } else { y })); x += 2.5; up = !up; }
+            pts.push(egui::pos2(x1, y));
+            if pts.len() > 1 { painter.add(egui::Shape::line(pts, egui::Stroke::new(1.2, egui::Color32::from_rgb(230, 60, 50)))); }
+            let hit = egui::Rect::from_min_max(egui::pos2(x0, pos.y + ra.min.y), egui::pos2(x1, pos.y + ra.max.y));
+            ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<(egui::Rect, String, usize, usize)>>(egui::Id::new("spell-rects")).push((hit, w, at.0, at.1)));
+        }
+    }
+
     fn paint_objects(&mut self, ctx: &egui::Context, painter: &egui::Painter, origin: egui::Pos2, scale: f32, objects: &[Object], li: usize, selected: Option<(usize, usize)>) {
         let show_hidden = self.view.show_hidden;
         let to_screen = |x: f32, y: f32, w: f32, h: f32| {
@@ -6229,11 +6779,10 @@ impl App {
             let boxless = matches!(o.kind, Kind::Path(_) | Kind::Line | Kind::LineUp);
             // Shadow, glow and reflection go behind the object and follow its outline. Soft edges fade the fill itself.
             let soft = if o.soft_edge > 0.0 && !matches!(o.kind, Kind::Image) { Some(o.soft_edge * scale) } else { None };
-            if o.fill.is_some() || matches!(o.kind, Kind::Image) {
-                if o.shadow.is_some() || o.glow.is_some() || o.reflection.is_some() {
+            if (o.fill.is_some() || matches!(o.kind, Kind::Image))
+                && (o.shadow.is_some() || o.glow.is_some() || o.reflection.is_some()) {
                     effects_paint::behind(painter, o, r, scale, o.fill.map(color), &|p| p);
                 }
-            }
             if let (Some(g), false, true) = (&o.gradient, boxless, !g_is_empty(&o.gradient)) {
                 if !ellipse && o.radius <= 0.5 { paint_gradient(painter, r, g.angle, &g.stops); }
                 else {
@@ -6261,7 +6810,7 @@ impl App {
                     fill_figures(painter, &figs, &|p| p, &|_| color(f));
                 }
                 if let Some(st) = o.stroke {
-                    for poly in &figs { painter.extend(outline_shapes(poly.clone(), egui::Stroke::new((st.width * scale).max(1.0), color(st.color)), o.dash)); }
+                    for (poly, closed) in path_figures(cmds, r) { painter.extend(figure_outline(poly, closed, egui::Stroke::new((st.width * scale).max(1.0), color(st.color)), o.dash)); }
                 }
             }
             if matches!(o.kind, Kind::Line | Kind::LineUp) {
@@ -6376,14 +6925,20 @@ impl App {
                 // Text taller than its box overflows away from its anchor (top: down, middle: both, bottom: up) and is not clipped.
                 let slack = tr.height() - galley.size().y;
                 let y = tr.top() + match o.style.valign { VAlign::Top => 0.0, VAlign::Middle => slack / 2.0, VAlign::Bottom => slack };
+                let marked = (self.spell_marks && li != usize::MAX && self.view.editing != Some((li, oi))).then(|| galley.clone());
                 painter.galley(egui::pos2(x, y), galley, color(o.style.color));
+                if let Some(g) = marked { self.spell_squiggles(ctx, painter, &g, egui::pos2(x, y), (li, oi)); }
                 }
             }
             if let (true, Some(k), true) = (o.text.is_empty(), o.placeholder, scale > 0.25) {
                 // An empty placeholder: outline and prompt while editing (never published).
                 painter.rect_stroke(r, 0.0, egui::Stroke::new(1.0, egui::Color32::from_gray(170)), egui::StrokeKind::Inside);
-                let at = r.left_top() + egui::vec2(o.margins[0], o.margins[1]) * scale;
-                painter.with_clip_rect(r).text(at, egui::Align2::LEFT_TOP, k.prompt(), egui::FontId::new((o.style.size * scale).max(8.0), font_family(&o.style.font_family)), color(o.style.color).gamma_multiply(0.5));
+                // The prompt is for an empty placeholder. The one being edited has its text cleared here only so it is not drawn twice
+                // (the edit box shows it), so it must not show its prompt behind what is typed.
+                if self.view.editing != Some((li, oi)) {
+                    let at = r.left_top() + egui::vec2(o.margins[0], o.margins[1]) * scale;
+                    painter.with_clip_rect(r).text(at, egui::Align2::LEFT_TOP, k.prompt(), egui::FontId::new((o.style.size * scale).max(8.0), font_family(&o.style.font_family)), color(o.style.color).gamma_multiply(0.5));
+                }
             }
             if let (Some(b), false) = (o.table_borders, boxless) {
                 // A table cell with its own border on each side.
@@ -6448,7 +7003,7 @@ impl App {
                 let figs = path_polygons(cmds, r);
                 if let (Some(f), Some(edge), true) = (o.fill, soft, o.gradient.is_none()) { effects_paint::soft_fill(painter, &figs, r, color(f), edge, &rot); }
                 else if has_fill { fill_figures(painter, &figs, &rot, &shade); }
-                if let Some(st) = stroke { for poly in &figs { painter.extend(outline_shapes(poly.iter().map(|p| rot(*p)).collect(), st, o.dash)); } }
+                if let Some(st) = stroke { for (poly, closed) in path_figures(cmds, r) { painter.extend(figure_outline(poly.iter().map(|p| rot(*p)).collect(), closed, st, o.dash)); } }
             }
             Kind::Slider(sl) => {
                 // The track, and the thumb where its variable starts.
@@ -6568,7 +7123,7 @@ fn question_area_editor(ui: &mut egui::Ui, q: &mut Question, slide_w: f32, slide
     let mut changed = false;
     ui.separator();
     let mut own = q.area.is_some();
-    if ui.checkbox(&mut own, "Place the question in its own area").on_hover_text("Off: the question fills the slide on a pale ground. On: the slide's background and objects show around it.").changed() {
+    if crate::panel::toggle(ui, &mut own, "Place the Question in Its Own Area", "Off: the question fills the slide on a pale ground. On: the slide's background and objects show around it.") {
         q.area = own.then(|| QuestionArea::default_for(slide_w, slide_h));
         changed = true;
     }
@@ -6606,9 +7161,8 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
         QuestionStyle::Dropdowns { .. } => "Choose from lists",
         QuestionStyle::LabelPicture { .. } => "Label the picture",
     };
-    ui.horizontal(|ui| {
-        ui.label("Type");
-        combo("qstyle").selected_text(kind_label).show_ui(ui, |ui| {
+    panel::row(ui, "Type", "", |ui, cw| {
+        combo("qstyle").width(cw + 8.0).truncate().selected_text(kind_label).show_ui(ui, |ui| {
             if ui.selectable_label(matches!(q.style, QuestionStyle::Choice) && !q.multiple, "Multiple choice").clicked() {
                 q.style = QuestionStyle::Choice; q.multiple = false;
                 if q.choices.len() < 2 { q.choices = Question::new_single().choices; }
@@ -6664,9 +7218,8 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 q.style = keep.style; q.points = 0.0; q.feedback_correct = keep.feedback_correct; q.feedback_incorrect = keep.feedback_incorrect; changed = true;
             }
         });
-        ui.label("Points");
-        changed |= ui.add(egui::DragValue::new(&mut q.points).range(0.0..=100.0).speed(0.1)).changed();
     });
+    changed |= panel::number(ui, "Points", "", &mut q.points, 0.0..=100.0, "");
     let multiple = q.multiple;
     match &mut q.style {
         QuestionStyle::Choice => {
@@ -6687,7 +7240,7 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { q.choices.remove(i); changed = true; }
-            if ui.button("+ Add choice").clicked() {
+            if ui.button("+ Add Choice").clicked() {
                 q.choices.push(Choice { id: new_id(), text: "New choice".into(), correct: false });
                 changed = true;
             }
@@ -6696,7 +7249,8 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
             }
         }
         QuestionStyle::TextEntry { accepted, case_sensitive } => {
-            ui.label("Accepted answers (any one is correct)");
+            ui.label("Accepted Answers");
+            crate::panel::note(ui, "Any one is correct.");
             let mut remove = None;
             for (i, a) in accepted.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6705,14 +7259,15 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { accepted.remove(i); changed = true; }
-            if ui.button("+ Add answer").clicked() { accepted.push(String::new()); changed = true; }
-            changed |= ui.checkbox(case_sensitive, "Match upper/lower case").changed();
+            if ui.button("+ Add Answer").clicked() { accepted.push(String::new()); changed = true; }
+            changed |= crate::panel::toggle(ui, case_sensitive, "Match Upper/Lower Case", "");
             if accepted.iter().all(|a| a.trim().is_empty()) {
                 ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Add at least one accepted answer.");
             }
         }
         QuestionStyle::Matching { pairs } => {
-            ui.label("Pairs (left item, matching right item)");
+            ui.label("Pairs");
+            crate::panel::note(ui, "Left item, matching right item.");
             let mut remove = None;
             for (i, (l, r)) in pairs.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6723,11 +7278,12 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { pairs.remove(i); changed = true; }
-            if ui.button("+ Add pair").clicked() { pairs.push((String::new(), String::new())); changed = true; }
+            if ui.button("+ Add Pair").clicked() { pairs.push((String::new(), String::new())); changed = true; }
             if pairs.len() < 2 { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Needs at least two pairs."); }
         }
         QuestionStyle::Sequence { items } => {
-            ui.label("Items, in the correct order (learners see them shuffled)");
+            ui.label("Items, in the Correct Order");
+            crate::panel::note(ui, "Learners see them shuffled.");
             let (mut remove, mut up) = (None, None);
             for (i, it) in items.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6739,20 +7295,22 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
             }
             if let Some(i) = up { items.swap(i, i - 1); changed = true; }
             if let Some(i) = remove { items.remove(i); changed = true; }
-            if ui.button("+ Add item").clicked() { items.push(String::new()); changed = true; }
+            if ui.button("+ Add Item").clicked() { items.push(String::new()); changed = true; }
             if items.len() < 2 { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Needs at least two items."); }
         }
         QuestionStyle::FillBlanks { text, case_sensitive } => {
-            ui.label("Passage (put each answer in *stars*; *a/b* accepts either)");
+            ui.label("Passage");
+            crate::panel::note(ui, "Put each answer in *stars*; *a/b* accepts either.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(5).desired_width(f32::INFINITY)).changed();
-            changed |= ui.checkbox(case_sensitive, "Match upper/lower case").changed();
+            changed |= crate::panel::toggle(ui, case_sensitive, "Match Upper/Lower Case", "");
             let n = brainbend_doc::passage::blanks(text).len();
             if n == 0 { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Wrap at least one answer in *stars*."); } else { ui.weak(format!("{n} blank{}", if n == 1 { "" } else { "s" })); }
         }
         QuestionStyle::DragWords { text, distractors } => {
-            ui.label("Passage (put each answer in *stars*)");
+            ui.label("Passage");
+            crate::panel::note(ui, "Put each answer in *stars*.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(5).desired_width(f32::INFINITY)).changed();
-            ui.label("Spare words that belong in no blank");
+            ui.label("Spare Words That Belong in No Blank");
             let mut remove = None;
             for (i, d) in distractors.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6761,35 +7319,32 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { distractors.remove(i); changed = true; }
-            if ui.button("+ Add spare word").clicked() { distractors.push(String::new()); changed = true; }
+            if ui.button("+ Add Spare Word").clicked() { distractors.push(String::new()); changed = true; }
             if brainbend_doc::passage::blanks(text).is_empty() { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Wrap at least one answer in *stars*."); }
         }
         QuestionStyle::MarkWords { text } => {
-            ui.label("Passage (put each correct word in *stars*)");
+            ui.label("Passage");
+            crate::panel::note(ui, "Put each correct word in *stars*.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(5).desired_width(f32::INFINITY)).changed();
             if brainbend_doc::passage::blanks(text).is_empty() { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Mark at least one word with *stars*."); }
         }
         QuestionStyle::Numeric { answer, tolerance } => {
-            ui.horizontal(|ui| {
-                ui.label("Answer");
-                changed |= ui.add(egui::DragValue::new(answer).speed(0.1)).changed();
-                ui.label("within");
-                changed |= ui.add(egui::DragValue::new(tolerance).speed(0.01).range(0.0..=1.0e9)).changed();
-            });
+            changed |= panel::number(ui, "Answer", "", answer, f64::MIN..=f64::MAX, "");
+            changed |= panel::number(ui, "Within", "How far from the answer still counts as correct", tolerance, 0.0..=1.0e9, "");
         }
         QuestionStyle::Hotspot { asset, alt, regions } => {
             ui.horizontal(|ui| {
                 ui.label(if asset.is_some() { "Picture: chosen" } else { "Picture: none" });
-                if ui.button("Choose picture…").clicked() { *want = Some(AssetWant::Image); }
+                if ui.button("Choose Picture…").clicked() { *want = Some(AssetWant::Image); }
             });
-            ui.label("Description for screen readers");
+            ui.label("Description for Screen Readers");
             changed |= ui.add(egui::TextEdit::singleline(alt).desired_width(f32::INFINITY)).changed();
-            ui.label("Correct areas: drag on the picture in the slide preview. A click inside any of them is correct.");
+            crate::panel::note(ui, "Correct areas: drag on the picture in the slide preview. A click inside any of them is correct.");
             let mut remove = None;
             for (i, r) in regions.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(format!("Area {}", i + 1));
-                    changed |= ui.checkbox(&mut r.ellipse, "oval").changed();
+                    changed |= crate::panel::toggle(ui, &mut r.ellipse, "Oval", "");
                     if ui.small_button("x").clicked() { remove = Some(i); }
                 });
             }
@@ -6798,18 +7353,19 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
         }
         QuestionStyle::Likert { statements, scale, reversed, total_variable } => {
             reversed.resize(statements.len(), false);
-            ui.label("Statements to rate");
+            ui.label("Statements to Rate");
             let mut remove = None;
             for (i, t) in statements.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     changed |= ui.add(egui::TextEdit::singleline(t).desired_width(150.0)).changed();
-                    changed |= ui.checkbox(&mut reversed[i], "Rev").on_hover_text("Reverse scored: the last scale point counts as 1").changed();
+                    changed |= crate::panel::toggle(ui, &mut reversed[i], "Reverse", "Reverse scored: the last scale point counts as 1");
                     if ui.small_button("x").clicked() { remove = Some(i); }
                 });
             }
             if let Some(i) = remove { statements.remove(i); reversed.remove(i); changed = true; }
-            if ui.button("+ Add statement").clicked() { statements.push(String::new()); reversed.push(false); changed = true; }
-            ui.label("Scale (left to right)");
+            if ui.button("+ Add Statement").clicked() { statements.push(String::new()); reversed.push(false); changed = true; }
+            ui.label("Scale");
+            crate::panel::note(ui, "Left to right.");
             let mut remove = None;
             let can_remove = scale.len() > 2;
             for (i, t) in scale.iter_mut().enumerate() {
@@ -6819,8 +7375,8 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { scale.remove(i); changed = true; }
-            if ui.button("+ Add scale point").clicked() { scale.push(String::new()); changed = true; }
-            ui.label("Save the total score in");
+            if ui.button("+ Add Scale Point").clicked() { scale.push(String::new()); changed = true; }
+            ui.label("Save the Total Score In");
             let shown = total_variable.as_ref().and_then(|id| number_vars.iter().find(|v| &v.0 == id)).map(|v| v.1.clone()).unwrap_or_else(|| "nothing".into());
             combo("likert_total").selected_text(shown).show_ui(ui, |ui| {
                 if ui.selectable_label(total_variable.is_none(), "nothing").clicked() { *total_variable = None; changed = true; }
@@ -6832,26 +7388,22 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
             ui.weak("A survey is not graded (points stay at 0). The total adds each statement's chosen position, 1 for the first point.");
         }
         QuestionStyle::Reflection { min_words } => {
-            ui.horizontal(|ui| {
-                ui.label("Minimum words");
-                changed |= ui.add(egui::DragValue::new(min_words).range(0..=500)).changed();
-            });
+            changed |= panel::number(ui, "Minimum Words", "", min_words, 0..=500, "");
             ui.weak("The answer is not graded. Learners type in their own words and send it.");
         }
         QuestionStyle::Dictation { asset, text, max_plays } => {
             ui.horizontal(|ui| {
                 ui.label(if asset.is_some() { "Audio: chosen" } else { "Audio: none" });
-                if ui.button("Choose audio…").clicked() { *want = Some(AssetWant::Audio); }
+                if ui.button("Choose Audio…").clicked() { *want = Some(AssetWant::Audio); }
             });
-            ui.label("What the clip says (learners type this; case and punctuation are ignored)");
+            ui.label("What the Clip Says");
+            crate::panel::note(ui, "Learners type this; case and punctuation are ignored.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(3).desired_width(f32::INFINITY)).changed();
-            ui.horizontal(|ui| {
-                ui.label("Plays allowed (0 = no limit)");
-                changed |= ui.add(egui::DragValue::new(max_plays).range(0..=20)).changed();
-            });
+            changed |= panel::number(ui, "Plays Allowed", "0 means no limit", max_plays, 0..=20, "");
         }
         QuestionStyle::Dropdowns { text } => {
-            ui.label("Passage (write each blank as *right/wrong/wrong*; the first option is the correct one)");
+            ui.label("Passage");
+            crate::panel::note(ui, "Write each blank as *right/wrong/wrong*; the first option is the correct one.");
             changed |= ui.add(egui::TextEdit::multiline(text).desired_rows(5).desired_width(f32::INFINITY)).changed();
             let blanks = brainbend_doc::passage::blanks(text);
             if blanks.is_empty() || blanks.iter().any(|b| b.len() < 2) { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Every blank needs the right answer and at least one wrong one."); }
@@ -6859,22 +7411,22 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
         QuestionStyle::LabelPicture { asset, alt, zones, distractors } => {
             ui.horizontal(|ui| {
                 ui.label(if asset.is_some() { "Picture: chosen" } else { "Picture: none" });
-                if ui.button("Choose picture…").clicked() { *want = Some(AssetWant::Image); }
+                if ui.button("Choose Picture…").clicked() { *want = Some(AssetWant::Image); }
             });
-            ui.label("Description for screen readers");
+            ui.label("Description for Screen Readers");
             changed |= ui.add(egui::TextEdit::singleline(alt).desired_width(f32::INFINITY)).changed();
-            ui.label("Areas and their labels: drag on the picture in the slide preview to add an area.");
+            crate::panel::note(ui, "Areas and their labels: drag on the picture in the slide preview to add an area.");
             let mut remove = None;
             for (i, z) in zones.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
                     ui.label(format!("{}.", i + 1));
                     changed |= ui.add(egui::TextEdit::singleline(&mut z.label).desired_width(120.0)).changed();
-                    changed |= ui.checkbox(&mut z.region.ellipse, "oval").changed();
+                    changed |= crate::panel::toggle(ui, &mut z.region.ellipse, "Oval", "");
                     if ui.small_button("x").clicked() { remove = Some(i); }
                 });
             }
             if let Some(i) = remove { zones.remove(i); changed = true; }
-            ui.label("Spare labels that belong nowhere");
+            ui.label("Spare Labels That Belong Nowhere");
             let mut remove = None;
             for (i, d) in distractors.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
@@ -6883,17 +7435,18 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                 });
             }
             if let Some(i) = remove { distractors.remove(i); changed = true; }
-            if ui.button("+ Add spare label").clicked() { distractors.push(String::new()); changed = true; }
+            if ui.button("+ Add Spare Label").clicked() { distractors.push(String::new()); changed = true; }
             if zones.is_empty() { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Draw at least one area."); }
         }
         QuestionStyle::Categorize { categories } => {
-            ui.label("Groups and the items that belong in each (learners see the items shuffled)");
+            ui.label("Groups and the Items That Belong in Each");
+            crate::panel::note(ui, "Learners see the items shuffled.");
             let mut remove = None;
             for (ci, (name, items)) in categories.iter_mut().enumerate() {
                 ui.group(|ui| {
                     ui.horizontal(|ui| {
                         changed |= ui.add(egui::TextEdit::singleline(name).desired_width(130.0).hint_text("group name")).changed();
-                        if ui.small_button("Delete group").clicked() { remove = Some(ci); }
+                        if ui.small_button("Delete Group").clicked() { remove = Some(ci); }
                     });
                     let mut drop_item = None;
                     for (ii, it) in items.iter_mut().enumerate() {
@@ -6903,17 +7456,17 @@ fn question_editor(ui: &mut egui::Ui, q: &mut Question, new_id: &mut dyn FnMut()
                         });
                     }
                     if let Some(ii) = drop_item { items.remove(ii); changed = true; }
-                    if ui.small_button("+ Add item").clicked() { items.push(String::new()); changed = true; }
+                    if ui.small_button("+ Add Item").clicked() { items.push(String::new()); changed = true; }
                 });
             }
             if let Some(ci) = remove { categories.remove(ci); changed = true; }
-            if ui.button("+ Add group").clicked() { categories.push((String::new(), vec![String::new()])); changed = true; }
+            if ui.button("+ Add Group").clicked() { categories.push((String::new(), vec![String::new()])); changed = true; }
             if categories.len() < 2 { ui.colored_label(egui::Color32::from_rgb(200, 60, 40), "Needs at least two groups."); }
         }
     }
-    ui.label("Feedback when correct");
+    ui.label("Feedback When Correct");
     changed |= ui.text_edit_singleline(&mut q.feedback_correct).changed();
-    ui.label("Feedback when incorrect");
+    ui.label("Feedback When Incorrect");
     changed |= ui.text_edit_singleline(&mut q.feedback_incorrect).changed();
     changed
 }
@@ -6972,9 +7525,13 @@ fn name_of<'a>(list: &'a [(String, String)], id: &str) -> &'a str {
 }
 
 /// A variable chooser: the project's variables, then a way to make a new one without leaving the trigger.
+/// The width of the control column of the trigger line being drawn, when a trigger card sets one: its drop-downs then fill the column.
+fn trigger_column(ui: &egui::Ui) -> Option<f32> { ui.ctx().data(|d| d.get_temp(egui::Id::new("trig-w"))) }
+
 fn pick_var(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, current: &mut String, list: &[(String, String)]) -> bool {
     let mut changed = false;
-    combo(salt).selected_text(name_of(list, current)).width(150.0).show_ui(ui, |ui| {
+    let shown = name_of(list, current);
+    let items = |ui: &mut egui::Ui| {
         for (id, name) in list {
             if ui.selectable_label(current == id, name).clicked() {
                 *current = id.clone();
@@ -6982,33 +7539,48 @@ fn pick_var(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, cur
             }
         }
         ui.separator();
-        if ui.button("+ New variable…").clicked() {
+        if ui.button("+ New Variable…").clicked() {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("open-variables"), true));
             ui.close();
         }
-    });
+    };
+    if let Some(w) = trigger_column(ui) { ribbon::format_panel::fit_combo(ui, &format!("{salt:?}"), w, shown, items); }
+    else { combo(salt).selected_text(shown).width(150.0).show_ui(ui, items); }
     changed
 }
 
 fn pick(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, current: &mut String, list: &[(String, String)]) -> bool {
     let mut changed = false;
-    combo(salt).selected_text(name_of(list, current)).width(150.0).show_ui(ui, |ui| {
+    let shown = name_of(list, current);
+    let items = |ui: &mut egui::Ui| {
         for (id, name) in list {
             if ui.selectable_label(current == id, name).clicked() {
                 *current = id.clone();
                 changed = true;
             }
         }
-    });
+    };
+    if let Some(w) = trigger_column(ui) { ribbon::format_panel::fit_combo(ui, &format!("{salt:?}"), w, shown, items); }
+    else { combo(salt).selected_text(shown).width(150.0).show_ui(ui, items); }
     changed
 }
 
 /// A color button for an optional color (with a "none" tick). Returns true when it changed.
 fn value_editor(ui: &mut egui::Ui, v: &mut Value) -> bool {
     match v {
-        Value::Bool(b) => ui.checkbox(b, if *b { "true" } else { "false" }).changed(),
+        Value::Bool(b) => crate::panel::toggle(ui, b, if *b { "True" } else { "False" }, ""),
         Value::Num(n) => ui.add(egui::DragValue::new(n).speed(0.1)).changed(),
         Value::Text(t) => ui.add(egui::TextEdit::singleline(t).desired_width(120.0)).changed(),
+    }
+}
+
+/// `value_editor` filling the width it is given, as the other fields of a trigger card do.
+fn value_editor_fill(ui: &mut egui::Ui, v: &mut Value) -> bool {
+    let w = ui.available_width().max(40.0);
+    match v {
+        Value::Bool(_) => value_editor(ui, v),
+        Value::Num(n) => ui.add_sized([w, panel::ROW_H], egui::DragValue::new(n).speed(0.1)).changed(),
+        Value::Text(t) => ui.add_sized([w, panel::ROW_H], egui::TextEdit::singleline(t)).changed(),
     }
 }
 
@@ -7027,6 +7599,43 @@ fn pano_pin_ui(ui: &mut egui::Ui, salt: (usize, &str), o: &mut String, pin: &mut
     if pin.is_empty() { if let Some((id, _)) = pins.first() { *pin = id.clone(); changed = true; } }
     changed |= pick(ui, (salt.0, salt.1, "p"), pin, pins);
     changed
+}
+
+/// A small tinted tile that shows what kind a variable is: a switch for true/false, a hash for a number, "Aa" for text.
+fn var_type_badge(ui: &mut egui::Ui, t: brainbend_doc::variables::VarType) {
+    use brainbend_doc::variables::VarType;
+    let (color, tip) = match t {
+        VarType::Bool => (egui::Color32::from_rgb(70, 170, 110), "True/False"),
+        VarType::Num => (egui::Color32::from_rgb(80, 140, 220), "Number"),
+        VarType::Text => (egui::Color32::from_rgb(220, 150, 60), "Text"),
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, panel::ROW_H), egui::Sense::hover());
+    let tile = egui::Rect::from_center_size(rect.center(), egui::vec2(28.0, 20.0));
+    let p = ui.painter();
+    p.rect_filled(tile, 5.0, color.gamma_multiply(0.22));
+    p.rect_stroke(tile, 5.0, egui::Stroke::new(1.0, color.gamma_multiply(0.7)), egui::StrokeKind::Inside);
+    let c = tile.center();
+    match t {
+        VarType::Bool => {
+            let track = egui::Rect::from_center_size(c, egui::vec2(16.0, 8.0));
+            p.rect_filled(track, 4.0, color);
+            p.circle_filled(egui::pos2(track.right() - 4.0, c.y), 3.0, egui::Color32::WHITE);
+        }
+        VarType::Num => { p.text(c, egui::Align2::CENTER_CENTER, "#", egui::FontId::proportional(14.0), color); }
+        VarType::Text => { p.text(c, egui::Align2::CENTER_CENTER, "Aa", egui::FontId::proportional(12.0), color); }
+    }
+    resp.on_hover_text(tip);
+}
+
+/// The frame of one trigger: a soft panel of its own, as wide as the list.
+fn trigger_card<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let fill = ui.visuals().faint_bg_color;
+    let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+    egui::Frame::new().fill(fill).stroke(stroke).corner_radius(6.0).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 4.0;
+        body(ui)
+    }).inner
 }
 
 /// Editor for the triggers owned by `owner`. Returns true when anything changed.
@@ -7058,13 +7667,27 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
     for &i in &idxs {
         let t = &mut slide.triggers[i];
         // The row senses clicks itself, beneath its controls, so a right-click anywhere on it opens the menu.
-        let group = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| { ui.style_mut().interaction.selectable_labels = false; ui.group(|ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("When");
-                match owner {
-                    Owner::Object(_) => {
-                        let label = match t.event { Event::Hover => "hovered", Event::MouseLeave => "mouse leaves", Event::MediaEnded => "media ends", Event::MediaReaches(_) => "media reaches", Event::DoubleClick => "double-clicked", Event::KeyPress(_) => "key pressed", Event::StateChanged(..) => "state changes", Event::PanoPin(..) => "annotation pressed", _ => "clicked" };
-                        combo((i, "oev")).selected_text(label).show_ui(ui, |ui| {
+        let group = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| { ui.style_mut().interaction.selectable_labels = false; trigger_card(ui, |ui| {
+            // One line of the card: its label (or none, under another line's) at the left and a control that fills the column.
+            let line = |ui: &mut egui::Ui, label: &str, f: &mut dyn FnMut(&mut egui::Ui, f32)| {
+                panel::row(ui, label, "", |ui, cw| {
+                    let key = egui::Id::new("trig-w");
+                    ui.ctx().data_mut(|d| d.insert_temp(key, cw));
+                    f(ui, cw);
+                    ui.ctx().data_mut(|d| d.remove::<f32>(key));
+                });
+            };
+            let secs_field = |ui: &mut egui::Ui, cw: f32, ms: &mut u32, max: f32| -> bool {
+                let mut secs = *ms as f32 / 1000.0;
+                let r = ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=max).suffix(" s")).changed();
+                if r { *ms = (secs * 1000.0).round() as u32; }
+                r
+            };
+            match owner {
+                Owner::Object(_) => {
+                    let label = match t.event { Event::Hover => "hovered", Event::MouseLeave => "mouse leaves", Event::MediaEnded => "media ends", Event::MediaReaches(_) => "media reaches", Event::DoubleClick => "double-clicked", Event::KeyPress(_) => "key pressed", Event::StateChanged(..) => "state changes", Event::PanoPin(..) => "annotation pressed", _ => "clicked" };
+                    line(ui, "When", &mut |ui, cw| {
+                        ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-oev"), cw, label, |ui| {
                             if ui.selectable_label(matches!(t.event, Event::Click), "clicked").clicked() { t.event = Event::Click; changed = true; }
                             if ui.selectable_label(matches!(t.event, Event::Hover), "hovered").clicked() { t.event = Event::Hover; changed = true; }
                             if ui.selectable_label(matches!(t.event, Event::MouseLeave), "mouse leaves").clicked() { t.event = Event::MouseLeave; changed = true; }
@@ -7077,24 +7700,23 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                                 if ui.selectable_label(matches!(t.event, Event::PanoPin(..)), "annotation pressed").clicked() && !matches!(t.event, Event::PanoPin(..)) { t.event = Event::PanoPin(po.clone(), pp.clone()); changed = true; }
                             }
                         });
-                        if let Event::PanoPin(o, pin) = &mut t.event {
-                            changed |= pano_pin_ui(ui, (i, "evpin"), o, pin, &panos);
-                        }
-                        if let Event::StateChanged(o, st) = &mut t.event {
-                            changed |= pick(ui, (i, "evobj"), o, &objects);
-                            ui.label("enters");
-                            changed |= ui.add(egui::TextEdit::singleline(st).desired_width(70.0).hint_text("any state")).changed();
-                        }
-                        if let Event::KeyPress(k) = &mut t.event {
-                            changed |= ui.add(egui::TextEdit::singleline(k).desired_width(60.0).hint_text("key")).changed();
-                        }
-                        if let Event::MediaReaches(ms) = &mut t.event {
-                            let mut secs = *ms as f32 / 1000.0;
-                            if ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=36000.0).suffix(" s")).changed() { *ms = (secs * 1000.0).round() as u32; changed = true; }
-                        }
+                    });
+                    if let Event::PanoPin(o, pin) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { ui.vertical(|ui| { changed |= pano_pin_ui(ui, (i, "evpin"), o, pin, &panos); }); });
                     }
-                    _ => {
-                        let is_var = matches!(t.event, Event::VariableChanged(_));
+                    if let Event::StateChanged(o, st) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "evobj"), o, &objects); });
+                        line(ui, "Enters", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(st).hint_text("any state")).changed(); });
+                    }
+                    if let Event::KeyPress(k) = &mut t.event {
+                        line(ui, "Key", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(k).hint_text("key")).changed(); });
+                    }
+                    if let Event::MediaReaches(ms) = &mut t.event {
+                        line(ui, "At", &mut |ui, cw| { changed |= secs_field(ui, cw, ms, 36000.0); });
+                    }
+                }
+                _ => {
+                    let is_var = matches!(t.event, Event::VariableChanged(_));
                         let is_key = matches!(t.event, Event::KeyPress(_));
                         let is_next = matches!(t.event, Event::NextButton);
                         let start_label = if matches!(owner, Owner::Slide) { "slide starts" } else { "layer starts" };
@@ -7112,7 +7734,9 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                             Event::DoubleClick => "double-clicked (imported)",
                             _ => start_label,
                         };
-                        combo((i, "ev")).selected_text(current).show_ui(ui, |ui| {
+
+                    line(ui, "When", &mut |ui, cw| {
+                        ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-ev"), cw, current, |ui| {
                             if matches!(owner, Owner::Slide) && ui.selectable_label(is_next, "Next button pressed").clicked() && !is_next {
                                 t.event = Event::NextButton;
                                 changed = true;
@@ -7140,28 +7764,27 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                                 if ui.selectable_label(matches!(t.event, Event::PanoPin(..)), "annotation pressed").clicked() && !matches!(t.event, Event::PanoPin(..)) { t.event = Event::PanoPin(po.clone(), pp.clone()); changed = true; }
                             }
                         });
-                        if let Event::PanoPin(o, pin) = &mut t.event {
-                            changed |= pano_pin_ui(ui, (i, "evpin2"), o, pin, &panos);
-                        }
-                        if let Event::StateChanged(o, st) = &mut t.event {
-                            changed |= pick(ui, (i, "evobj2"), o, &objects);
-                            ui.label("enters");
-                            changed |= ui.add(egui::TextEdit::singleline(st).desired_width(70.0).hint_text("any state")).changed();
-                        }
-                        if let Event::VariableChanged(v) = &mut t.event {
-                            changed |= pick_var(ui, (i, "evvar"), v, &var_list);
-                        }
-                        if let Event::KeyPress(k) = &mut t.event {
-                            changed |= ui.add(egui::TextEdit::singleline(k).desired_width(60.0).hint_text("key")).changed();
-                        }
-                        if let Event::TimelineReaches(ms) = &mut t.event {
-                            let mut secs = *ms as f32 / 1000.0;
-                            if ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=3600.0).suffix(" s")).changed() { *ms = (secs * 1000.0).round() as u32; changed = true; }
-                        }
+                    });
+                    if let Event::PanoPin(o, pin) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { ui.vertical(|ui| { changed |= pano_pin_ui(ui, (i, "evpin2"), o, pin, &panos); }); });
+                    }
+                    if let Event::StateChanged(o, st) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "evobj2"), o, &objects); });
+                        line(ui, "Enters", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(st).hint_text("any state")).changed(); });
+                    }
+                    if let Event::VariableChanged(v) = &mut t.event {
+                        line(ui, "", &mut |ui, _| { changed |= pick_var(ui, (i, "evvar"), v, &var_list); });
+                    }
+                    if let Event::KeyPress(k) = &mut t.event {
+                        line(ui, "Key", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(k).hint_text("key")).changed(); });
+                    }
+                    if let Event::TimelineReaches(ms) = &mut t.event {
+                        line(ui, "At", &mut |ui, cw| { changed |= secs_field(ui, cw, ms, 3600.0); });
                     }
                 }
-                ui.label("→");
-                let kind = match &t.action {
+            }
+            // The action: its own lines, so a long one never wraps under "When".
+            let kind = match &t.action {
                     Action::ShowLayer(_) => "show layer",
                     Action::HideLayer(_) => "hide layer",
                     Action::SetVariable { .. } => "set variable",
@@ -7184,7 +7807,9 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                     Action::RestartCourse => "restart course",
                     Action::Unsupported(_) => "unsupported (imported)",
                 };
-                combo((i, "act")).selected_text(kind).show_ui(ui, |ui| {
+            ui.add_space(4.0);
+            line(ui, "Then", &mut |ui, cw| {
+                ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-act"), cw, kind, |ui| {
                     let first_layer = layers.get(1).or(layers.first()).map(|(i, _)| i.clone()).unwrap_or_default();
                     let first_obj = objects.first().map(|(i, _)| i.clone()).unwrap_or_default();
                     if ui.selectable_label(kind == "show layer", "show layer").clicked() { t.action = Action::ShowLayer(first_layer.clone()); changed = true; }
@@ -7220,93 +7845,101 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
                     if ui.selectable_label(kind == "next slide", "next slide").clicked() { t.action = Action::NextSlide; changed = true; }
                     if ui.selectable_label(kind == "previous slide", "previous slide").clicked() { t.action = Action::PreviousSlide; changed = true; }
                 });
-                match &mut t.action {
-                    Action::ShowLayer(l) | Action::HideLayer(l) => changed |= pick(ui, (i, "lay"), l, &layers),
-                    Action::SetVariable { variable, value } => {
-                        if pick_var(ui, (i, "var"), variable, &var_list) {
-                            *value = default_value(vars, variable);
-                            changed = true;
-                        }
-                        ui.label("to");
-                        changed |= value_editor(ui, value);
-                    }
-                    Action::SetObjectState { object, state } => {
-                        changed |= pick(ui, (i, "obj"), object, &objects);
-                        ui.label("to");
-                        changed |= ui.add(egui::TextEdit::singleline(state).desired_width(90.0)).changed();
-                    }
-                    Action::ShowObject(o) | Action::HideObject(o) | Action::PlayMedia(o) | Action::PauseMedia(o) | Action::StopMedia(o) | Action::PlayAnimation(o) => changed |= pick(ui, (i, "tobj"), o, &objects),
-                    Action::AdjustVariable { variable, op, value } => {
-                        changed |= pick_var(ui, (i, "avar"), variable, &var_list);
-                        combo((i, "aop")).width(90.0).selected_text(op.label()).show_ui(ui, |ui| {
+            });
+            match &mut t.action {
+                Action::ShowLayer(l) | Action::HideLayer(l) => line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "lay"), l, &layers); }),
+                Action::SetVariable { variable, value } => {
+                    line(ui, "", &mut |ui, _| {
+                        if pick_var(ui, (i, "var"), variable, &var_list) { *value = default_value(vars, variable); changed = true; }
+                    });
+                    line(ui, "To", &mut |ui, cw| { ui.scope(|ui| { ui.set_max_width(cw); changed |= value_editor_fill(ui, value); }); });
+                }
+                Action::SetObjectState { object, state } => {
+                    line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "obj"), object, &objects); });
+                    line(ui, "To", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(state)).changed(); });
+                }
+                Action::ShowObject(o) | Action::HideObject(o) | Action::PlayMedia(o) | Action::PauseMedia(o) | Action::StopMedia(o) | Action::PlayAnimation(o) => line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "tobj"), o, &objects); }),
+                Action::AdjustVariable { variable, op, value } => {
+                    line(ui, "", &mut |ui, _| { changed |= pick_var(ui, (i, "avar"), variable, &var_list); });
+                    line(ui, "", &mut |ui, cw| {
+                        let opw = 72.0;
+                        ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-aop"), opw, op.label(), |ui| {
                             for o in AdjustOp::ALL { if ui.selectable_label(*op == o, o.label()).clicked() { *op = o; changed = true; } }
                         });
-                        changed |= value_editor(ui, value);
-                    }
-                    Action::OpenUrl(u) => changed |= ui.add(egui::TextEdit::singleline(u).desired_width(220.0).hint_text("https://")).changed(),
-                    Action::RunJavaScript(js) => {
-                        changed |= ui.add(egui::TextEdit::multiline(js).desired_rows(2).desired_width(320.0).code_editor()).changed();
-                    }
-                    Action::JumpToSlide(id) => changed |= pick(ui, (i, "sld"), id, slides),
-                    Action::NextSlide | Action::PreviousSlide | Action::CompleteCourse | Action::ExitCourse | Action::RestartCourse => {}
-                    Action::SeekTimeline { target, ms } => {
-                        // A layer, or a video or audio object; "this layer" when empty.
-                        let mut targets: Vec<(String, String)> = vec![(String::new(), "this layer".into())];
-                        targets.extend(layers.iter().map(|(i, n)| (i.clone(), format!("layer {n}"))));
-                        targets.extend(objects.iter().map(|(i, n)| (i.clone(), format!("object {n}"))));
-                        changed |= pick(ui, (i, "seek"), target, &targets);
-                        ui.label("to");
-                        let mut secs = *ms as f32 / 1000.0;
-                        if ui.add(egui::DragValue::new(&mut secs).speed(0.1).range(0.0..=36000.0).suffix(" s")).changed() { *ms = (secs * 1000.0).round() as u32; changed = true; }
-                    }
-                    Action::Unsupported(what) => { ui.weak(what.as_str()); }
+                        ui.scope(|ui| { ui.set_max_width((cw - opw - ui.spacing().item_spacing.x).max(40.0)); changed |= value_editor_fill(ui, value); });
+                    });
                 }
-                if ui.button("Delete").clicked() { remove = Some(i); }
-            });
+                Action::OpenUrl(u) => line(ui, "", &mut |ui, cw| { changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(u).hint_text("https://")).changed(); }),
+                Action::RunJavaScript(js) => line(ui, "", &mut |ui, cw| {
+                    changed |= ui.add(egui::TextEdit::multiline(js).desired_rows(3).desired_width(cw).code_editor()).changed();
+                }),
+                Action::JumpToSlide(id) => line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "sld"), id, slides); }),
+                Action::NextSlide | Action::PreviousSlide | Action::CompleteCourse | Action::ExitCourse | Action::RestartCourse => {}
+                Action::SeekTimeline { target, ms } => {
+                    // A layer, or a video or audio object; "this layer" when empty.
+                    let mut targets: Vec<(String, String)> = vec![(String::new(), "this layer".into())];
+                    targets.extend(layers.iter().map(|(i, n)| (i.clone(), format!("layer {n}"))));
+                    targets.extend(objects.iter().map(|(i, n)| (i.clone(), format!("object {n}"))));
+                    line(ui, "", &mut |ui, _| { changed |= pick(ui, (i, "seek"), target, &targets); });
+                    line(ui, "To", &mut |ui, cw| { changed |= secs_field(ui, cw, ms, 36000.0); });
+                }
+                Action::Unsupported(what) => { line(ui, "", &mut |ui, _| { ui.weak(what.as_str()); }); }
+            }
             // Conditions, evaluated left to right.
             let mut drop_cond = None;
             for (ci, c) in t.conditions.iter_mut().enumerate() {
-                ui.horizontal_wrapped(|ui| {
-                    if ci == 0 {
-                        ui.label("   only if");
-                    } else {
+                if ci > 0 {
+                    line(ui, "", &mut |ui, _| {
                         let mut or = c.or_with_previous;
-                        combo((i, ci, "andor")).width(50.0).selected_text(if or { "or" } else { "and" }).show_ui(ui, |ui| {
+                        ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-{ci}-andor"), 72.0, if or { "or" } else { "and" }, |ui| {
                             if ui.selectable_label(!or, "and").clicked() { or = false; }
                             if ui.selectable_label(or, "or").clicked() { or = true; }
                         });
                         if or != c.or_with_previous { c.or_with_previous = or; changed = true; }
-                    }
+                    });
+                }
+                // The variable, and beside it the button that removes the condition.
+                line(ui, if ci == 0 { "Only If" } else { "" }, &mut |ui, cw| {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("trig-w"), (cw - 44.0).max(60.0)));
                     if pick_var(ui, (i, ci, "cvar"), &mut c.variable, &var_list) {
                         c.value = default_value(vars, &c.variable);
                         changed = true;
                     }
+                    if panel::tool_button(ui, '\u{e4f6}', "Remove Condition", true).clicked() { drop_cond = Some(ci); }
+                });
+                line(ui, "", &mut |ui, cw| {
                     let ops = [(Cmp::Eq, "=="), (Cmp::Ne, "!="), (Cmp::Gt, ">"), (Cmp::Lt, "<"), (Cmp::Ge, ">="), (Cmp::Le, "<=")];
                     let label = ops.iter().find(|(o, _)| *o == c.cmp).map(|(_, l)| *l).unwrap_or("==");
-                    combo((i, ci, "cmp")).width(50.0).selected_text(label).show_ui(ui, |ui| {
+                    let opw = 72.0;
+                    ribbon::format_panel::fit_combo(ui, &format!("trig-{i}-{ci}-cmp"), opw, label, |ui| {
                         for (o, l) in ops {
                             if ui.selectable_label(c.cmp == o, l).clicked() { c.cmp = o; changed = true; }
                         }
                     });
-                    changed |= value_editor(ui, &mut c.value);
-                    if ui.small_button("x").clicked() { drop_cond = Some(ci); }
+                    ui.scope(|ui| { ui.set_max_width((cw - opw - ui.spacing().item_spacing.x).max(40.0)); changed |= value_editor_fill(ui, &mut c.value); });
                 });
             }
             if let Some(ci) = drop_cond { t.conditions.remove(ci); changed = true; }
-            if ui.small_button("+ condition").clicked() && !first_var.is_empty() {
-                t.conditions.push(Condition {
-                    variable: first_var.clone(),
-                    cmp: Cmp::Eq,
-                    value: default_value(vars, &first_var),
-                    or_with_previous: false,
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                if ui.small_button("+ Add Condition").clicked() && !first_var.is_empty() {
+                    t.conditions.push(Condition {
+                        variable: first_var.clone(),
+                        cmp: Cmp::Eq,
+                        value: default_value(vars, &first_var),
+                        or_with_previous: false,
+                    });
+                    changed = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Delete").clicked() { remove = Some(i); }
                 });
-                changed = true;
-            }
+            });
         }) });
         group.response.context_menu(|ui| {
             if ui.button("Duplicate").clicked() { op = Some((i, 0)); ui.close(); }
-            if ui.add_enabled(Some(i) != first_idx, egui::Button::new("Move up")).clicked() { op = Some((i, 1)); ui.close(); }
-            if ui.add_enabled(Some(i) != last_idx, egui::Button::new("Move down")).clicked() { op = Some((i, 2)); ui.close(); }
+            if ui.add_enabled(Some(i) != first_idx, egui::Button::new("Move Up")).clicked() { op = Some((i, 1)); ui.close(); }
+            if ui.add_enabled(Some(i) != last_idx, egui::Button::new("Move Down")).clicked() { op = Some((i, 2)); ui.close(); }
             ui.separator();
             if ui.button("Delete").clicked() { remove = Some(i); ui.close(); }
         });
@@ -7323,7 +7956,7 @@ fn triggers_ui(ui: &mut egui::Ui, slide: &mut Slide, slides: &[(String, String)]
         slide.triggers.remove(i);
         changed = true;
     }
-    if ui.button("+ Add trigger").clicked() {
+    if ui.button("+ Add Trigger").clicked() {
         let first_layer = slide.layers.get(1).or(slide.layers.first()).map(|l| l.id.clone()).unwrap_or_default();
         slide.triggers.push(Trigger {
             id: new_id(),
@@ -7411,16 +8044,6 @@ fn font_family(name: &str) -> egui::FontFamily {
     font_store::family(name)
 }
 
-/// Brand accent + softer geometry. Applied to both light and dark themes.
-/// A small section heading for the side panel: quiet capitals with a thin rule above, instead of a large heading.
-fn section_label(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(4.0);
-    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(r, 0.0, ui.visuals().text_color().gamma_multiply(0.15));
-    ui.add_space(2.0);
-    ui.label(egui::RichText::new(text.to_uppercase()).size(10.5).strong().color(ui.visuals().text_color().gamma_multiply(0.6)));
-}
-
 /// A file as the status bar names it: just its name, never a path with `..` in it.
 fn file_label(path: &std::path::Path) -> String {
     path.file_name().and_then(|n| n.to_str()).map(str::to_string).unwrap_or_else(|| path.display().to_string())
@@ -7462,10 +8085,7 @@ fn variables_in_triggers(p: &Project) -> std::collections::HashSet<String> {
     let mut ids = std::collections::HashSet::new();
     for t in p.slides.iter().flat_map(|s| s.triggers.iter()) {
         for c in &t.conditions { ids.insert(c.variable.clone()); }
-        match (&t.event, &t.action) {
-            (Event::VariableChanged(v), _) => { ids.insert(v.clone()); }
-            _ => {}
-        }
+        if let (Event::VariableChanged(v), _) = (&t.event, &t.action) { ids.insert(v.clone()); }
         if let Action::SetVariable { variable, .. } | Action::AdjustVariable { variable, .. } = &t.action { ids.insert(variable.clone()); }
     }
     ids
@@ -7498,6 +8118,7 @@ impl eframe::App for App {
         sync_app_icon(root.ctx());
         // A window the person pops out of the app is a real operating-system window (eframe turns that on); nothing else is.
         self.show(root);
+        self.follow_preview(root.ctx());
     }
 }
 
@@ -7523,10 +8144,12 @@ struct FindState {
 }
 
 impl App {
+    /// The spelling check lives in the Project Check, with the accessibility problems; this opens it.
     fn open_spelling(&mut self) {
         if self.project.is_none() { return; }
         brainbend_spell::warm();
         self.spell.get_or_insert_with(Default::default);
+        self.check_results = self.project.as_ref().map(|p| p.check());
     }
 
     /// One frame of the whole UI (separate from `eframe::App::ui` so tests can drive it).
@@ -7535,8 +8158,6 @@ impl App {
         root.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-one-open"), self.one_section));
         // Fonts asked for during the last frame reach egui now; a font asked for during this frame reaches it at the start of the next.
         font_store::apply_pending(root.ctx());
-        // While trying, nothing is selected, so no panel keeps showing an object the author is no longer working on.
-        if self.try_mode { self.view.selected = None; self.view.multi.clear(); }
         self.menu_pick_clear(root.ctx());
         self.sync_tabs();
         self.begin_state_swap();
@@ -7547,6 +8168,15 @@ impl App {
         self.frame_layouts = self.project.as_ref().map(|p| p.layout_slides.clone()).unwrap_or_default();
         // A press in the main window makes it the one the panels and the keys act on.
         if root.ctx().input(|i| i.pointer.any_pressed()) { self.focus_window = None; }
+        // The main window coming to the front (no click in it) is the active editor again.
+        {
+            let ctx = root.ctx().clone();
+            let key = egui::Id::new("main-window-focused");
+            let now = ctx.input(|i| i.viewport().focused);
+            let was: Option<bool> = ctx.data(|d| d.get_temp(key));
+            if let Some(now) = now { ctx.data_mut(|d| d.insert_temp(key, now)); }
+            if was == Some(false) && now == Some(true) { self.focus_window = None; }
+        }
         self.drive_tear(&root.ctx().clone());
         self.show_frame(root);
         // The editor windows are drawn whatever the main window is showing (the Scene View, say, once its only slide tab has been popped out).
@@ -7557,6 +8187,11 @@ impl App {
         // A press anywhere but on a slide takes the keys back to the canvas.
         if root.ctx().input(|i| i.pointer.any_pressed()) && !self.slide_hit { self.slides_focus = false; }
         self.slide_hit = false;
+        // A click (the press, or the release that selects) outside the States panel takes the keys back; if it left nothing selected, the object is let go of.
+        let (pressed, released) = root.ctx().input(|i| (i.pointer.any_pressed(), i.pointer.any_released()));
+        if pressed && !self.states_hit { self.states_focus = false; }
+        if (pressed || released) && !self.states_hit { self.click_away_from_states(); }
+        self.states_hit = false;
         if font_store::has_pending() { root.ctx().request_repaint(); }
         if let Some(sel) = self.pending_delete.take() { self.delete_slides(sel); }
         self.end_state_swap();
@@ -7678,6 +8313,18 @@ impl App {
                 if enter {
                     if self.scene_view { let i = self.view.slide; self.scene_open(i); } else { self.slides_focus = false; }
                 }
+            } else if self.states_focus && self.states_showing() {
+                // With the States panel in front, the keys are about its states and not about the objects on the canvas.
+                use states_panel::Cmd;
+                let key = ctx.input(|i| {
+                    if i.key_pressed(egui::Key::F2) { Some(Cmd::Rename) }
+                    else if i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace) { Some(Cmd::Delete) }
+                    else if i.modifiers.command && i.key_pressed(egui::Key::D) { Some(Cmd::Duplicate) }
+                    else if i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowUp) { Some(Cmd::Prev) }
+                    else if i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::ArrowDown) { Some(Cmd::Next) }
+                    else { None }
+                });
+                if key.is_some() { self.state_cmd = key; ctx.request_repaint(); }
             } else {
             if copy { self.run_cmd(commands::Cmd::Copy); }
             if cut { self.run_cmd(commands::Cmd::Cut); }
@@ -7748,9 +8395,12 @@ impl App {
                 cmd && i.key_pressed(egui::Key::O),
             )
         });
+        if self.project.is_some() { let web = self.is_web_lesson(); self.use_dock_for(web); }
+        self.refresh_icons();
         if let Some(e) = self.view.start_edit.take() { self.view.editing = Some(e); }
         if let Some(t) = self.clip_out.take() { ctx.copy_text(t.clone()); self.clip_text = t; }
-        if self.project.is_some() && ctx.input(|i| i.key_pressed(egui::Key::F7)) { self.open_spelling(); }
+        if self.project.is_some() && !self.tool_hidden(Tool::Spelling) && ctx.input(|i| i.key_pressed(egui::Key::F7)) { self.open_spelling(); }
+        if ctx.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::K)) { self.palette = if self.palette.is_some() { None } else { Some(palette::State::open()) }; }
         if self.project.is_some() && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) { self.run_cmd(commands::Cmd::Find); }
         self.edit_keys(ctx);
         if undo_k { self.run_cmd(commands::Cmd::Undo); }
@@ -7760,6 +8410,8 @@ impl App {
 
         self.chrome(root, ctx);
         self.equation_window(ctx);
+        self.svg_choice_window(ctx);
+        self.command_palette(ctx);
         self.tool_windows(ctx);
         if std::mem::take(&mut self.open_requested) { do_open = true; }
         if do_open { self.guard(Pending::Open); }
@@ -7787,7 +8439,7 @@ impl App {
                 ui.label("This project has changes that have not been saved.");
                 ui.horizontal(|ui| {
                     if ui.button("Save").clicked() { chosen = Some((true, true)); }
-                    if ui.button("Don't save").clicked() { chosen = Some((false, true)); }
+                    if ui.button("Don't Save").clicked() { chosen = Some((false, true)); }
                     if ui.button("Cancel").clicked() { chosen = Some((false, false)); }
                 });
             });
@@ -7840,7 +8492,7 @@ impl App {
                     ui.heading("BrainBend Studio");
                     ui.label("Open a .brainbend, .story or .pptx file, or start from scratch.");
                     ui.add_space(12.0);
-                    if ui.button("New project").clicked() { self.new_project(); }
+                    if ui.button("New Project").clicked() { self.new_project(); }
                 });
             });
             return;
@@ -7854,17 +8506,13 @@ impl App {
 
         if self.pano_edit_ui(root, ctx) { return; }
         if self.scene_view {
-            // The Scene View has no Properties panel, so the side panel is only there for tools that are docked and open.
-            let docked = self.docked_open();
-            if !docked.is_empty() {
-                egui::Panel::right("inspector-tools").default_size(420.0).min_size(280.0).resizable(true).frame(doc_tabs::tabbed_panel_frame(&root.ctx().global_style(), false)).show(root, |ui| {
-                    if !docked.iter().any(|t| TOOL_TAB + t.index() == self.right_tab) { self.right_tab = TOOL_TAB + docked[0].index(); }
-                    let tabs: Vec<(usize, String)> = docked.iter().map(|t| (TOOL_TAB + t.index(), t.title().to_string())).collect();
-                    doc_tabs::panel_tabs_of(ui, &tabs, &mut self.right_tab);
-                    if let Some(t) = Self::tool_of(self.right_tab) { self.show_tool(ctx, t, ui); }
-                });
-            }
-            egui::CentralPanel::default().show(root, |ui| self.scene_view_ui(ui, ctx));
+            // The Scene View has the Project settings and any tool that is open, in the dock like everything else.
+            self.dock_panels(root, ctx, self.view.slide.min(slide_count - 1));
+            egui::CentralPanel::default().show(root, |ui| {
+                // Where a tab dropped at the left or top edge lands.
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("canvas-rect"), ui.max_rect()));
+                self.scene_view_ui(ui, ctx);
+            });
             return;
         }
 
@@ -7978,7 +8626,7 @@ impl App {
                     }
             }
             // The question's own area: a frame with a grip to move it and handles on its edges and corners to resize it.
-            if let (Some(sr), false) = (area_screen, self.try_mode) {
+            if let Some(sr) = area_screen {
                 let accent = ribbon::ACCENT;
                 painter.rect_stroke(sr, 0.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Outside);
                 let grip = egui::Rect::from_min_size(sr.left_top() - egui::vec2(0.0, 20.0), egui::vec2(120.0, 20.0));
@@ -8014,62 +8662,8 @@ impl App {
             }
         }
         let shown = self.shown_layers(slide.layers.len());
-        // "Try it": the objects show the state a mouse would put them in, a press acts like the player's (it also
-        // shows and hides layers and sets states), and nothing is saved.
-        let try_on = self.try_mode;
-        // Esc closes the unsupported-action dialog first; a second Esc stops Try It.
-        if try_on && ctx.input(|i| i.key_pressed(egui::Key::Escape)) { if self.try_note.is_some() { self.try_note = None; } else { self.try_mode = false; } }
-        let try_on = self.try_mode;
-        if !try_on { self.try_slide = None; self.try_note = None; }
-        let (slide, shown) = if try_on {
-            if self.try_slide != Some(slide_idx) {
-                self.try_layers = states_panel::try_start(&slide);
-                self.try_states.clear();
-                self.try_note = None;
-                self.try_slide = Some(slide_idx);
-            }
-            let hidden = states_panel::hidden_by_layers(&slide, &self.try_layers);
-            let mut tslide = slide.clone();
-            tslide.layers[0].objects.retain(|o| !hidden.contains(&o.id));
-            let tshown: Vec<usize> = std::iter::once(0).chain(slide.layers.iter().enumerate().skip(1).filter(|(_, l)| self.try_layers.contains(&l.id)).map(|(i, _)| i)).collect();
-            let mut hit = resp.hover_pos().and_then(|p| hit_object(&tslide, &tshown, (p - origin) / scale, scale));
-            // A showing layer that blocks the layers beneath it keeps presses from reaching them.
-            let mut blocked_by: Option<usize> = None;
-            if let Some(top_modal) = tshown.iter().copied().filter(|&i| i > 0 && tslide.layers[i].modal).max() {
-                if hit.is_some_and(|(l, _)| l < top_modal) { blocked_by = Some(top_modal); }
-                hit = hit.filter(|&(l, _)| l >= top_modal);
-            }
-            let hit_id = hit.and_then(|(l, o)| tslide.layers[l].objects.get(o).map(|ob| ob.id.clone()));
-            let pressed = ctx.input(|i| i.pointer.primary_down());
-            if resp.clicked() {
-                if let (Some(b), None) = (blocked_by, &hit_id) {
-                    // The press landed on something a showing layer covers: say so, or it just seems dead.
-                    self.try_note = Some(format!("The layer \"{}\" is showing and blocks clicks on what is beneath it. To let them through, select that layer and turn off \"Block clicks on the layers beneath\".", tslide.layers[b].name));
-                    ctx.request_repaint();
-                } else if let Some(id) = &hit_id {
-                    states_panel::try_press(&slide, id, &mut self.try_layers, &mut self.try_states);
-                    let left_out = self.project.as_ref().map(|p| states_panel::not_run(&slide, &p.slides, id)).unwrap_or_default();
-                    self.try_note = states_panel::not_run_note(&left_out);
-                    ctx.request_repaint();
-                }
-            }
-            for l in tslide.layers.iter_mut() {
-                for o in l.objects.iter_mut() {
-                    if o.states.is_empty() { continue; }
-                    let under = hit_id.as_deref() == Some(o.id.as_str());
-                    if let Some(st) = states_panel::tried_state(o, self.try_states.get(&o.id), under, under && pressed).cloned() {
-                        states_panel::show_state(o, &st);
-                    }
-                }
-            }
-            (tslide, tshown)
-        } else {
-            (slide, shown)
-        };
         // Base objects a showing layer hides are not drawn (or hit) while it shows, as in the player.
-        let slide = if try_on {
-            slide
-        } else {
+        let slide = {
             let ids: Vec<String> = shown.iter().filter(|&&i| i > 0).filter_map(|&i| slide.layers.get(i).map(|l| l.id.clone())).collect();
             let hide = states_panel::hidden_by_layers(&slide, &ids);
             if hide.is_empty() {
@@ -8080,8 +8674,21 @@ impl App {
                 s
             }
         };
+        // Outside the States tab an object with states is drawn in the state it starts in, with that state's shapes, as the player shows it.
+        let mut start_shapes: Vec<(usize, Object)> = vec![];
+        let slide = if self.swap.is_some() { slide } else {
+            let mut s = slide;
+            for (li, l) in s.layers.iter_mut().enumerate() {
+                for o in l.objects.iter_mut() {
+                    let Some(st) = o.states.iter().find(|st| st.name == o.initial_state).cloned() else { continue };
+                    states_panel::show_state(o, &st);
+                    for mut e in st.extras { e.x += o.x; e.y += o.y; start_shapes.push((li, e)); }
+                }
+            }
+            s
+        };
         // The object being edited shows its text in the edit box alone, so it is not drawn twice.
-        let slide = match self.view.editing.filter(|_| !try_on) {
+        let slide = match self.view.editing {
             Some((li, oi)) if slide.layers.get(li).is_some_and(|l| oi < l.objects.len()) => {
                 let mut s = slide;
                 let o = &mut s.layers[li].objects[oi];
@@ -8095,49 +8702,58 @@ impl App {
             _ => slide,
         };
         // The States tab shows its object alone and brightly, with everything else faded behind it.
-        let state_object = if self.states_showing() && self.state_dim && self.swap.is_some() && !try_on { self.view.selected } else { None };
+        let state_object = if self.states_showing() && self.state_dim && self.swap.is_some() {
+            match (&self.swap, self.view.state_editing) {
+                // While a state is edited its object is the one it belongs to, whatever is selected (a shape of the state, say).
+                (Some(sw), true) => slide.layers.iter().enumerate().find_map(|(l, ly)| ly.objects.iter().position(|o| o.id == sw.owner()).map(|o| (l, o))),
+                _ => self.view.selected,
+            }
+        } else { None };
+        self.spell_marks = true;
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("spell-rects"), Vec::<(egui::Rect, String, usize, usize)>::new()));
         if let Some((sli, soi)) = state_object.filter(|&(l, o)| slide.layers.get(l).is_some_and(|ly| o < ly.objects.len())) {
             let mut rest = slide.clone();
-            let one = rest.layers[sli].objects.remove(soi);
+            let owner = rest.layers[sli].objects.remove(soi);
+            // What is shown bright: the object and the shapes of its state (the ones being edited are on the slide; otherwise the
+            // viewed state's own are shown, as the player would draw them).
+            let mut bright = vec![owner];
+            if let (Some(sw), true) = (&self.swap, self.view.state_editing) {
+                let (shapes, own): (Vec<Object>, Vec<Object>) = std::mem::take(&mut rest.layers[sli].objects).into_iter().partition(|o| sw.is_shape(&o.id));
+                rest.layers[sli].objects = own;
+                bright.extend(shapes);
+            } else {
+                let (ox, oy) = (bright[0].x, bright[0].y);
+                let viewed = self.view.state_view.as_ref().map(|(_, n)| n.clone());
+                if let Some(st) = bright[0].states.iter().find(|s| Some(&s.name) == viewed.as_ref()) {
+                    for mut e in st.extras.clone() { e.x += ox; e.y += oy; bright.push(e); }
+                }
+            }
+            let picked = self.view.selected.and_then(|(l, o)| slide.layers.get(l)?.objects.get(o)).and_then(|s| bright.iter().position(|b| b.id == s.id));
             self.paint_slide(ctx, &painter, origin, scale, &rest, &shown, None);
             let bg = self.project.as_ref().and_then(|p| p.resolved_background(&slide)).map(|b| color(b.base_color())).unwrap_or(egui::Color32::WHITE);
             painter.rect_filled(egui::Rect::from_min_size(origin, egui::vec2(slide.width, slide.height) * scale), 0.0, bg.gamma_multiply(0.75));
             let mut only = slide.clone();
             for l in only.layers.iter_mut() { l.objects.clear(); }
-            only.layers[sli].objects.push(one);
-            self.paint_slide(ctx, &painter, origin, scale, &only, &[sli], Some((sli, 0)));
-        } else if self.dim_base && self.view.layer > 0 && shown.len() > 1 && !try_on {
+            only.layers[sli].objects = bright;
+            self.paint_slide(ctx, &painter, origin, scale, &only, &[sli], picked.map(|i| (sli, i)));
+        } else if self.dim_base && self.view.layer > 0 && shown.len() > 1 {
             // Working on a layer: show the base layer faded behind it.
             self.paint_slide(ctx, &painter, origin, scale, &slide, &[0], None);
             let bg = self.project.as_ref().and_then(|p| p.resolved_background(&slide)).map(|b| color(b.base_color())).unwrap_or(egui::Color32::WHITE);
             painter.rect_filled(egui::Rect::from_min_size(origin, egui::vec2(slide.width, slide.height) * scale), 0.0, bg.gamma_multiply(0.7));
             self.paint_slide(ctx, &painter, origin, scale, &slide, &shown[1..], self.view.selected);
         } else {
-            self.paint_slide(ctx, &painter, origin, scale, &slide, &shown, if try_on { None } else { self.view.selected });
+            self.paint_slide(ctx, &painter, origin, scale, &slide, &shown, self.view.selected);
         }
 
-        if !try_on { self.background_handles(ui, &painter, origin, scale, slide_idx); }
-        if try_on {
-            // Nothing is selected, moved or saved while trying.
-            let strip = egui::Rect::from_min_size(area.left_top(), egui::vec2(area.width(), 40.0));
-            painter.rect_filled(strip, 0.0, egui::Color32::from_rgb(11, 110, 105).gamma_multiply(0.92));
-            let font = egui::FontId::proportional(12.5);
-            painter.text(strip.center_top() + egui::vec2(0.0, 12.0), egui::Align2::CENTER_CENTER, "Try It is Enabled. You may now test buttons, layers, and triggers on this slide only.", font.clone(), egui::Color32::WHITE);
-            painter.text(strip.center_top() + egui::vec2(0.0, 29.0), egui::Align2::CENTER_CENTER, "Does not work: video, audio, animations, variables, JavaScript, etc. Use Preview for all functionality.", font, egui::Color32::from_white_alpha(215));
-            // What the last press left out (or was blocked from) is a dialog that stays until the author presses OK.
-            if let Some(note) = self.try_note.clone() {
-                let modal = egui::Modal::new(egui::Id::new("try_it_note")).show(ctx, |ui| {
-                    ui.set_width(360.0);
-                    ui.heading("Not run in Try It");
-                    ui.add_space(6.0);
-                    ui.label(note);
-                    ui.add_space(12.0);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| ui.button("OK").clicked()).inner
-                });
-                if modal.inner { self.try_note = None; }
-            }
-            return;
+        self.spell_marks = false;
+        if !start_shapes.is_empty() {
+            let mut only = slide.clone();
+            for l in only.layers.iter_mut() { l.objects.clear(); }
+            for (li, e) in start_shapes { only.layers[li].objects.push(e); }
+            self.paint_slide(ctx, &painter, origin, scale, &only, &shown, None);
         }
+        self.background_handles(ui, &painter, origin, scale, slide_idx);
         let to_slide = |p: egui::Pos2| (p - origin) / scale;
         let sel_all = self.selection();
         // Crop mode ends when anything but the picture being cropped is selected.
@@ -8329,6 +8945,9 @@ impl App {
         }
 
         if resp.secondary_clicked() {
+            // A right-click on a misspelled word remembers it for the menu's suggestions.
+            let word = resp.interact_pointer_pos().and_then(|pos| ctx.data(|d| d.get_temp::<Vec<(egui::Rect, String, usize, usize)>>(egui::Id::new("spell-rects"))).unwrap_or_default().into_iter().find(|(r, ..)| r.contains(pos)));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("spell-canvas-pick"), word.map(|(_, w, l, o)| (w, l, o))));
             // Right-clicking an object outside the selection selects it (or clears the selection on empty canvas).
             if let Some(pos) = resp.interact_pointer_pos() {
                 match hit_object(&slide, &shown, to_slide(pos), scale) {
@@ -8446,9 +9065,8 @@ impl App {
                         // Shift-click in a table chooses a block of cells.
                         self.view.range_end = Some(end);
                         self.view.drag = None;
-                    } else if shift && hit.is_some() && self.view.selected.is_some() {
+                    } else if let Some((h_li, h_oi)) = hit.filter(|_| shift && self.view.selected.is_some()) {
                         // Toggle membership (same layer only).
-                        let (h_li, h_oi) = hit.unwrap();
                         if self.view.selected.map(|s| s.0) == Some(h_li) {
                             let id = slide.layers[h_li].objects[h_oi].id.clone();
                             if self.view.selected == hit {
@@ -8496,13 +9114,13 @@ impl App {
                         self.open_pano_dialog((li, oi));
                     } else if matches!(o.kind, Kind::Hotspot) {
                         if !outlining && !drawing { self.begin_outline(); }
-                    } else if !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_)) {
+                    } else if o.icon.is_none() && !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_)) {
                         self.view.editing = Some((li, oi));
                         self.view.editing_old = o.text.clone();
                         self.snapshot();
                     }
                 }
-            } else if !outlining && !drawing && self.view.crop_mode.is_none() && !try_on {
+            } else if !outlining && !drawing && self.view.crop_mode.is_none() {
                 // Double-clicking blank space makes a text box there and starts typing in it.
                 if let Some(pos) = resp.interact_pointer_pos().or(ctx.pointer_interact_pos()) {
                     let at = to_slide(pos);
@@ -8830,7 +9448,7 @@ impl App {
                         if sugg.is_empty() { ui.weak("No suggestions"); }
                         ui.separator();
                         if ui.button("Ignore").clicked() { spell_action = Some((false, w.to_lowercase())); ui.close(); }
-                        if ui.button("Add to dictionary").clicked() { spell_action = Some((true, w.to_lowercase())); ui.close(); }
+                        if ui.button("Add to Dictionary").clicked() { spell_action = Some((true, w.to_lowercase())); ui.close(); }
                     });
                 });
                 if let Some((add, w)) = spell_action {
@@ -8997,7 +9615,7 @@ mod tests {
     }
 
     #[test]
-    fn a_web_lesson_keeps_preview_and_publish_in_its_toolbar_and_has_no_try_it() {
+    fn a_web_lesson_keeps_preview_and_publish_in_its_toolbar() {
         use egui_kittest::kittest::Queryable;
         let mut a = App::default();
         a.new_lesson_project(ProjectKind::WebLesson);
@@ -9005,7 +9623,6 @@ mod tests {
         h.run_steps(4);
         assert!(h.query_by_label("Publish").is_some());
         assert!(h.query_by_label("Preview").is_some());
-        assert!(h.query_by_label("Try It").is_none(), "slides only");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("pinned-5-web-lesson.png")).unwrap(); }
     }
 
@@ -9022,6 +9639,7 @@ mod tests {
         a.new_project();
         a.open_file_page(backstage::FilePage::Player);
         let mut h = harness(a);
+        open_bars(&h, 12, &["player-controls"]);
         h.run_steps(4);
         for label in ["Play / Pause", "Seekbar", "Replay"] { assert!(h.query_by_label(label).is_some(), "{label} is listed with the player controls"); }
         assert!(!h.state().project.as_ref().unwrap().player.controls.play_pause);
@@ -9037,10 +9655,11 @@ mod tests {
         a.new_project();
         a.open_file_page(backstage::FilePage::Player);
         let mut h = harness(a);
+        open_bars(&h, 12, &["player-features"]);
         h.run_steps(4);
-        assert!(h.query_by_label("Banner photo").is_some(), "the setting is listed beside the logo");
-        assert!(h.query_by_label("+ Banner photo").is_some(), "with nothing chosen it offers to add one");
-        assert!(h.query_by_label("Remove").is_none());
+        assert!(h.query_by_label("Banner Photo").is_some(), "the setting is listed beside the logo");
+        assert!(h.query_by_label("Choose Photo…").is_some(), "with nothing chosen it offers to add one");
+        assert!(h.query_by_label("Remove Banner Photo").is_none());
         // With one chosen it names the file and can change or remove it, and the preview shows a banner strip.
         let mut png = std::io::Cursor::new(Vec::new());
         image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(16, 3, image::Rgba([3, 83, 158, 255]))).write_to(&mut png, image::ImageFormat::Png).unwrap();
@@ -9053,13 +9672,13 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label_contains("Choose a sidebar above").is_none(), "with a sidebar the warning goes");
         assert!(h.query_by_label("header.png").is_some(), "the file's name is shown");
-        assert!(h.query_by_label("+ Banner photo").is_none());
-        assert!(h.query_by_label("Remove").is_some(), "and it can be removed");
+        assert!(h.query_by_label("Choose Photo…").is_none());
+        assert!(h.query_by_label("Remove Banner Photo").is_some(), "and it can be removed");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("player-banner.png")).unwrap(); }
-        h.get_by_label("Remove").click();
+        h.get_by_label("Remove Banner Photo").click();
         h.run_steps(4);
         assert!(h.state().project.as_ref().unwrap().player.banner.is_none(), "Remove clears it");
-        assert!(h.query_by_label("+ Banner photo").is_some());
+        assert!(h.query_by_label("Choose Photo…").is_some());
     }
 
     #[test]
@@ -9162,7 +9781,7 @@ mod tests {
             })
         };
         let bearer = Some(format!("Bearer {token}"));
-        let mut ask = |h: &mut egui_kittest::Harness<'static, App>, auth: Option<String>, body: serde_json::Value| -> (u16, serde_json::Value) {
+        let ask = |h: &mut egui_kittest::Harness<'static, App>, auth: Option<String>, body: serde_json::Value| -> (u16, serde_json::Value) {
             let t = call(auth, body);
             let mut waited = 0;
             while !t.is_finished() && waited < 2000 { h.step(); std::thread::sleep(std::time::Duration::from_millis(5)); waited += 1; }
@@ -9402,7 +10021,7 @@ mod tests {
         // Without a key of its own, GPT is not set up, whatever other keys there are.
         h.state_mut().assistant.settings.keys[1].clear();
         h.run_steps(3);
-        assert!(h.query_by_label("Set up AI").is_some() && h.query_by_label("Send").is_none());
+        assert!(h.query_by_label("Set Up AI").is_some() && h.query_by_label("Send").is_none());
         assert_eq!(h.state().assistant.settings.keys[0], "sk-ant-test", "and the Claude key is kept for when it is chosen again");
     }
 
@@ -9419,14 +10038,14 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         h.run_steps(3);
-        h.get_by_label("Set up AI").click();
+        h.get_by_label("Set Up AI").click();
         h.run_steps(3);
         h.get_by_label("Use a subscription").click();
         h.run_steps(3);
         // The plain shell stands in for a tool, which would be found on the author's PATH.
         h.state_mut().assistant.term_tool = 3;
         h.run_steps(2);
-        h.get_by_label("Open in the AI tab").click();
+        h.get_by_label("Open in the AI Tab").click();
         h.run_steps(5);
         assert!(h.state().assistant.terminal.is_some(), "{:?}", h.state().assistant.terminal_error);
         assert!(h.state().mcp.running(), "the connection was turned on for it");
@@ -9440,7 +10059,7 @@ mod tests {
         h.get_by_label("Close").click();
         h.run_steps(3);
         assert!(h.state().assistant.terminal.is_none() && !h.state().assistant.shows_terminal(), "closing it stops it");
-        assert!(h.query_by_label("Set up AI").is_none(), "the connection is still on, so the tab is not the empty one");
+        assert!(h.query_by_label("Set Up AI").is_none(), "the connection is still on, so the tab is not the empty one");
     }
 
     #[test]
@@ -9517,22 +10136,29 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         h.run_steps(4);
-        assert!(h.query_by_label("Set up AI").is_some(), "one button to set it up");
-        assert!(h.query_by_label("Send").is_none() && h.query_by_label("Save key").is_none() && h.query_by_label("What AI may do").is_none(), "and nothing else");
-        h.get_by_label("Set up AI").click();
+        assert!(h.query_by_label("Set Up AI").is_some(), "one button to set it up");
+        assert!(h.query_by_label("Send").is_none() && h.query_by_label("Save Key").is_none() && h.query_by_label("What AI may do").is_none(), "and nothing else");
+        h.get_by_label("Set Up AI").click();
         h.run_steps(3);
         assert!(h.state().assistant.setup_open);
         assert!(h.query_by_label("Use an API key").is_some() && h.query_by_label("Use a subscription").is_some(), "two ways to set up");
-        assert!(h.query_by_label("Save key").is_some(), "the key comes first");
+        assert!(h.query_by_label("Save Key").is_some(), "the key comes first");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-key.png")).unwrap(); }
         assert!(h.query_by_label_contains("goes to Anthropic and is billed to your key").is_some(), "it says where the lesson's content goes");
         h.state_mut().assistant.settings.keys[0] = "sk-ant-test".into();
         h.run_steps(3);
-        assert!(h.query_by_label_contains("✓ Key saved").is_some() && h.query_by_label("Save key").is_none());
+        assert!(h.query_by_label_contains("✓ Key saved").is_some() && h.query_by_label("Save Key").is_none());
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-saved.png")).unwrap(); }
+        h.get_by_label("Use a subscription").click();
+        h.run_steps(3);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-subscription.png")).unwrap(); }
+        h.get_by_label("Use an API key").click();
+        h.run_steps(3);
         h.get_by_label("Done").click();
         h.run_steps(3);
         assert!(!h.state().assistant.setup_open);
-        assert!(h.query_by_label("Set up AI").is_none(), "once it is set up the button is gone from the tab");
-        assert!(h.query_by_label("Send").is_some() && h.query_by_label("New chat").is_some());
+        assert!(h.query_by_label("Set Up AI").is_none(), "once it is set up the button is gone from the tab");
+        assert!(h.query_by_label("Send").is_some() && h.query_by_label("New").is_some());
         assert!(h.query_by_label_contains("Make a title slide").is_some(), "it offers a few ways to start");
         assert!(h.query_by_label("Settings").is_some(), "and the settings are one click away");
     }
@@ -9544,22 +10170,22 @@ mod tests {
         a.new_project();
         let mut h = harness(a);
         h.run_steps(3);
-        assert!(h.query_by_label("Not now").is_none(), "nothing asks until a feature needs the program");
+        assert!(h.query_by_label("Not Now").is_none(), "nothing asks until a feature needs the program");
         h.state_mut().video_support.phase = video_support::Phase::Asking;
         h.state_mut().video_support.why = "make a picture of the video".into();
         h.run_steps(3);
         assert!(h.query_by_label_contains("Studio needs a video program to make a picture of the video").is_some(), "it says what for");
-        assert!(h.query_by_label("Download").is_some() && h.query_by_label("Not now").is_some());
-        h.get_by_label("Not now").click();
+        assert!(h.query_by_label("Download").is_some() && h.query_by_label("Not Now").is_some());
+        h.get_by_label("Not Now").click();
         h.run_steps(3);
-        assert!(h.query_by_label("Not now").is_none(), "Not now closes it");
+        assert!(h.query_by_label("Not Now").is_none(), "Not now closes it");
         assert!(h.state().video_support.declined, "and an import does not ask again this run");
         // A failed download offers another try.
         h.state_mut().video_support.phase = video_support::Phase::Failed("no connection".into());
         h.run_steps(3);
         assert!(h.query_by_label_contains("no connection").is_some());
         assert!(h.query_by_label("Try again").is_some());
-        h.get_by_label("Not now").click();
+        h.get_by_label("Not Now").click();
         h.run_steps(2);
     }
 
@@ -9581,7 +10207,7 @@ mod tests {
         h.state_mut().updater.dialog_open = true;
         h.run_steps(4);
         assert!(h.query_by_label("Update now").is_some(), "a signed release offers Update now");
-        assert!(h.query_by_label("Release page").is_some());
+        assert!(h.query_by_label("Release Page").is_some());
         shot(&mut h, "update-1-available.png");
 
         let progress = std::sync::Arc::new(update::Progress::default());
@@ -9595,7 +10221,7 @@ mod tests {
 
         h.state_mut().updater.state = update::State::Ready { release: release.clone(), staged: std::path::PathBuf::from("/nonexistent") };
         h.run_steps(3);
-        assert!(h.query_by_label("Restart now").is_some());
+        assert!(h.query_by_label("Restart Now").is_some());
         shot(&mut h, "update-3-ready.png");
 
         h.state_mut().updater.state = update::State::UpdateFailed { release, error: "no permission to replace the app".into() };
@@ -9616,7 +10242,7 @@ mod tests {
         h.state_mut().updater.dialog_open = true;
         h.run_steps(4);
         assert!(h.query_by_label("Update now").is_none());
-        assert!(h.query_by_label("Release page").is_some());
+        assert!(h.query_by_label("Release Page").is_some());
     }
 
     #[test]
@@ -9700,7 +10326,6 @@ mod tests {
                 a.view.state_view = Some((a.project.as_ref().unwrap().slides[0].layers[0].objects[oi].id.clone(), "Hover".into()));
                 let mut h = harness(a);
                 // Editing Layer 1: the base body text and character it replaces are not drawn.
-                h.state_mut().try_mode = false;
                 h.state_mut().bottom_tab = P_TIMELINE;
                 h.state_mut().view.selected = None;
                 h.state_mut().view.layer = 1;
@@ -9709,15 +10334,6 @@ mod tests {
                 h.state_mut().bottom_tab = P_STATES;
                 h.state_mut().view.selected = Some((0, oi_btn));
                 shot(&mut h, "states-tab.png");
-                // Try it: the second tab has been pressed, so it is Selected and the first is back to Normal.
-                let id2 = h.state().project.as_ref().unwrap().slides[0].layers[0].objects.iter().find(|o| o.name == "Button 02").map(|o| o.id.clone()).unwrap();
-                h.state_mut().try_mode = true;
-                h.state_mut().try_states.insert(id2, "Selected".into());
-                // ...and its layer is showing, replacing the base text and character.
-                let layer2 = h.state().project.as_ref().unwrap().slides[0].layers.iter().find(|l| l.name == "Layer 2").map(|l| l.id.clone()).unwrap();
-                h.state_mut().try_slide = Some(0);
-                h.state_mut().try_layers = vec![layer2];
-                shot(&mut h, "states-try.png");
             }
         }
         {
@@ -9829,7 +10445,7 @@ mod tests {
             shot(&mut h, "5b-multi-selected.png");
             h.state_mut().view.multi.clear();
         }
-        for (tab, name) in [(0usize, "5b2-ribbon-file.png"), (2, "5c-ribbon-insert.png"), (3, "5d-ribbon-slides.png"), (4, "5e-ribbon-design.png"), (5, "5g-ribbon-animations.png")] {
+        for (_tab, name) in [(0usize, "5b2-ribbon-file.png"), (2, "5c-ribbon-insert.png"), (3, "5d-ribbon-slides.png"), (4, "5e-ribbon-design.png"), (5, "5g-ribbon-animations.png")] {
             shot(&mut h, name);
         }
         h.state_mut().add_layer();
@@ -9868,6 +10484,10 @@ mod tests {
         h.state_mut().open_spelling();
         h.run_steps(3);
         shot(&mut h, "5m3-spelling.png");
+        if let SlideKind::Question(q) = &mut h.state_mut().project.as_mut().unwrap().slides[1].kind { q.prompt.clear(); }
+        h.state_mut().open_spelling();
+        h.run_steps(3);
+        shot(&mut h, "5m3b-check-mixed.png");
         h.state_mut().spell = None;
         h.state_mut().project.as_mut().unwrap().slides[0].layers[0].objects[0].text = "Safty first, teh plan".into();
         h.state_mut().view.editing = Some((0, 0));
@@ -10208,7 +10828,7 @@ mod tests {
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("focus-order.png")).unwrap();
         }
         // The first row's down arrow moves it one place later.
-        { use egui_kittest::kittest::Queryable; h.get_all_by_label(&ribbon::ARROW_DOWN.to_string()).next().unwrap().click(); }
+        { use egui_kittest::kittest::Queryable; h.get_all_by_label("Later").next().unwrap().click(); }
         h.run_steps(3);
         let order = |h: &egui_kittest::Harness<'_, App>| h.state().project.as_ref().unwrap().slides[0].layers[0].focus_order.clone();
         assert_eq!(order(&h), vec![ids[1].clone(), ids[0].clone(), ids[2].clone()]);
@@ -10245,7 +10865,7 @@ mod tests {
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("web-object.png")).unwrap();
         }
-        { use egui_kittest::kittest::Queryable; assert!(h.query_by_label("Web address").is_some(), "Properties offers the address"); }
+        { use egui_kittest::kittest::Queryable; assert!(h.query_by_label("Web Address").is_some(), "Properties offers the address"); }
         let issues = h.state().project.as_ref().unwrap().check();
         assert!(issues.iter().any(|i| i.message.contains("no title for screen readers")), "the checker asks for a title");
     }
@@ -10293,7 +10913,7 @@ mod tests {
                 let contours: Vec<Vec<[f32; 2]>> = figs.iter().filter(|f| f.len() > 2).map(|f| f.iter().map(|p| [p.x, p.y]).collect()).collect();
                 contours.simplify_shape(FillRule::NonZero).iter().map(|sh| sh.iter().enumerate().map(|(k, c)| { let a = poly_area(&c.iter().map(|p| egui::pos2(p[0], p[1])).collect::<Vec<_>>()); if k == 0 { a } else { -a } }).sum::<f32>()).sum()
             };
-            let covered: f32 = figure_triangles(&figs).iter().map(|(pts, tris)| tris.chunks_exact(3).map(|t| poly_area(&[pts[t[0]], pts[t[1]], pts[t[2]]])).sum::<f32>()).sum();
+            let covered: f32 = figure_triangles(&figs).iter().map(|(pts, tris)| tris.as_chunks::<3>().0.iter().map(|t| poly_area(&[pts[t[0]], pts[t[1]], pts[t[2]]])).sum::<f32>()).sum();
             if (covered - expected).abs() > expected.abs() * 0.03 + 5.0 { bad.push((icon.names[0], expected as i32, covered as i32)); }
         }
         assert!(bad.is_empty(), "{} icons are not fully covered: {:?}", bad.len(), &bad[..bad.len().min(8)]);
@@ -10436,7 +11056,7 @@ mod tests {
         h.render().expect("renderer").save(std::path::Path::new(&dir).join("marker-card.png")).unwrap();
         h.state_mut().view.selected = None;
         h.run_steps(2);
-        { use egui_kittest::kittest::Queryable; h.get_by_label("Add marker").click(); }
+        { use egui_kittest::kittest::Queryable; h.get_by_label("Add Marker").click(); }
         h.run_steps(4);
         h.render().expect("renderer").save(std::path::Path::new(&dir).join("marker-gallery.png")).unwrap();
         h.key_press(egui::Key::Escape);
@@ -10457,7 +11077,8 @@ mod tests {
             let o = a.selected_object().unwrap();
             assert_eq!(o.name, brainbend_doc::shapes::CAPTIONS[i].0);
             assert_eq!(o.text, "Type your caption");
-            assert!(o.fill.is_some() && o.style.align == Align::Center);
+            assert!(o.fill.is_none() && o.stroke == Some(Stroke { color: Rgba(0, 0, 0, 255), width: 4.0 }), "an outline only, in black");
+            assert!(o.style.align == Align::Center && o.style.valign == VAlign::Middle && o.style.color == Rgba(0, 0, 0, 255), "the words are black and centered both ways");
             assert_eq!(o.margins[3] > 14.0, brainbend_doc::shapes::CAPTIONS[i].1, "only pointer captions keep the text clear of the bottom");
         }
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
@@ -10469,7 +11090,7 @@ mod tests {
             let mut h = harness(a);
             h.run_steps(4);
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("captions-on-slide.png")).unwrap();
-            { use egui_kittest::kittest::Queryable; h.get_by_label("Caption").click(); }
+            { use egui_kittest::kittest::Queryable; h.get_by_label("Shapes").click(); }
             h.run_steps(4);
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("caption-menu.png")).unwrap();
         }
@@ -10488,7 +11109,7 @@ mod tests {
         a.insert_input(true);
         {
             let objs = &mut a.project.as_mut().unwrap().slides[0].layers[0].objects;
-            for (i, o) in objs.iter_mut().enumerate() { o.x = 100.0; o.y = 100.0 + i as f32 * 150.0; if i == 2 { o.initial_state = "Selected".into(); } if i == 0 { o.initial_state = "Selected".into(); } }
+            for (i, o) in objs.iter_mut().enumerate() { o.x = 100.0; o.y = 100.0 + i as f32 * 150.0; if i == 2 || i == 0 { o.initial_state = "Selected".into(); } }
         }
         a.view.selected = None;
         let mut h = harness(a);
@@ -10587,20 +11208,20 @@ mod tests {
         }
         let mut h = harness(a);
         h.run_steps(3);
-        let show = |h: &mut egui_kittest::Harness<'static, App>, i: usize| { h.state_mut().view.selected = Some((0, i)); h.run_steps(3); };
+        let show = |h: &mut egui_kittest::Harness<'static, App>, i: usize| { h.state_mut().view.selected = Some((0, i)); open_bars(h, 0, &["accessibility"]); h.run_steps(3); };
         // Text: nothing to describe.
         show(&mut h, 0);
-        assert!(h.query_by_label("Alt text").is_none() && h.query_by_label_contains("Decorative").is_none() && h.query_by_label_contains("Use the").is_none(), "plain text has no alt text control");
+        assert!(h.query_by_label("Alt Text").is_none() && h.query_by_label_contains("Decorative").is_none() && h.query_by_label_contains("Use the").is_none(), "plain text has no alt text control");
         // A picture: the alt box, and Decorative.
         show(&mut h, 1);
-        assert!(h.query_by_label("Alt text").is_some() && h.query_by_label_contains("Decorative").is_some());
+        assert!(h.query_by_label("Alt Text").is_some() && h.query_by_label_contains("Decorative").is_some());
         // A button with text: "Use the button text", ticked, with no box until it is unticked.
         show(&mut h, 2);
         assert!(h.query_by_label_contains("Use the button text").is_some(), "a button with text offers its text");
-        assert!(h.query_by_label("Alt text").is_none() && h.query_by_label_contains("Decorative").is_none());
+        assert!(h.query_by_label("Alt Text").is_none() && h.query_by_label_contains("Decorative").is_none());
         h.get_by_label_contains("Use the button text").click();
         h.run_steps(3);
-        assert!(h.query_by_label("Alt text").is_some(), "unticking shows the alt text box");
+        assert!(h.query_by_label("Alt Text").is_some(), "unticking shows the alt text box");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("alt-button.png")).unwrap(); }
         assert!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[2].alt.is_empty(), "and nothing is stored until something is typed");
         // An alt text already on a button with text keeps the box showing, and ticking the choice clears it.
@@ -10608,11 +11229,11 @@ mod tests {
         h.state_mut().view.selected = Some((0, 3));
         h.run_steps(3);
         show(&mut h, 2);
-        assert!(h.query_by_label("Alt text").is_some(), "an alt text of its own shows the box");
+        assert!(h.query_by_label("Alt Text").is_some(), "an alt text of its own shows the box");
         h.get_by_label_contains("Use the button text").click();
         h.run_steps(3);
         assert!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[2].alt.is_empty(), "using the text clears the alt text, so it cannot override the label");
-        assert!(h.query_by_label("Alt text").is_none());
+        assert!(h.query_by_label("Alt Text").is_none());
         // A clickable shape with no text: it needs a name, so there is no choice to use text, and the box is called Label.
         show(&mut h, 3);
         assert!(h.query_by_label_contains("Use the button text").is_none() && h.query_by_label("Label").is_some(), "an icon-only button needs a label");
@@ -10643,16 +11264,16 @@ mod tests {
         h.state_mut().view.selected = Some((0, 2));
         h.run_steps(3);
         assert!(h.query_by_label_contains("Group of 3 objects").is_some(), "choosing a part chooses the group");
-        assert!(h.query_by_label_contains("Use the group's text").is_some(), "its words name it unless it has alt text of its own");
-        assert!(h.query_by_label("Alt text").is_none());
-        h.get_by_label_contains("Use the group's text").click();
+        assert!(h.query_by_label_contains("Use the Group's Text").is_some(), "its words name it unless it has alt text of its own");
+        assert!(h.query_by_label("Alt Text").is_none());
+        h.get_by_label_contains("Use the Group's Text").click();
         h.run_steps(3);
-        assert!(h.query_by_label("Alt text").is_some(), "unticking shows the alt text box");
+        assert!(h.query_by_label("Alt Text").is_some(), "unticking shows the alt text box");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("group-panel.png")).unwrap(); }
         // Its Triggers tab shows the group's trigger, kept on the card.
         h.state_mut().right_tab = 1;
         h.run_steps(3);
-        assert!(h.query_by_label_contains("Triggers: group (kept on Card)").is_some(), "the group's triggers are shown for any part");
+        assert!(h.query_by_label_contains("Kept on Card").is_some(), "the group's triggers are shown for any part");
         assert_eq!(h.state().trigger_owner(0).map(|(id, _, g)| (id, g)), Some(("card".to_string(), true)));
         // Typing alt text puts it on the owner, as one undo step, and it names the group.
         h.state_mut().project.as_mut().unwrap().slides[0].layers[0].objects[0].alt = "Go to Fire exits".into();
@@ -10694,6 +11315,31 @@ mod tests {
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("icons-colors.png")).unwrap(); }
     }
 
+    #[test]
+    fn update_old_icons_makes_them_live_in_one_undo_step_and_says_when_there_are_none() {
+        let mut a = app();
+        a.file_view = false;
+        a.run_cmd(commands::Cmd::UpdateIcons);
+        assert!(a.status.starts_with("No old icons"), "{}", a.status);
+        assert!(a.undo.is_empty(), "nothing to change, nothing to undo");
+        let icon = icons::all().iter().find(|ic| ic.names[0] == "house").unwrap();
+        let (cmds, aspect) = icons::outline(icon).unwrap();
+        let mut o = Object::new("old", "house", Kind::Path(cmds.clone()), 100.0, 100.0, 200.0, 200.0 / aspect);
+        o.icon = Some(brainbend_doc::shapes::silhouette(&cmds));
+        o.fill = Some(Rgba(249, 231, 159, 255));
+        a.project.as_mut().unwrap().slides[0].layers[0].objects.push(o);
+        let before = a.project.as_ref().unwrap().slides[0].layers[0].objects.last().unwrap().icon_look().unwrap();
+        a.run_cmd(commands::Cmd::UpdateIcons);
+        let now = a.project.as_ref().unwrap().slides[0].layers[0].objects.last().unwrap().clone();
+        assert!(now.icon_src.is_some() && now.stroke.is_some() && now.fill.is_none(), "{}", a.status);
+        assert_eq!(now.icon_look().map(|l| (l.lines, l.inside)), Some((before.lines, before.inside)), "it looks the same");
+        a.run_cmd(commands::Cmd::UpdateIcons);
+        assert!(a.status.starts_with("No old icons"), "done once: {}", a.status);
+        a.undo();
+        let back = a.project.as_ref().unwrap().slides[0].layers[0].objects.last().unwrap();
+        assert!(back.icon_src.is_none() && back.stroke.is_none(), "one undo puts it back");
+    }
+
     /// An SVG is accepted wherever a picture is: inserted, dropped, or chosen as the player's logo (issue #54).
     #[test]
     fn gui_an_svg_is_inserted_dropped_and_used_as_a_logo_as_a_sharp_picture() {
@@ -10704,6 +11350,9 @@ mod tests {
         let mut a = App::default();
         a.new_project();
         assert!(a.insert_image_file(&file), "an SVG can be inserted: {}", a.status);
+        // A simple SVG asks whether it should be shapes or a picture; this one is answered "Picture".
+        let asked = a.svg_choice.take().expect("a simple SVG asks");
+        assert!(a.insert_picture_file(&asked.path));
         let o = a.selected_object().unwrap().clone();
         assert!(matches!(o.kind, Kind::Image) && (o.w / o.h - 2.0).abs() < 0.01, "a picture in the SVG's proportions: {} x {}", o.w, o.h);
         let asset = a.project.as_ref().unwrap().assets.get(o.asset.as_ref().unwrap()).unwrap();
@@ -10712,6 +11361,8 @@ mod tests {
         // Dropping it on the window adds it too.
         let before = a.project.as_ref().unwrap().slides[0].layers[0].objects.len();
         a.handle_dropped(vec![file.clone()]);
+        let asked = a.svg_choice.take().expect("dropping a simple SVG asks too");
+        assert!(a.insert_picture_file(&asked.path));
         assert_eq!(a.project.as_ref().unwrap().slides[0].layers[0].objects.len(), before + 1, "{}", a.status);
         // As a logo (or banner, or any place that asks for a picture) it is the same stored picture.
         let (key, name, w, h) = a.load_image_file(&file).unwrap();
@@ -10803,11 +11454,11 @@ mod tests {
         h.run_steps(3);
         assert!(h.state().pano.edit.is_some());
         // The mode replaces the slide editor: no slide list, a bar of its own.
-        assert!(h.query_by_label("Add marker").is_some() && h.query_by_label("Draw hotspot").is_some());
+        assert!(h.query_by_label("Add Marker").is_some() && h.query_by_label("Draw Hotspot").is_some());
         // Look around, then add a marker where the view points.
         h.state_mut().pano.edit.as_mut().unwrap().view = (90.0, 10.0, 70.0);
         h.run_steps(2);
-        h.get_by_label("Add marker").click();
+        h.get_by_label("Add Marker").click();
         h.run_steps(2);
         let pano = |h: &egui_kittest::Harness<'_, App>| match &h.state().project.as_ref().unwrap().slides[0].layers[0].objects[at.1].kind { Kind::Pano(p) => p.clone(), _ => panic!() };
         let p = pano(&h);
@@ -10829,7 +11480,7 @@ mod tests {
         // A trigger on the selected marker is its own event; its bar is in the panel.
         h.get_by_label("Triggers").click();
         h.run_steps(3);
-        h.get_by_label("+ Add trigger").click();
+        h.get_by_label("+ Add Trigger").click();
         h.run_steps(2);
         let ev = h.state().project.as_ref().unwrap().slides[0].triggers.last().map(|t| t.event.clone());
         let obj = h.state().project.as_ref().unwrap().slides[0].layers[0].objects[at.1].id.clone();
@@ -10838,21 +11489,21 @@ mod tests {
         h.state_mut().project.as_mut().unwrap().slides[0].layers[0].objects[at.1].kind = Kind::Pano({ let mut p = pano(&h); p.pins[0].title = "Fume hood".into(); p });
         h.get_by_label("View").click();
         h.run_steps(3);
-        h.get_by_label("Set initial view").click();
+        h.get_by_label("Set Initial View").click();
         h.run_steps(2);
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("pano-edit.png")).unwrap();
         }
         // The editing mode is a tab: another tab leaves it, and its own tab stays and opens it again.
-        h.get_by_label("SCENE VIEW").click();
+        h.get_by_label("OVERVIEW").click();
         h.run_steps(3);
         assert!(h.state().pano.edit.is_none(), "another tab leaves the mode");
         assert!(h.state().pano.tab.is_some() && h.query_by_label("360° image").is_some(), "its tab stays");
         h.get_by_label("360° image").click();
         h.run_steps(3);
         assert!(h.state().pano.edit.is_some(), "its tab opens it again");
-        assert!(h.query_by_label("Add marker").is_some(), "its own bar is there");
-        h.get_by_label("SCENE VIEW").click();
+        assert!(h.query_by_label("Add Marker").is_some(), "its own bar is there");
+        h.get_by_label("OVERVIEW").click();
         h.run_steps(3);
         assert!(h.state().pano.edit.is_none());
         let p = pano(&h);
@@ -10883,7 +11534,7 @@ mod tests {
         let id = format!("obj-{}-", h.state().selected_object().unwrap().id);
         let slots = h.state().pano.views.keys().filter(|k| k.starts_with(&id)).count();
         assert!((1..=2).contains(&slots), "the canvas and the thumbnail each keep one rendered view, got {slots}");
-        h.get_by_label("Edit markers and hotspots…").click();
+        h.get_by_label("Edit Markers and Hotspots…").click();
         h.run_steps(3);
         assert!(h.state().pano.edit.is_some(), "Properties opens the editing mode");
     }
@@ -10937,15 +11588,6 @@ mod tests {
             q.y = 40.0 + (i / 2) as f32 * 190.0;
         }
         brainbend_publish_html::export(a.project.as_ref().unwrap(), &std::path::Path::new(&dir).join("equations-site")).unwrap();
-    }
-
-    #[test]
-    fn grow_and_shrink_step_through_the_common_sizes() {
-        assert_eq!(ribbon::step_size(40.0, true), 48.0);
-        assert_eq!(ribbon::step_size(40.0, false), 36.0);
-        assert_eq!(ribbon::step_size(13.0, true), 14.0);
-        assert_eq!(ribbon::step_size(120.0, true), 120.0);
-        assert_eq!(ribbon::step_size(8.0, false), 8.0);
     }
 
     #[test]
@@ -11090,15 +11732,15 @@ mod tests {
         assert_eq!(p.scene_slides(1).len(), 2, "it joined the second scene");
         let mut h = harness(a);
         h.run_steps(3);
-        // Right-click the empty part of the slide list: the menu offers a new scene.
-        let at = egui::pos2(130.0, 700.0);
+        // Right-click the empty part of the Scene View (the Project Settings panel is at its left): the menu offers a new scene.
+        let at = egui::pos2(700.0, 700.0);
         h.event(egui::Event::PointerMoved(at));
         h.run_steps(1);
         h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
         h.run_steps(1);
         h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
         h.run_steps(3);
-        { use egui_kittest::kittest::Queryable; h.get_by_label_contains("New scene").click(); }
+        { use egui_kittest::kittest::Queryable; h.get_by_label_contains("New Scene").click(); }
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().scenes.len(), 3, "the list's right-click menu added a scene");
         h.state_mut().scene_view = true;
@@ -11125,7 +11767,7 @@ mod tests {
         h.run_steps(1);
         h.event(egui::Event::PointerButton { pos: when, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
         h.run_steps(3);
-        assert!(h.query_by_label("Move up").is_some(), "the row menu opened");
+        assert!(h.query_by_label("Move Up").is_some(), "the row menu opened");
         // The menu entry is the one that opened last.
         h.get_all_by_label("Duplicate").last().unwrap().click();
         h.run_steps(3);
@@ -11360,7 +12002,7 @@ mod tests {
 
     fn a_add_is_disabled(h: &egui_kittest::Harness<'static, App>, disabled: bool) {
         use egui_kittest::kittest::{NodeT, Queryable};
-        assert_eq!(h.get_by_label("Add").accesskit_node().is_disabled(), disabled);
+        assert_eq!(h.get_by_label("Add Variable").accesskit_node().is_disabled(), disabled);
     }
 
     #[test]
@@ -11391,18 +12033,18 @@ mod tests {
         // Escape puts the old name back.
         h.state_mut().var_rename = Some(("v1".into(), "Scored".into(), true));
         h.run_steps(3);
-        assert!(h.query_by_label("Score =").is_none(), "the name is a box while it is renamed");
+        assert!(h.query_by_label("Score").is_none(), "the name is a box while it is renamed");
         h.key_press(egui::Key::Escape);
         h.run_steps(3);
         assert!(h.state().var_rename.is_none());
-        assert!(h.query_by_label("Score =").is_some(), "Escape keeps the old name");
+        assert!(h.query_by_label("Score").is_some(), "Escape keeps the old name");
         // Enter keeps the new one.
         h.state_mut().var_rename = Some(("v1".into(), "Points".into(), true));
         h.run_steps(3);
         h.key_press(egui::Key::Enter);
         h.run_steps(4);
         assert!(h.state().var_rename.is_none(), "{:?}", h.state().var_rename);
-        assert!(h.query_by_label("Points =").is_some(), "the new name is listed");
+        assert!(h.query_by_label("Points").is_some(), "the new name is listed");
         assert_eq!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].text, "You scored %Points% points");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("variables-3-renamed.png")).unwrap(); }
     }
@@ -11429,29 +12071,29 @@ mod tests {
         a.variables_open = true;
         let mut h = harness(a);
         h.run_steps(4);
-        for name in ["Score", "Passed", "Learner Name", "Attempts"] { assert!(h.query_by_label(&format!("{name} =")).is_some(), "{name} is listed"); }
+        for name in ["Score", "Passed", "Learner Name", "Attempts"] { assert!(h.query_by_label(name).is_some(), "{name} is listed"); }
         assert!(h.query_by_label_contains("Showing").is_none(), "no count while nothing is filtered");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("variables-1-all.png")).unwrap(); }
 
         h.state_mut().var_query = "a".into();
         h.run_steps(3);
-        assert!(h.query_by_label("Score =").is_none(), "Score has no 'a'");
-        assert!(h.query_by_label("Attempts =").is_some() && h.query_by_label("Learner Name =").is_some() && h.query_by_label("Passed =").is_some());
+        assert!(h.query_by_label("Score").is_none(), "Score has no 'a'");
+        assert!(h.query_by_label("Attempts").is_some() && h.query_by_label("Learner Name").is_some() && h.query_by_label("Passed").is_some());
         assert!(h.query_by_label("Showing 3 of 4 variables").is_some());
 
         h.state_mut().var_kind = 2;
         h.run_steps(3);
-        assert!(h.query_by_label("Attempts =").is_some() && h.query_by_label("Passed =").is_none(), "number variables with an 'a': Attempts");
+        assert!(h.query_by_label("Attempts").is_some() && h.query_by_label("Passed").is_none(), "number variables with an 'a': Attempts");
         assert!(h.query_by_label("Showing 1 of 4 variables").is_some());
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("variables-2-filtered.png")).unwrap(); }
 
         h.state_mut().var_query = "zzz".into();
         h.run_steps(3);
         assert!(h.query_by_label("No variables match.").is_some());
-        h.get_by_label("Clear").click();
+        h.get_by_label("Clear Filters").click();
         h.run_steps(3);
         assert!((h.state().var_query.is_empty(), h.state().var_kind, h.state().var_use) == (true, 0, 0), "Clear resets the search and both filters");
-        assert!(h.query_by_label("Score =").is_some(), "everything is back");
+        assert!(h.query_by_label("Score").is_some(), "everything is back");
     }
 
     #[test]
@@ -11547,7 +12189,7 @@ mod tests {
         assert!(h.state().variables_open, "the window opened");
         h.state_mut().new_var_name = "score".into();
         h.run_steps(2);
-        h.get_by_label("Add").click();
+        h.get_by_label("Add Variable").click();
         h.run_steps(3);
         assert!(h.state().project.as_ref().unwrap().variables.iter().any(|v| v.name == "score"), "a variable was added from the window");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
@@ -11565,7 +12207,7 @@ mod tests {
         h.run_steps(2);
         h.state_mut().find = Some(FindState { query: "hello".into(), with: "goodbye".into(), ..Default::default() });
         h.run_steps(3);
-        { use egui_kittest::kittest::Queryable; h.get_by_label("Replace all").click(); }
+        { use egui_kittest::kittest::Queryable; h.get_by_label("Replace All").click(); }
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].text, "goodbye world, goodbye again");
         assert_eq!(h.state().find.as_ref().unwrap().message, "Replaced 2.");
@@ -11588,7 +12230,7 @@ mod tests {
         h.get_by_label("Safety").click();
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].text, "Safety first at Brainbend");
-        h.get_by_label("Add to dictionary").click();
+        h.get_by_label("Add to Dictionary").click();
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().custom_words, vec!["brainbend".to_string()]);
         assert!(brainbend_spell::check_project(h.state().project.as_ref().unwrap(), &Default::default()).is_empty());
@@ -11597,6 +12239,8 @@ mod tests {
     fn lesson_app(kind: ProjectKind) -> egui_kittest::Harness<'static, App> {
         let mut a = App::default();
         a.new_lesson_project(kind);
+        // (A lesson opens on its Overview; these tests write in the first section.)
+        a.web_open_section(0);
         let mut h = harness(a);
         h.run_steps(2);
         h
@@ -11634,6 +12278,47 @@ mod tests {
     }
 
     #[test]
+    fn gui_misspelled_words_are_in_the_project_check_with_their_suggestions() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.insert_text();
+        let (li, oi) = (0, a.project.as_ref().unwrap().slides[0].layers[0].objects.len() - 1);
+        a.project.as_mut().unwrap().slides[0].layers[li].objects[oi].edit_text("the quikc fox");
+        a.open_spelling();
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Spelling").is_some(), "a misspelled word is a row of the check");
+        assert!(h.query_by_label("quikc").is_some());
+        assert!(h.state().check_results.is_some() && h.state().spell.is_some(), "there is no separate Spelling window");
+        // Ignore removes it.
+        h.get_by_label("Ignore").click();
+        h.run_steps(3);
+        assert!(h.query_by_label("quikc").is_none());
+        // The issue count in the status bar counts misspelled words too.
+        let before = brainbend_spell::check_project(h.state().project.as_ref().unwrap(), &Default::default()).len();
+        assert_eq!(before, 1);
+    }
+
+    #[test]
+    fn gui_misspelled_words_are_underlined_on_the_canvas_when_not_editing() {
+        let mut a = app();
+        a.insert_text();
+        let (li, oi) = (0, a.project.as_ref().unwrap().slides[0].layers[0].objects.len() - 1);
+        a.project.as_mut().unwrap().slides[0].layers[li].objects[oi].edit_text("the quikc fox");
+        a.view.editing = None;
+        let mut h = harness(a);
+        h.run_steps(4);
+        let rects = |h: &egui_kittest::Harness<'_, App>| h.ctx.data(|d| d.get_temp::<Vec<(egui::Rect, String, usize, usize)>>(egui::Id::new("spell-rects"))).unwrap_or_default();
+        let found = rects(&h);
+        assert_eq!(found.len(), 1, "one underlined word");
+        assert_eq!(found[0].1, "quikc");
+        // Ignoring the word clears it.
+        h.state_mut().spell.get_or_insert_with(Default::default).ignore.insert("quikc".into());
+        h.run_steps(3);
+        assert!(rects(&h).is_empty());
+    }
+
+    #[test]
     fn gui_web_lesson_picture_block_crops_to_a_shape_and_keeps_a_chosen_part() {
         use brainbend_doc::lesson::BlockKind;
         use egui_kittest::kittest::Queryable;
@@ -11642,9 +12327,11 @@ mod tests {
         image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(400, 200, |x, _| if x < 200 { image::Rgba([200, 30, 30, 255]) } else { image::Rgba([30, 30, 200, 255]) }))
             .write_to(&mut png, image::ImageFormat::Png).unwrap();
         h.state_mut().project.as_mut().unwrap().assets.insert("pic".into(), Asset { name: "wide.png".into(), mime: "image/png".into(), bytes: png.into_inner(), file: None });
-        h.state_mut().add_block(BlockKind::Image { asset: Some("pic".into()), alt: "A wide picture".into(), caption: String::new(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None });
+        h.state_mut().add_block(BlockKind::Image { asset: Some("pic".into()), alt: "A wide picture".into(), caption: Default::default(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None });
         h.run_steps(2);
         let last = h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks.len() - 1;
+        // The Outline's Large mode would show the picture too; this test counts the colors of the preview alone.
+        h.state_mut().outline_list = list_view::ListMode::Text;
         h.state_mut().blk = Some(last);
         h.run_steps(3);
         let crop_of = |h: &egui_kittest::Harness<'static, App>| match &h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[last].kind { BlockKind::Image { crop, .. } => *crop, _ => panic!("an image block") };
@@ -11652,7 +12339,7 @@ mod tests {
         let whole = h.render().expect("renderer");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { whole.save(std::path::PathBuf::from(dir).join("9x-web-whole.png")).unwrap(); }
         // Choose a square from the block's editor.
-        h.get_by_role(egui::accesskit::Role::ComboBox).click();
+        h.query_all_by_role(egui::accesskit::Role::ComboBox).last().unwrap().click();
         h.run_steps(3);
         h.get_by_label_contains("1:1").click();
         h.run_steps(4);
@@ -11664,7 +12351,7 @@ mod tests {
         let blue = |img: &image::RgbaImage| img.pixels().filter(|p| p[2] > 180 && p[0] < 60 && p[1] < 60).count();
         assert!(red(&whole) > 1000 && blue(&whole) > 1000, "both halves show before cropping");
         // Keeping from the far left leaves only the red half; the preview follows.
-        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[last].kind = BlockKind::Image { asset: Some("pic".into()), alt: "A wide picture".into(), caption: String::new(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: crop_for_ratio(400.0, 200.0, 1.0, 0.0, 0.5) };
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[last].kind = BlockKind::Image { asset: Some("pic".into()), alt: "A wide picture".into(), caption: Default::default(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: crop_for_ratio(400.0, 200.0, 1.0, 0.0, 0.5) };
         h.run_steps(3);
         let left = h.render().expect("renderer");
         assert!(blue(&left) < 100 && red(&left) > 1000, "only the red half is left: {} red, {} blue", red(&left), blue(&left));
@@ -11689,9 +12376,204 @@ mod tests {
         h.state_mut().spell = None;
         h.state_mut().find = Some(FindState { query: "first".into(), with: "second".into(), opts: brainbend_doc::find::FindOpts { match_case: false, whole_word: true }, ..Default::default() });
         h.run_steps(3);
-        h.get_by_label("Replace all").click();
+        h.get_by_label("Replace All").click();
         h.run_steps(3);
         assert_eq!(text(&h), "Safety second. Safety always.");
+    }
+
+    #[test]
+    fn gui_project_check_go_to_opens_a_new_tab() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        {
+            let p = a.project.as_mut().unwrap();
+            let mut second = p.slides[0].clone();
+            second.id = "second".into();
+            let mut q = Question::new_dropdowns();
+            q.prompt.clear();
+            second.kind = SlideKind::Question(q);
+            p.slides.push(second);
+        }
+        a.check_results = a.project.as_ref().map(|p| p.check());
+        let mut h = harness(a);
+        h.run_steps(4);
+        let before = h.state().tabs.len();
+        let first = h.state().active_tab;
+        h.query_all_by_label("Go To").next().expect("a Go To button").click();
+        h.run_steps(4);
+        assert_eq!(h.state().tabs.len(), before + 1, "the problem's slide opens in a tab of its own");
+        assert_eq!(h.state().view.slide, 1);
+        assert_ne!(h.state().active_tab, first);
+    }
+
+    #[test]
+    fn gui_web_lesson_every_block_underlines_misspelled_words() {
+        use brainbend_doc::lesson::{BlockKind as K, Item, ItemsStyle};
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        let mut q = Question::new_single();
+        q.prompt = "Qprompt wrng?".into();
+        let it = |t: &str, b: &str| Item { title: t.into(), body: b.into() };
+        let kinds = vec![
+            K::Heading { text: "Hedingx".into(), level: 1 },
+            K::Image { asset: None, alt: "alt".into(), caption: "Captionx wrng".into(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None },
+            K::ImageText { asset: None, alt: "alt".into(), text: "Picturetxt wrng".into(), image_right: false, crop: None },
+            K::Button { label: "Butonx".into(), url: "https://example.com".into() },
+            K::Quote { text: "Quotetxt wrng".into(), by: "Bywrng".into() },
+            K::Statement { text: "Statementx wrng".into() },
+            K::Items { style: ItemsStyle::Tabs, items: vec![it("Tabtitlex", "Tabbodyx"), it("Second", "Body")] },
+            K::Items { style: ItemsStyle::Process, items: vec![it("Steptitlx", "Stepbodyx"), it("Next", "Body")] },
+            K::KnowledgeCheck(q),
+            K::Continue { label: "Continux".into() },
+            K::Text { text: "- Listitemx wrng\n- other".into() },
+        ];
+        for k in kinds { h.state_mut().add_block(k); }
+        h.run_steps(5);
+        let rects = h.ctx.data(|d| d.get_temp::<Vec<(egui::Rect, String)>>(egui::Id::new("lesson-spell-rects"))).unwrap_or_default();
+        let have: Vec<String> = rects.iter().map(|(_, w)| w.clone()).collect();
+        for w in ["Hedingx", "Captionx", "Picturetxt", "Butonx", "Quotetxt", "Bywrng", "Statementx", "Tabtitlex", "Tabbodyx", "Steptitlx", "Stepbodyx", "Qprompt", "Continux", "Listitemx"] {
+            assert!(have.iter().any(|x| x == w), "{w} is underlined; marked: {have:?}");
+        }
+    }
+
+    #[test]
+    fn gui_web_lesson_text_formats_only_the_chosen_words() {
+        use brainbend_doc::lesson::BlockKind as K;
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        let bid = h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].id.clone();
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = K::Text { text: Rich::plain("Make this bold please") };
+        h.state_mut().blk = Some(1);
+        h.run_steps(4);
+        let field = egui::Id::new(("lesson-rich", egui::Id::new(("lp", &bid, "t".to_string(), 0usize))));
+        let rich = |h: &egui_kittest::Harness<'static, App>| match &h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].kind { K::Text { text } => text.clone(), _ => unreachable!() };
+        // Choose "this" (characters 5..9) in the text, as a click-and-drag would, and make it bold from the panel.
+        let ctx = h.ctx.clone();
+        ctx.data_mut(|d| { d.insert_temp(egui::Id::new("lesson-text-focus"), (field, bid.clone())); d.insert_temp(egui::Id::new("lesson-text-sel"), Some((field, 5usize, 9usize))); });
+        h.run_steps(2);
+        assert!(h.state().blk.is_some());
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(brainbend_doc::Attr::ToggleBold));
+        h.run_steps(3);
+        let r = rich(&h);
+        assert_eq!(r.text, "Make this bold please", "the words are unchanged");
+        let runs = &r.runs.as_ref().expect("some words are formatted").first().unwrap().runs;
+        assert_eq!(runs.iter().map(|x| (x.text.as_str(), x.bold)).collect::<Vec<_>>(), [("Make ", None), ("this", Some(true)), (" bold please", None)], "only the chosen word is bold");
+        // The panel reads the same formatting back.
+        let state = crate::lesson_view::text_state(&ctx, &bid).expect("the panel is told what is chosen");
+        assert!(state.fmts.iter().all(|f| f.bold == Some(true)) && state.fmts.len() == 4);
+        // With nothing chosen a change covers all of the text; a list marks every paragraph.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-text-sel"), None::<(egui::Id, usize, usize)>));
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::List(brainbend_doc::ListStyle::Bullet));
+        h.run_steps(3);
+        assert_eq!(rich(&h).text, "• Make this bold please");
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(brainbend_doc::Attr::Color(Rgba(200, 30, 30, 255))));
+        h.run_steps(3);
+        let r = rich(&h);
+        assert!(r.runs.as_ref().unwrap()[0].runs.iter().all(|x| x.color == Some(Rgba(200, 30, 30, 255)) || x.text == "• "), "{:?}", r.runs);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-text-sel"), Some((field, 8usize, 12usize))));
+            h.run_steps(3);
+            h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("web-text-format.png")).unwrap();
+        }
+    }
+
+    #[test]
+    fn gui_web_lesson_headings_statements_quotes_and_captions_format_chosen_words_too() {
+        use brainbend_doc::lesson::BlockKind as K;
+        use brainbend_doc::Attr;
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        let bid = h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].id.clone();
+        let ctx = h.ctx.clone();
+        let words = || Rich::plain("Make this stand out");
+        let cases: Vec<(&str, K, &str)> = vec![
+            ("heading", K::Heading { text: words(), level: 1 }, "t"),
+            ("statement", K::Statement { text: words() }, "t"),
+            ("quote", K::Quote { text: words(), by: "Someone".into() }, "t"),
+            ("image caption", K::Image { asset: None, alt: String::new(), caption: words(), width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None }, "c"),
+            ("video caption", K::Video { asset: None, captions: None, caption: words() }, "c"),
+            ("audio caption", K::Audio { asset: None, caption: words() }, "c"),
+        ];
+        for (name, kind, part) in cases {
+            h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = kind;
+            h.state_mut().blk = Some(1);
+            h.run_steps(4);
+            let field = egui::Id::new(("lesson-rich", egui::Id::new(("lp", &bid, part.to_string(), 0usize))));
+            let text = |h: &egui_kittest::Harness<'static, App>| match &h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].kind {
+                K::Heading { text, .. } | K::Statement { text } | K::Quote { text, .. } => text.clone(),
+                K::Image { caption, .. } | K::Video { caption, .. } | K::Audio { caption, .. } => caption.clone(),
+                _ => unreachable!(),
+            };
+            // Choose "stand" (5..10 is "this "; 10..15 is "stand") and underline and color it from the panel.
+            ctx.data_mut(|d| { d.insert_temp(egui::Id::new("lesson-text-focus"), (field, bid.clone())); d.insert_temp(egui::Id::new("lesson-text-sel"), Some((field, 10usize, 15usize))); });
+            h.run_steps(2);
+            crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::ToggleUnderline));
+            h.run_steps(3);
+            crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::Color(Rgba(200, 30, 30, 255))));
+            h.run_steps(3);
+            let r = text(&h);
+            assert_eq!(r.text, "Make this stand out", "{name}: the words are unchanged");
+            let runs = &r.runs.as_ref().unwrap_or_else(|| panic!("{name}: nothing was formatted")).first().unwrap().runs;
+            assert_eq!(runs.iter().map(|x| (x.text.as_str(), x.underline, x.color.is_some())).collect::<Vec<_>>(), [("Make this ", None, false), ("stand", Some(true), true), (" out", None, false)], "{name}: only the chosen word");
+            // A heading or statement is already bold, so bold is shown as on, and turning it off for a word is kept.
+            if name == "heading" || name == "statement" {
+                let st = crate::lesson_view::text_state(&ctx, &bid).expect("state");
+                assert!(st.bold && !st.lists, "{name}: its own style is bold and it is not a list");
+                crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::ToggleBold));
+                h.run_steps(3);
+                let runs = text(&h).runs.unwrap()[0].runs.clone();
+                assert_eq!(runs.iter().find(|x| x.text == "stand").unwrap().bold, Some(false), "{name}: the word is plain inside a bold line");
+            }
+            if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
+                h.render().expect("renderer").save(std::path::PathBuf::from(dir).join(format!("web-format-{}.png", name.replace(' ', "-")))).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn gui_web_lesson_text_indents_and_the_quote_credit_formats() {
+        use brainbend_doc::lesson::BlockKind as K;
+        use brainbend_doc::Attr;
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        let bid = h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].id.clone();
+        let ctx = h.ctx.clone();
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = K::Text { text: Rich::plain("First line\nSecond line\nThird line") };
+        h.state_mut().blk = Some(1);
+        h.run_steps(4);
+        let field = egui::Id::new(("lesson-rich", egui::Id::new(("lp", &bid, "t".to_string(), 0usize))));
+        // Choose a word in the second line and indent more: that whole line moves in, the others stay.
+        ctx.data_mut(|d| { d.insert_temp(egui::Id::new("lesson-text-focus"), (field, bid.clone())); d.insert_temp(egui::Id::new("lesson-text-sel"), Some((field, 13usize, 19usize))); });
+        h.run_steps(2);
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::Indent(1)));
+        h.run_steps(3);
+        let indents = |h: &egui_kittest::Harness<'static, App>| match &h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].kind { K::Text { text } => text.runs.as_ref().map(|p| p.iter().map(|p| p.indent).collect::<Vec<_>>()), _ => unreachable!() };
+        assert_eq!(indents(&h), Some(vec![0, 1, 0]));
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::Indent(-1)));
+        h.run_steps(3);
+        assert!(indents(&h).is_none_or(|v| v.iter().all(|i| *i == 0)), "indent less takes it back");
+        // The quote's credit takes formatting like the quotation.
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = K::Quote { text: "Words".into(), by: "Ada Lovelace".into() };
+        h.run_steps(4);
+        let by = egui::Id::new(("lesson-rich", egui::Id::new(("lp", &bid, "by".to_string(), 0usize))));
+        ctx.data_mut(|d| { d.insert_temp(egui::Id::new("lesson-text-focus"), (by, bid.clone())); d.insert_temp(egui::Id::new("lesson-text-sel"), Some((by, 4usize, 12usize))); });
+        h.run_steps(2);
+        crate::lesson_view::post_text_action(&ctx, crate::lesson_view::TextAction::Attr(Attr::ToggleItalic));
+        h.run_steps(3);
+        match &h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks[1].kind {
+            K::Quote { by, .. } => assert_eq!(by.runs.as_ref().unwrap()[0].runs.iter().map(|r| (r.text.as_str(), r.italic)).collect::<Vec<_>>(), [("Ada ", None), ("Lovelace", Some(true))]),
+            _ => unreachable!(),
+        }
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("web-quote-credit.png")).unwrap(); }
+    }
+
+    #[test]
+    fn gui_web_lesson_text_underlines_misspelled_words() {
+        let mut h = lesson_app(ProjectKind::WebLesson);
+        h.state_mut().project.as_mut().unwrap().lesson.as_mut().unwrap().sections[0].blocks[1].kind = brainbend_doc::lesson::BlockKind::Text { text: "Safty first.".into() };
+        h.run_steps(4);
+        let rects = |h: &egui_kittest::Harness<'static, App>| h.ctx.data(|d| d.get_temp::<Vec<(egui::Rect, String)>>(egui::Id::new("lesson-spell-rects"))).unwrap_or_default();
+        assert!(rects(&h).iter().any(|(_, w)| w == "Safty"), "the misspelled word in a text block is underlined");
+        // Ignoring it (from the menu) clears the mark.
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new("lesson-spell-action"), (false, "safty".to_string())));
+        h.run_steps(3);
+        assert!(!rects(&h).iter().any(|(_, w)| w == "Safty"));
     }
 
     #[test]
@@ -11715,6 +12597,12 @@ mod tests {
         h.state_mut().lesson_settings = true;
         h.run_steps(3);
         h.render().expect("renderer").save(dir.join("6c-lesson-settings.png")).unwrap();
+        // The Overview tab, with a second section open beside it.
+        h.state_mut().lesson_settings = false;
+        h.state_mut().add_section();
+        h.state_mut().web_new_toc_tab();
+        h.run_steps(4);
+        h.render().expect("renderer").save(dir.join("6d-lesson-toc.png")).unwrap();
     }
 
     #[test]
@@ -11762,6 +12650,118 @@ mod tests {
         let p = a.project.as_mut().unwrap();
         p.layouts = brainbend_doc::master::sample_layouts(&p.theme, 1920.0, 1080.0);
         a
+    }
+
+    #[test]
+    fn a_state_being_edited_takes_decoration_only() {
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id, "Hover".into()));
+        a.view.state_editing = true;
+        a.begin_state_swap();
+        let labels = App::insert_leaf_labels();
+        let count = |a: &App| a.project.as_ref().unwrap().slides[0].layers[li].objects.len();
+        let before = count(&a);
+        for (n, l) in labels.iter().enumerate() { if ["Button", "Slider", "Video", "Audio", "Web Object", "360° Image"].contains(l) { a.insert_leaf_act(n); } }
+        assert_eq!(count(&a), before, "nothing that a state cannot hold was added");
+        let n = labels.iter().position(|l| *l == "Text Box").unwrap();
+        a.insert_leaf_act(n);
+        assert_eq!(count(&a), before + 1, "a text box can be");
+        a.end_state_swap();
+    }
+
+    #[test]
+    fn an_icon_added_while_a_state_is_edited_belongs_to_that_state() {
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id, "Hover".into()));
+        a.view.state_editing = true;
+        a.begin_state_swap();
+        let icon = icons::all().iter().find(|i| icons::outline(i).is_some()).unwrap();
+        a.insert_icon(icon);
+        a.end_state_swap();
+        let o = &a.project.as_ref().unwrap().slides[0].layers[li].objects[oi];
+        let hover = o.states.iter().find(|s| s.name == "Hover").unwrap();
+        assert_eq!(hover.extras.len(), 1);
+        assert!(hover.extras[0].icon_look().is_some(), "it keeps its icon look");
+        assert_eq!(a.project.as_ref().unwrap().slides[0].layers[li].objects.len(), 1);
+    }
+
+    #[test]
+    fn a_shape_in_a_state_adds_no_issues_when_editing_ends() {
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id.clone(), "Hover".into()));
+        a.view.state_editing = true;
+        let before = a.project.as_ref().unwrap().check().len();
+        a.begin_state_swap();
+        a.insert_shape("leftArrow");
+        let during = a.project.as_ref().unwrap().check();
+        a.end_state_swap();
+        let after = a.project.as_ref().unwrap().check();
+        eprintln!("before {before} during {during:?} after {after:?}");
+        assert_eq!(after.len(), before, "{after:?}");
+    }
+
+    /// Shapes added while a state is edited belong to that state: they are on the slide for the frame, saved in the state measured
+    /// from the object, and gone from the slide when the frame ends.
+    #[test]
+    fn shapes_added_while_a_state_is_edited_belong_to_that_state() {
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+        let (bx, by, bw, bh) = { let b = &a.project.as_ref().unwrap().slides[0].layers[li].objects[oi]; (b.x, b.y, b.w, b.h) };
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id.clone(), "Visited".into()));
+        a.view.state_editing = true;
+        let layer_len = |a: &App| a.project.as_ref().unwrap().slides[0].layers[li].objects.len();
+        let visited = |a: &App| a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].states.iter().find(|s| s.name == "Visited").unwrap().extras.clone();
+        assert_eq!(layer_len(&a), 1);
+        // The frame in which a rectangle is inserted.
+        a.begin_state_swap();
+        assert!(a.swap.is_some() && a.view.state_editing);
+        a.insert_rect();
+        assert_eq!(layer_len(&a), 2, "the new shape is on the slide for the frame");
+        a.end_state_swap();
+        assert_eq!(layer_len(&a), 1, "and not on it afterwards: it belongs to the state");
+        let shapes = visited(&a);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!((shapes[0].x, shapes[0].y), (((bw - shapes[0].w) / 2.0).round(), ((bh - shapes[0].h) / 2.0).round()), "centered on the object, measured from its corner");
+        let others: usize = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].states.iter().filter(|s| s.name != "Visited").map(|s| s.extras.len()).sum();
+        assert_eq!(others, 0, "no other state has it");
+        // The next frame puts it back on the slide at the slide's own coordinates, then takes it away again.
+        a.begin_state_swap();
+        assert_eq!(layer_len(&a), 2);
+        let on_slide = a.project.as_ref().unwrap().slides[0].layers[li].objects[1].clone();
+        assert_eq!((on_slide.x, on_slide.y), (bx + shapes[0].x, by + shapes[0].y));
+        a.end_state_swap();
+        assert_eq!((layer_len(&a), visited(&a).len()), (1, 1));
+        // An undo step taken during a frame holds the state with its shapes inside it, not shapes among the slide's objects.
+        a.begin_state_swap();
+        a.snapshot();
+        a.end_state_swap();
+        let snap = a.undo.last().unwrap();
+        assert_eq!(snap.slides[0].layers[li].objects.len(), 1, "the slide's own objects only");
+        assert_eq!(snap.slides[0].layers[li].objects[oi].states.iter().find(|s| s.name == "Visited").unwrap().extras.len(), 1);
+        // Choosing something else on the slide ends the editing.
+        let mut other = blank_object("other".into(), "Other", Kind::Rect, 900.0, 900.0, 50.0, 50.0);
+        other.fill = Some(Rgba(1, 1, 1, 255));
+        a.project.as_mut().unwrap().slides[0].layers[li].objects.push(other);
+        a.view.selected = Some((li, 1));
+        a.begin_state_swap();
+        assert!(!a.view.state_editing, "the object that was chosen is not the state's");
+        a.end_state_swap();
+        assert_eq!(visited(&a).len(), 1, "what was added stays");
     }
 
     #[test]
@@ -12248,7 +13248,7 @@ mod tests {
         h.event(egui::Event::PointerButton { pos: egui::pos2(x, from + 400.0), button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }); h.run_steps(3);
         let short = group(&h);
         assert!(short.height() < start.height() - 40.0, "the panel got shorter: {} -> {}", start.height(), short.height());
-        let dim = h.get_by_label("Dim").rect();
+        let dim = h.get_by_label("Dim Base Layer").rect();
         assert!(dim.bottom() <= short.bottom() + 1.0 && dim.top() >= short.top(), "the buttons ({dim:?}) are inside the panel ({short:?})");
     }
 
@@ -12288,6 +13288,1883 @@ mod tests {
     }
 
     #[test]
+    fn shot_states_panel_narrow_and_wide() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        for side in [true, false] {
+            let mut a = app();
+            a.insert_rect();
+            let (si, li) = (a.view.slide, a.view.layer);
+            let oi = a.project.as_ref().unwrap().slides[si].layers[li].objects.len() - 1;
+            a.view.selected = Some((li, oi));
+            if let Some(o) = a.project.as_mut().and_then(|p| p.slides[si].layers[li].objects.get_mut(oi)) { states_panel::add_button_states(o); }
+            if side { a.place_tab(P_STATES, dock::Spot::EdgeEnd(dock::Edge::Right)); a.right_tab = P_STATES; } else { a.bottom_tab = P_STATES; }
+            let mut h = harness(a);
+            h.run_steps(6);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("states-{}.png", if side { "side" } else { "bottom" }))).unwrap();
+        }
+    }
+
+    /// An object that starts in a state with a shape of its own shows that shape on the canvas even when the States tab is closed.
+    #[test]
+    fn the_starting_state_and_its_shapes_show_on_the_canvas() {
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let mut dot = blank_object("dot".into(), "Dot", Kind::Rect, 10.0, 10.0, 60.0, 60.0);
+        dot.fill = Some(Rgba(255, 0, 255, 255));
+        {
+            let o = &mut a.project.as_mut().unwrap().slides[0].layers[li].objects[oi];
+            o.states.iter_mut().find(|s| s.name == "Hover").unwrap().extras = vec![dot];
+            o.initial_state = "Hover".into();
+        }
+        a.bottom_tab = P_TIMELINE;
+        let mut h = harness(a);
+        h.run_steps(6);
+        let img = h.render().expect("renderer");
+        let magenta = img.pixels().filter(|p| p.0[0] > 240 && p.0[1] < 20 && p.0[2] > 240).count();
+        assert!(magenta > 50, "the shape of the starting state is drawn ({magenta} pixels)");
+    }
+
+    /// The README's screenshots of the editor (issue #68): `BRAINBEND_SHOT_DIR=docs/images cargo test -p brainbend-studio shot_readme`.
+    /// The editor with a lesson whose first slide is the BrainBend logo, large; one picture for a dark reader, one for a light one.
+    #[test]
+    fn shot_readme() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let navy = Rgba(18, 38, 82, 255);
+        for (name, light) in [("screenshot-dark.png", false), ("screenshot-light.png", true)] {
+            let mut a = App::default();
+            a.new_project();
+            let key = "logo".to_string();
+            let logo_bytes = include_bytes!("../../../assets/brainbend-logo.png").to_vec();
+            a.project.as_mut().unwrap().assets.insert(key.clone(), Asset { name: "brainbend-logo.png".into(), mime: "image/png".into(), bytes: logo_bytes, file: None });
+            let titles = ["BrainBend Studio", "Why it matters", "Check your knowledge", "What to remember"];
+            for _ in 1..titles.len() { a.add_slide(SlideKind::Normal); }
+            for (i, title) in titles.iter().enumerate() {
+                let p = a.project.as_mut().unwrap();
+                p.slides[i].name = title.to_string();
+                if i == 0 {
+                    // The first slide is the logo, large, with the name under it, and nothing else.
+                    let mut logo = blank_object("logo".into(), "BrainBend logo", Kind::Image, 590.0, 30.0, 740.0, 740.0);
+                    logo.asset = Some(key.clone());
+                    logo.alt = "BrainBend Studio logo: a brain struck by lightning".into();
+                    let mut word = blank_object("word".into(), "BrainBend Studio", Kind::Text, 260.0, 800.0, 1400.0, 190.0);
+                    word.text = "BrainBend Studio".into();
+                    word.style = plain_style(130.0, navy, true, Align::Center);
+                    p.slides[0].layers[0].objects.extend([logo, word]);
+                } else {
+                    let mut head = blank_object(format!("title{i}"), "Title", Kind::Text, 200.0, 360.0, 1520.0, 200.0);
+                    head.text = title.to_string();
+                    head.style = plain_style(96.0, navy, true, Align::Center);
+                    let mut sub = blank_object(format!("sub{i}"), "Subtitle", Kind::Text, 200.0, 580.0, 1520.0, 120.0);
+                    sub.text = ["Three reasons to keep learning", "Three questions to find out what stuck", "The four steps, in the order you use them"][i - 1].into();
+                    sub.style = plain_style(44.0, Rgba(90, 100, 120, 255), false, Align::Center);
+                    p.slides[i].layers[0].objects.extend([head, sub]);
+                }
+            }
+            a.view.slide = 0;
+            a.view.layer = 0;
+            // Nothing is selected, so the logo has no frame around it.
+            a.view.selected = None;
+            // The bars as a new install shows them: the menu bar and the row of things to insert.
+            a.show_menu_bar = true;
+            a.show_insert_bar = true;
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1280.0, 830.0))
+                .with_pixels_per_point(1.5)
+                .build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+            install_fonts(&h.ctx);
+            install_theme(&h.ctx);
+            h.run_steps(2);
+            *h.state_mut() = a;
+            h.ctx.set_theme(if light { egui::ThemePreference::Light } else { egui::ThemePreference::Dark });
+            h.run_steps(8);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        }
+    }
+
+    /// The Outline of a web lesson: blocks move to other places and sections move, in every mode, with one undo step each.
+    #[test]
+    fn web_outline_blocks_and_sections_move_to_where_they_are_dropped() {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.add_section();
+        for k in brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).take(3) { a.add_block(k); }
+        a.sec = 0; a.blk = None;
+        let names = |a: &App| -> Vec<Vec<String>> { a.project.as_ref().unwrap().lesson.as_ref().unwrap().sections.iter().map(|s| s.blocks.iter().map(|b| b.id.clone()).collect()).collect() };
+        let before = names(&a);
+        let moved = before[0][0].clone();
+        // Block 0 of section 0 goes to the end of section 1.
+        let end = before[1].len();
+        a.move_block_to((0, 0), 1, end);
+        let after = names(&a);
+        assert_eq!(after[1].last(), Some(&moved));
+        assert_eq!(after[0].len(), before[0].len() - 1);
+        a.undo();
+        assert_eq!(names(&a), before, "one undo puts it back");
+        // Within a section: dropped below the last block, it is last.
+        let n0 = before[0].len();
+        a.move_block_to((0, 0), 0, n0);
+        assert_eq!(names(&a)[0].last(), Some(&moved));
+        a.undo();
+        // Sections swap places; the selection follows.
+        let titles = |a: &App| -> Vec<String> { a.project.as_ref().unwrap().lesson.as_ref().unwrap().sections.iter().map(|s| s.id.clone()).collect() };
+        let t0 = titles(&a);
+        a.move_section_to(0, 2);
+        assert_eq!(titles(&a), vec![t0[1].clone(), t0[0].clone()]);
+        assert_eq!(a.sec, 1);
+    }
+
+    /// Both list panels have the three modes, and each mode shows its items and takes a click.
+    #[test]
+    fn gui_the_outline_and_the_slide_list_show_in_all_three_modes() {
+        use egui_kittest::kittest::Queryable;
+        // The web outline.
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        for k in brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).take(3) { a.add_block(k); }
+        let mut h = harness(a);
+        h.run_steps(3);
+        for m in list_view::ListMode::ALL {
+            h.state_mut().outline_list = m;
+            h.run_steps(3);
+            assert!(h.query_all_by_label("Outline").count() >= 1, "{} mode draws", m.label());
+        }
+        for label in ["Large", "Icons", "Text"] { assert!(h.query_by_label(label).is_some(), "the {label} button is there"); }
+        // The media lesson's slide list, with a second slide to click.
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.view.slide = 0;
+        a.right_tab = P_SLIDES;
+        let mut h = harness(a);
+        h.run_steps(3);
+        for m in [list_view::ListMode::Icon, list_view::ListMode::Text, list_view::ListMode::Large] {
+            h.state_mut().slides_list = m;
+            h.run_steps(3);
+        }
+        for label in ["Large", "Icons", "Text"] { assert!(h.query_by_label(label).is_some(), "the {label} button is there in the slide list"); }
+    }
+
+    #[test]
+    fn gui_a_block_can_be_sent_to_another_section_from_its_menu() {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        let kind = brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).next().unwrap();
+        a.add_block(kind.clone());
+        a.add_block(kind);
+        a.add_section();
+        a.web_open_section(0);
+        let id = a.lesson_ref().sections[0].blocks[0].id.clone();
+        let (n0, n1) = (a.lesson_ref().sections[0].blocks.len(), a.lesson_ref().sections[1].blocks.len());
+        a.send_block_to_section((0, 0), 1);
+        let l = a.lesson_ref();
+        assert_eq!(l.sections[0].blocks.len(), n0 - 1, "it left its section");
+        assert_eq!(l.sections[1].blocks.len(), n1 + 1, "it arrived in the other");
+        assert_eq!(l.sections[1].blocks.last().unwrap().id, id, "at the end");
+        assert_eq!(a.sec, 0, "you stay in the section you were in");
+        assert_eq!(a.blk, Some(0), "on the block that took its place");
+        a.undo();
+        assert_eq!(a.lesson_ref().sections[0].blocks.len(), n0, "undo puts it back");
+    }
+
+    #[test]
+    fn gui_f2_renames_and_delete_removes_in_the_web_outline() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.add_block(brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).next().unwrap());
+        a.add_section();
+        let mut h = harness(a);
+        h.run_steps(3);
+        let at = h.query_all_by_label("Outline").last().unwrap().rect().center();
+        h.hover_at(at);
+        h.run_steps(2);
+        let rename = egui::Id::new("outline-rename");
+        // F2 on a section starts renaming it.
+        h.state_mut().sec = 1; h.state_mut().blk = None;
+        h.run_steps(2);
+        h.key_press(egui::Key::F2);
+        h.run_steps(3);
+        assert_eq!(h.ctx.data(|d| d.get_temp::<usize>(rename)), Some(1), "F2 renames the chosen section");
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        // Delete on a block removes the block; on a section, the section. Undo brings each back.
+        h.ctx.data_mut(|d| d.remove::<usize>(rename));
+        h.state_mut().sec = 0; h.state_mut().blk = Some(0);
+        h.run_steps(2);
+        h.hover_at(at);
+        let before = h.state().lesson_ref().sections[0].blocks.len();
+        h.key_press(egui::Key::Delete);
+        h.run_steps(3);
+        assert_eq!(h.state().lesson_ref().sections[0].blocks.len(), before - 1, "Delete removes the chosen block");
+        // A section is not a row of the list, so the key leaves it alone; its menu deletes it.
+        h.state_mut().sec = 1; h.state_mut().blk = None;
+        h.run_steps(2);
+        h.hover_at(at);
+        h.key_press(egui::Key::Delete);
+        h.run_steps(3);
+        assert_eq!(h.state().lesson_ref().sections.len(), 2, "Delete does not remove a section nothing in the list is chosen for");
+    }
+
+    #[test]
+    fn gui_slides_can_be_dragged_to_a_new_place_in_the_slide_list() {
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.add_slide(SlideKind::Normal);
+        let names = |a: &App| a.project.as_ref().unwrap().slides.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        let start = names(&a);
+        assert!(start.len() >= 3);
+        // The first slide to the end, then back to the front.
+        a.move_slides_to(0, 2, true);
+        assert_eq!(names(&a), vec![start[1].clone(), start[2].clone(), start[0].clone()]);
+        a.move_slides_to(2, 0, false);
+        assert_eq!(names(&a), start);
+        // Dropped where it already is: nothing to undo.
+        let undo = a.undo.len();
+        a.move_slides_to(0, 1, false);
+        a.move_slides_to(1, 0, true);
+        assert_eq!(a.undo.len(), undo);
+        // A selection moves as one, and the slide being edited stays the one being edited.
+        a.view.slide = 0;
+        a.slide_multi = vec![a.project.as_ref().unwrap().slides[1].id.clone()];
+        a.move_slides_to(0, 2, true);
+        assert_eq!(names(&a), vec![start[2].clone(), start[0].clone(), start[1].clone()]);
+        assert_eq!(a.view.slide, 1);
+        // The list draws in the modes that take the drag.
+        let mut h = harness(a);
+        for m in [list_view::ListMode::Icon, list_view::ListMode::Text] { h.state_mut().slides_list = m; h.state_mut().right_tab = P_SLIDES; h.run_steps(3); }
+    }
+
+    #[test]
+    fn gui_a_branching_scene_is_the_same_flow_in_every_slide_list_view() {
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.add_slide(SlideKind::Normal);
+        a.add_slide(SlideKind::Normal);
+        assert!(!a.scene_branches(0), "a sequential scene stays a plain list");
+        let id = |a: &App, i: usize| a.project.as_ref().unwrap().slide(i).id.clone();
+        let mk = |n: &str, to: String| brainbend_doc::Trigger { id: n.into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::JumpToSlide(to) };
+        let (s2, s3) = (id(&a, 2), id(&a, 3));
+        a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j1", s2));
+        a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j2", s3.clone()));
+        a.project.as_mut().unwrap().slide_mut(1).triggers.push(mk("j3", s3));
+        assert!(a.scene_branches(0));
+        let (cells, _) = a.scene_layout(0);
+        let mut h = harness(a);
+        for flow in [true, false] {
+            for m in list_view::ListMode::ALL { h.state_mut().slides_flow = flow; h.state_mut().slides_list = m; h.state_mut().right_tab = P_SLIDES; h.run_steps(3); }
+        }
+        assert_eq!(h.state().scene_layout(0).0, cells, "the layout does not depend on the view");
+        // The outline puts each slide under the one that reaches it; slide 4 is reached from two slides, and shows once.
+        let outline = h.state().scene_outline(0);
+        assert_eq!(outline.len(), 4);
+        assert_eq!(outline[0], (0, 0, 0));
+        assert!(outline.iter().any(|o| o.0 == 3 && o.1 >= 1 && o.2 == 1), "marked as also reached from another slide");
+        h.state_mut().slides_flow = true;
+        assert!(h.state().slides_as_flow(0));
+        h.state_mut().slides_flow = false;
+        assert!(!h.state().slides_as_flow(0), "a branching scene is an outline when it is chosen, in every mode");
+        h.state_mut().slides_list = list_view::ListMode::Large;
+        assert!(!h.state().slides_as_flow(0));
+    }
+
+    #[test]
+    fn gui_a_web_lesson_has_a_table_of_contents_tab_and_a_tab_for_each_section_that_is_open() {
+        use egui_kittest::kittest::Queryable;
+        use web_tabs::WebTab;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.add_section();
+        a.add_section();
+        let ids: Vec<String> = a.lesson_ref().sections.iter().map(|s| s.id.clone()).collect();
+        let mut h = harness(a);
+        h.run_steps(4);
+        // A lesson opens on its Overview, alone in the strip, with nothing chosen.
+        assert_eq!(h.state().web_tabs, vec![WebTab::Toc]);
+        assert!(h.state().toc_showing());
+        assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES), "the Overview has no Outline or Properties, as the Scene View has no Slide List");
+        h.state_mut().web_open_section(0);
+        h.run_steps(3);
+        assert!(!h.state().toc_showing(), "opening a section shows it beside the Overview");
+        assert_eq!(h.state().web_tabs.len(), 2);
+        assert!(h.query_by_label_contains("OVERVIEW").is_some(), "the strip names the Overview");
+        assert!(h.query_by_label("New tab").is_some(), "and has a +");
+        // The Overview tab shows the cards, and the insert bar has nothing to add to there.
+        h.get_by_label_contains("OVERVIEW").click();
+        h.run_steps(4);
+        h.run_steps(8);
+        assert!(h.state().toc_showing());
+        assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES) && h.state().tab_visible(2), "the Overview has Project Settings and AI");
+        // Its side panel holds the Project settings, and the chosen card's Properties too.
+        assert!(h.query_by_label("Project Settings").is_some(), "the Project Settings tab is there");
+        assert!(h.query_by_label("Properties").is_none());
+        assert!(h.query_by_label("Scoring").is_some() && h.query_by_label("Brand").is_some(), "with the lesson's settings in groups");
+        assert!(h.query_by_label("Show a Title Banner").is_none(), "the cover has its own Properties, not a group here");
+        open_bars(&h, 10, &["toc"]);
+        h.run_steps(12);
+        assert!(h.query_by_label("Open on the Table of Contents").is_some(), "a group opens to its settings");
+        h.state_mut().toc_pick = web_tabs::TocPick::Card;
+        h.run_steps(4);
+        assert!(h.query_by_label("Properties").is_none(), "a card chosen: still no Properties, a section is edited in its tab");
+        h.state_mut().toc_pick = web_tabs::TocPick::Nothing;
+        h.run_steps(4);
+        // An extra Overview tab has the Project settings too.
+        h.state_mut().web_new_toc_tab();
+        h.run_steps(4);
+        assert!(h.state().toc_showing() && h.query_by_label("Open on the Table of Contents").is_some(), "an extra Overview tab has the panel too");
+        let k = h.state().web_active;
+        h.state_mut().web_close_tab(k);
+        h.run_steps(3);
+        h.get_by_label_contains("OVERVIEW").click();
+        h.run_steps(3);
+        // A card opens its section beside the Overview, which stays.
+        h.state_mut().web_open_section(2);
+        h.run_steps(3);
+        assert_eq!(h.state().web_tabs.len(), 3);
+        assert_eq!(h.state().web_tabs[h.state().web_active], WebTab::Section(ids[2].clone()));
+        assert_eq!(h.state().sec, 2);
+        // The + adds a Overview tab, and a section opened from it takes its place.
+        h.state_mut().web_new_toc_tab();
+        h.run_steps(3);
+        assert_eq!(h.state().web_tabs.len(), 4);
+        assert!(h.state().toc_showing());
+        h.state_mut().web_open_section(1);
+        h.run_steps(3);
+        assert_eq!(h.state().web_tabs.iter().filter(|t| **t == WebTab::Toc).count(), 1, "the extra Overview became the section");
+        assert_eq!(h.state().web_tabs.len(), 4);
+        assert_eq!(h.state().web_tabs[h.state().web_active], WebTab::Section(ids[1].clone()));
+        // A section that has a tab is shown there again, not opened twice.
+        h.state_mut().web_open_section(2);
+        h.run_steps(3);
+        assert_eq!(h.state().web_tabs.len(), 4);
+        // The Outline picks the section for the tab showing; a deleted section loses its tab; the last tab closed leaves the Overview.
+        h.state_mut().sec = 2;
+        h.state_mut().delete_section();
+        h.run_steps(3);
+        assert!(!h.state().web_tabs.contains(&WebTab::Section(ids[2].clone())));
+        for _ in 0..6 { let k = h.state().web_active; h.state_mut().web_close_tab(k); h.run_steps(2); }
+        assert_eq!(h.state().web_tabs, vec![WebTab::Toc]);
+        assert!(h.state().toc_showing());
+    }
+
+    #[test]
+    fn gui_the_table_of_contents_can_be_turned_off_and_back_on() {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        assert!(a.lesson_ref().show_toc);
+        a.lesson_mut().show_toc = false;
+        let json = serde_json::to_string(a.lesson_ref()).unwrap();
+        assert!(json.contains("\"show_toc\":false"));
+        // A lesson saved before the setting existed opens with it on.
+        let old = json.replace("\"show_toc\":false,", "");
+        let back: brainbend_doc::lesson::WebLesson = serde_json::from_str(&old).unwrap();
+        assert!(back.show_toc);
+    }
+
+    #[test]
+    fn gui_the_cards_of_the_table_of_contents_edit_add_move_and_delete_sections() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let mut h = harness(a);
+        h.run_steps(3);
+        h.get_by_label_contains("OVERVIEW").click();
+        h.run_steps(4);
+        // A new section, with a card for it.
+        h.get_by_label("+ Add Section").click();
+        h.run_steps(3);
+        assert_eq!(h.state().lesson_ref().sections.len(), 2);
+        // A card is renamed in place (double-click, or Rename in its menu), and Undo takes it back.
+        h.state_mut().sec = 1;
+        ctx_rename(&h, 1);
+        h.run_steps(3);
+        let title = h.query_all_by_value("Section 2").next().expect("the card's title field");
+        title.click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text("Hazards".into()));
+        h.run_steps(3);
+        assert_eq!(h.state().lesson_ref().sections[1].title, "Hazards");
+        // Move earlier and delete.
+        h.state_mut().sec = 1;
+        h.state_mut().move_section(-1);
+        h.run_steps(2);
+        assert_eq!(h.state().lesson_ref().sections[0].title, "Hazards");
+        h.state_mut().delete_section();
+        h.run_steps(2);
+        assert_eq!(h.state().lesson_ref().sections.len(), 1);
+    }
+
+    fn ctx_rename(h: &egui_kittest::Harness<'_, App>, si: usize) {
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new("overview-rename"), si));
+    }
+
+    #[test]
+    fn gui_a_new_media_project_opens_on_the_scene_view_with_the_project_settings_beside_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.open_to_scene_view = true;
+        a.new_project();
+        assert!(a.scene_view, "a new project opens on its Scene View");
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Project Settings").is_some(), "the side panel has a Project Settings tab");
+        assert!(h.query_by_label("Slide Size").is_some() && h.query_by_label("Scoring").is_some() && h.query_by_label("Brand").is_some(), "with the project's settings in groups");
+        open_bars(&h, 10, &["scoring"]);
+        h.run_steps(12);
+        assert!(h.query_all_by_label_contains("Pass Mark").next().is_some(), "a group opens to its settings");
+        // An extra Scene View tab has the panel too.
+        h.state_mut().new_scene_tab();
+        h.run_steps(4);
+        assert!(h.query_by_label("Slide Size").is_some());
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("7-scene-view-project.png")).unwrap(); }
+    }
+
+    #[test]
+    fn gui_the_project_panel_docks_to_any_side_and_pops_out_beside_the_scene_view_and_the_table_of_contents() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.open_to_scene_view = true;
+        a.new_project();
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.state().tab_visible(P_PROJECT), "the Scene View has the Project panel");
+        assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES) && !h.state().tab_visible(P_TIMELINE), "and none of the slide's panels");
+        assert!(h.state().tab_visible(2) && h.query_by_label("AI").is_some(), "AI is there to use at once");
+        assert_eq!(h.state().area_of(P_PROJECT), Area::Left, "it starts at the left, so AI is the tab at the right");
+        assert_eq!(h.state().area_of(2), Area::Side);
+        for area in [Area::Bottom, Area::Top, Area::Left, Area::Window, Area::Side] {
+            h.state_mut().set_area(P_PROJECT, area);
+            h.run_steps(4);
+            assert_eq!(h.state().area_of(P_PROJECT), area);
+            assert!(h.query_by_label("Slide Size").is_some(), "its settings show {area:?}");
+        }
+        // A slide has Properties, not the Project panel, and Properties is the tab showing at the right.
+        h.state_mut().scene_view = false;
+        h.run_steps(4);
+        assert!(!h.state().tab_visible(P_PROJECT) && h.state().tab_visible(0));
+        assert!(h.query_by_label("Slide Size").is_none());
+        // The Overview of a web lesson too.
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.state().tab_visible(P_PROJECT) && h.state().tab_visible(2), "the Overview has AI too");
+        for area in [Area::Bottom, Area::Left, Area::Window, Area::Side] {
+            h.state_mut().set_area(P_PROJECT, area);
+            h.run_steps(4);
+            assert_eq!(h.state().area_of(P_PROJECT), area);
+            assert!(h.query_by_label("Scoring").is_some(), "its settings show {area:?}");
+        }
+        h.state_mut().web_open_section(0);
+        h.run_steps(4);
+        assert!(!h.state().tab_visible(P_PROJECT), "a section has no Project panel");
+    }
+
+    #[test]
+    fn gui_media_and_web_lessons_keep_their_own_panel_layouts() {
+        let mut a = App::default();
+        a.new_project();
+        let mut h = harness(a);
+        h.run_steps(3);
+        assert!(!h.state().dock_web);
+        // Move a panel in the media lesson.
+        h.state_mut().set_area(P_TIMELINE, Area::Window);
+        h.state_mut().set_area(0, Area::Bottom);
+        h.run_steps(3);
+        assert_eq!((h.state().area_of(P_TIMELINE), h.state().area_of(0)), (Area::Window, Area::Bottom));
+        // A web lesson has a layout of its own, which starts as the standard one.
+        h.state_mut().new_lesson_project(ProjectKind::WebLesson);
+        h.run_steps(3);
+        assert!(h.state().dock_web);
+        assert_eq!((h.state().area_of(P_TIMELINE), h.state().area_of(0)), (Area::Bottom, Area::Side), "the media lesson's moves did not follow");
+        h.state_mut().set_area(P_SLIDES, Area::Bottom);
+        h.state_mut().set_area(P_PROJECT, Area::Window);
+        h.run_steps(3);
+        // Back in a media lesson: its own arrangement, not the web lesson's.
+        h.state_mut().new_project();
+        h.run_steps(3);
+        assert!(!h.state().dock_web);
+        assert_eq!((h.state().area_of(P_TIMELINE), h.state().area_of(0), h.state().area_of(P_SLIDES), h.state().area_of(P_PROJECT)), (Area::Window, Area::Bottom, Area::Left, Area::Left));
+        h.state_mut().new_lesson_project(ProjectKind::WebLesson);
+        h.run_steps(3);
+        assert_eq!((h.state().area_of(P_SLIDES), h.state().area_of(P_PROJECT)), (Area::Bottom, Area::Window), "and the web lesson kept its own");
+    }
+
+    #[test]
+    fn a_path_is_stroked_open_unless_it_closes_and_a_two_point_line_is_kept() {
+        let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 100.0));
+        let open = [PathCmd::Move(0.0, 0.0), PathCmd::Line(0.5, 1.0), PathCmd::Line(1.0, 0.0)];
+        let closed = [PathCmd::Move(0.0, 0.0), PathCmd::Line(0.5, 1.0), PathCmd::Line(1.0, 0.0), PathCmd::Close];
+        assert_eq!(path_figures(&open, r).iter().map(|f| f.1).collect::<Vec<_>>(), [false], "no Close, so the outline stays open");
+        assert_eq!(path_figures(&closed, r).iter().map(|f| f.1).collect::<Vec<_>>(), [true]);
+        // Both fill the same way: an open figure is filled as if it were closed.
+        assert_eq!((path_polygons(&open, r).len(), path_polygons(&closed, r).len()), (1, 1));
+        // A straight line of two points is a figure to stroke, and has nothing to fill.
+        let line = [PathCmd::Move(0.0, 0.0), PathCmd::Line(1.0, 1.0)];
+        assert_eq!((path_figures(&line, r).len(), path_polygons(&line, r).len()), (1, 0));
+        // Several figures keep their own state.
+        let mixed = [PathCmd::Move(0.0, 0.0), PathCmd::Line(1.0, 0.0), PathCmd::Line(1.0, 1.0), PathCmd::Close, PathCmd::Move(0.2, 0.2), PathCmd::Line(0.8, 0.8)];
+        assert_eq!(path_figures(&mixed, r).iter().map(|f| f.1).collect::<Vec<_>>(), [true, false]);
+    }
+
+    #[test]
+    fn gui_an_svg_can_be_added_as_one_group_of_editable_shapes() {
+        let dir = std::env::temp_dir().join(format!("bb-svg-shapes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let logo = dir.join("logo.svg");
+        std::fs::write(&logo, r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs><rect x="10" y="10" width="80" height="80" fill="url(#g)"/><circle cx="150" cy="50" r="30" fill="#00aa00" stroke="#000000" stroke-width="4"/></svg>"##).unwrap();
+        let blurred = dir.join("blur.svg");
+        std::fs::write(&blurred, r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><defs><filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs><rect width="10" height="10" fill="#f00" filter="url(#f)"/></svg>"##).unwrap();
+        let mut a = app();
+        let objects = |a: &App| a.project.as_ref().unwrap().slides[0].layers[0].objects.len();
+        let before = objects(&a);
+        // A simple SVG asks first, and nothing is added until the answer.
+        assert!(a.offer_svg_shapes(&logo) && a.svg_choice.is_some());
+        assert_eq!(objects(&a), before);
+        let pending = a.svg_choice.take().unwrap();
+        let undo = a.undo.len();
+        a.insert_svg_shapes(&pending.conv, "logo.svg");
+        assert_eq!(objects(&a), before + 2, "one shape for each part");
+        assert_eq!(a.undo.len(), undo + 1, "one undo step");
+        let objs = &a.project.as_ref().unwrap().slides[0].layers[0].objects;
+        let (r, c) = (&objs[before], &objs[before + 1]);
+        assert!(matches!(r.kind, Kind::Path(_)) && r.gradient.is_some() && r.fill.is_none());
+        assert!(c.fill.is_some() && c.stroke.is_some());
+        assert!(r.group.is_some() && r.group == c.group, "the parts are one group");
+        assert_eq!(a.project.as_ref().unwrap().slides[0].layers[0].group_names.get(r.group.as_ref().unwrap()).map(|s| s.as_str()), Some("logo"));
+        assert!(r.alt == "logo" && !r.decorative && c.decorative, "the drawing is described once");
+        assert!(r.x >= 0.0 && r.x + r.w <= 1920.0 && (c.x + c.w) > r.x + r.w, "placed on the slide, in the SVG's order");
+        assert_eq!(a.view.multi.len(), 2);
+        // It draws.
+        let mut h = harness(a);
+        h.run_steps(3);
+        if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(d).join("8-svg-shapes.png")).unwrap(); }
+        // One that cannot be shapes says why and is left to be a picture.
+        let mut a = app();
+        assert!(!a.offer_svg_shapes(&blurred) && a.svg_choice.is_none());
+        assert!(a.status.contains("filters") && a.status.contains("picture"), "{}", a.status);
+        // The picture answer adds a picture.
+        let before = a.project.as_ref().unwrap().slides[0].layers[0].objects.len();
+        assert!(a.insert_picture_file(&logo));
+        assert!(matches!(a.project.as_ref().unwrap().slides[0].layers[0].objects.last().unwrap().kind, Kind::Image));
+        assert_eq!(a.project.as_ref().unwrap().slides[0].layers[0].objects.len(), before + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same SVG as editable shapes and as a picture, side by side (BRAINBEND_SHOT_DIR: svg-fidelity.png).
+    #[test]
+    fn shot_svg_shapes_against_the_picture() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let tmp = std::env::temp_dir().join(format!("bb-svg-fid-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let f = tmp.join("brand.svg");
+        std::fs::write(&f, r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" viewBox="0 0 300 200">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a18"/><stop offset="1" stop-color="#af002d"/></linearGradient></defs>
+  <rect x="10" y="10" width="130" height="90" rx="18" fill="url(#g)"/>
+  <path fill-rule="evenodd" fill="#1b6ac9" d="M200 20 a45 45 0 1 0 0.01 0 Z M200 40 a25 25 0 1 1 -0.01 0 Z"/>
+  <path d="M20 150 q40 -60 80 0 t80 0" fill="none" stroke="#2a9d5c" stroke-width="8" stroke-linecap="round"/>
+  <polygon points="230,120 290,150 230,180 245,150" fill="#f2c200" stroke="#333333" stroke-width="3"/>
+  <text x="20" y="195" font-family="Montserrat" font-size="30" font-weight="700" fill="#222222">Brand</text>
+</svg>"##).unwrap();
+        let mut a = app();
+        let conv = svg_shapes::convert(&std::fs::read(&f).unwrap()).expect("convertible");
+        let n = conv.shapes.len();
+        a.insert_svg_shapes(&conv, "brand.svg");
+        // Move the group to the left half, then add the picture at the right.
+        for o in a.project.as_mut().unwrap().slides[0].layers[0].objects.iter_mut().rev().take(n) { o.x -= 480.0; }
+        assert!(a.insert_picture_file(&f));
+        { let o = a.project.as_mut().unwrap().slides[0].layers[0].objects.last_mut().unwrap(); o.x = 1000.0; }
+        a.view.selected = None; a.view.multi.clear();
+        let mut h = harness(a);
+        h.run_steps(4);
+        h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("svg-fidelity.png")).unwrap();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_insert_bar_has_placeholders_only_in_the_layout_builder_and_no_two_entries_share_an_icon() {
+        let slide = ribbon::insert_labels(false);
+        let layouts = ribbon::insert_labels(true);
+        assert!(!slide.iter().any(|(l, _)| *l == "Placeholder"), "a slide has a text box, not a placeholder");
+        assert!(layouts.iter().any(|(l, _)| *l == "Placeholder"), "a layout has placeholders");
+        assert_eq!(layouts.len(), slide.len() + 1);
+        let icon = |list: &Vec<(&str, char)>, name: &str| list.iter().find(|(l, _)| *l == name).unwrap().1;
+        assert_ne!(icon(&slide, "Button"), icon(&slide, "Hotspot"), "a button and a hotspot look different");
+        for list in [&slide, &layouts] {
+            let mut seen: Vec<(char, &str)> = vec![];
+            for (label, ch) in list.iter() {
+                // (Input shares the check mark with the answers' own check; the insert entries must each be told apart at a glance.)
+                if let Some((_, other)) = seen.iter().find(|(c, _)| c == ch) { panic!("{label} and {other} share an icon"); }
+                seen.push((*ch, label));
+            }
+        }
+    }
+
+    #[test]
+    fn gui_shapes_and_callouts_start_as_black_outlines_that_can_be_clicked_inside_and_hold_centered_text_and_icons_are_artwork_without_text() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.view.selected = None;
+        a.insert_shape("star5");
+        a.insert_caption(2);
+        a.insert_icon(&icons::all()[10]);
+        let objs = a.project.as_ref().unwrap().slides[0].layers[0].objects.clone();
+        let n = objs.len();
+        let (star, bubble, icon) = (&objs[n - 3], &objs[n - 2], &objs[n - 1]);
+        for o in [star, bubble] {
+            assert!(o.fill.is_none(), "{}: nothing inside", o.name);
+            assert_eq!(o.stroke.map(|s| s.color), Some(Rgba(0, 0, 0, 255)), "{}: a black outline", o.name);
+            assert!(o.style.align == Align::Center && o.style.valign == VAlign::Middle, "{}: text is centered both ways", o.name);
+            assert!(matches!(o.kind, Kind::Path(_)), "{}: a vector shape", o.name);
+        }
+        assert_eq!(star.stroke.map(|s| s.width), Some(4.0));
+        // An icon is artwork: black lines as designed (its outline size is their thickness, and stays so at any size), nothing inside, and no text.
+        assert!(icon.fill.is_none() && icon.stroke.is_some_and(|s| s.color == Rgba(0, 0, 0, 255) && s.width > 2.0) && icon.icon.is_some() && icon.icon_src.is_some());
+        let mut b = app();
+        b.insert_icon(&icons::all()[10]);
+        assert!(!b.can_take_text(), "an icon takes no text");
+        b.insert_rect();
+        assert!(b.can_take_text(), "a shape does");
+        // Pressing inside an unfilled shape still picks it.
+        let mut a = app();
+        a.insert_rect();
+        a.view.selected = None;
+        a.show_insert_bar = true;
+        let mut h = harness(a);
+        h.run_steps(4);
+        let canvas = h.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("canvas-rect"))).expect("canvas");
+        h.event(egui::Event::PointerMoved(canvas.center()));
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: canvas.center(), button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: canvas.center(), button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.run_steps(2);
+        assert!(h.state().selected_object().is_some(), "the unfilled rectangle is picked from inside");
+        // The menu lists the headings, with the callouts and icons in it.
+        h.state_mut().view.selected = None;
+        h.get_by_label("Shapes").click();
+        h.run_steps(3);
+        for label in ["Rounded Rectangular Caption", "Right arrow", "5-point star"] { assert!(h.query_by_label(label).is_some(), "{label} is in the menu"); }
+        if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(d).join("9-shapes-menu.png")).unwrap(); }
+    }
+
+    #[test]
+    fn gui_command_search_finds_a_command_by_its_words_and_runs_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.view.selected = None;
+        // The matching: words anywhere in the name or the menu's, what can run now first.
+        let m = a.palette_matches("dark");
+        assert!(m.first().is_some_and(|e| e.label.starts_with("Dark Mode") && e.group == "View" && e.enabled), "{m:?}");
+        assert!(a.palette_matches("show timeline").iter().any(|e| e.label == "Hide Timeline" || e.label == "Show Timeline"));
+        assert!(a.palette_matches("layout wide").iter().any(|e| e.label == "Layout: Wide Screen"));
+        assert!(a.palette_matches("insert text").iter().any(|e| e.label == "Insert Text Box" && e.enabled));
+        assert!(a.palette_matches("1280").iter().any(|e| e.label.contains("1280")), "slide sizes are in it");
+        assert!(a.palette_matches("zzzz-nothing").is_empty());
+        // Undo cannot run with nothing to undo: it is listed after what can.
+        let u = a.palette_matches("undo");
+        assert!(u.iter().all(|e| !e.enabled) || u[0].enabled);
+        let all = a.palette_matches("");
+        let first_off = all.iter().position(|e| !e.enabled).unwrap_or(all.len());
+        assert!(all[first_off..].iter().all(|e| !e.enabled), "the ones that cannot run come last");
+        // The keys.
+        let mut h = harness(a);
+        h.run_steps(3);
+        assert!(h.state().palette.is_none());
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(3);
+        assert!(h.state().palette.is_some(), "Cmd+K opens the search");
+        assert!(h.query_by_label("Search commands").is_some());
+        h.event(egui::Event::Text("show insert".into()));
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("Show Insert Bar").is_some(), "typing narrows the list");
+        let was = h.state().show_insert_bar;
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(h.state().palette.is_none(), "running a command closes the search");
+        assert_ne!(h.state().show_insert_bar, was, "Enter ran the command");
+        // Escape closes it, and Cmd+K again opens then closes it.
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(2);
+        assert!(h.state().palette.is_some());
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().palette.is_none());
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+        h.run_steps(2);
+        assert!(h.state().palette.is_none());
+        // Down moves to the next one that can run, and Enter runs that one.
+        h.state_mut().palette = Some(palette::State::open());
+        h.run_steps(2);
+        h.event(egui::Event::Text("zoom".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+        assert_eq!(h.state().palette.as_ref().map(|p| p.selected), Some(1));
+        if let Some(d) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(d).join("10-command-search.png")).unwrap(); }
+    }
+
+    #[test]
+    fn gui_the_insert_bar_shows_only_the_objects_chosen_and_the_rest_stay_in_the_menu_and_search() {
+        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
+        let hidden = ["Hyperlink", "Slider", "Dial", "Video", "Audio"];
+        let count = |show: bool, left_off: &[&str]| {
+            let mut a = app();
+            a.show_insert_bar = show;
+            a.view.selected = None;
+            a.set_insert_hidden(left_off.iter().map(|s| s.to_string()).collect());
+            let mut h = harness(a);
+            h.run_steps(4);
+            use egui_kittest::kittest::Queryable;
+            names.iter().map(|n| h.query_all_by_label_contains(n).count()).collect::<Vec<_>>()
+        };
+        let (without, all, some) = (count(false, &[]), count(true, &[]), count(true, &hidden));
+        for (i, n) in names.iter().enumerate() {
+            assert_eq!(all[i], without[i] + 1, "{n} is on the bar when nothing is left off");
+            let on_bar = some[i] - without[i];
+            assert_eq!(on_bar, if hidden.contains(n) { 0 } else { 1 }, "{n}: {}", if hidden.contains(n) { "left off the bar" } else { "still on the bar" });
+        }
+        // What was left off is still in the menu's list and in command search.
+        let mut a = app();
+        a.set_insert_hidden(hidden.iter().map(|s| s.to_string()).collect());
+        assert!(a.palette_matches("insert slider").iter().any(|e| e.label == "Insert Slider" && e.enabled));
+        assert!(ribbon::insert_labels(false).iter().any(|(l, _)| *l == "Slider"));
+        // The same choice is made in Studio Settings, through the draft.
+        let mut d = a.settings_draft();
+        assert_eq!(d.hidden.len(), hidden.len());
+        d.hidden.retain(|h| h != "Slider");
+        a.apply_settings(d);
+        assert!(!a.insert_hidden.contains(&"Slider".to_string()) && a.insert_hidden.contains(&"Dial".to_string()));
+        // Leaving a whole group off leaves no stray divider or gap: the bar still draws.
+        let all_names: Vec<String> = names.iter().map(|s| s.to_string()).collect();
+        a.set_insert_hidden(all_names);
+        a.show_insert_bar = true;
+        let mut h = harness(a);
+        h.run_steps(4);
+        {
+            // A right-click on a button that opens a menu of its own (Shapes) still gets the menu of what the bar shows.
+            use egui_kittest::kittest::Queryable;
+            let mut b = app();
+            b.show_insert_bar = true;
+            b.view.selected = None;
+            let mut h = harness(b);
+            h.run_steps(4);
+            let at = h.get_by_label("Shapes").rect().center();
+            h.event(egui::Event::PointerMoved(at));
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
+            h.run_steps(3);
+            assert!(h.query_by_label("Show Everything").is_some(), "right-click on Shapes");
+        }
+    }
+
+    #[test]
+    fn gui_the_web_lessons_bar_shows_only_the_buttons_chosen_and_the_menu_has_no_heading() {
+        use egui_kittest::kittest::Queryable;
+        let build = |left_off: &[&str]| {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.web_open_section(0);
+            a.show_insert_bar = true;
+            a.set_lesson_hidden(left_off.iter().map(|s| s.to_string()).collect());
+            let mut h = harness(a);
+            h.run_steps(4);
+            h
+        };
+        let h = build(&[]);
+        for n in ["Quote", "Statement"] { assert!(h.query_by_label(n).is_some(), "{n} is on the bar"); }
+        let h = build(&["Quote"]);
+        assert!(h.query_by_label("Quote").is_none(), "Quote is left off");
+        assert!(h.query_by_label("Statement").is_some(), "Statement is still on the bar");
+        // Right-click a button for the menu: the groups and their buttons, no title of its own, and a way back.
+        let mut h = build(&["Quote"]);
+        let at = h.get_by_label("Statement").rect().center();
+        h.event(egui::Event::PointerMoved(at));
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
+        h.run_steps(3);
+        assert!(h.query_by_label("Show Everything").is_some(), "the menu has a way back");
+        assert!(h.query_by_label("Quote").is_some(), "and lists what is left off, to bring it back");
+        assert!(h.query_by_label("Show on the insert bar").is_none() && h.query_by_label("Show on the bar").is_none(), "and has no title above them");
+        // Studio Settings has the same choice, for each bar.
+        let mut a = App::default();
+        a.set_lesson_hidden(vec!["Quote".into()]);
+        let mut d = a.settings_draft();
+        assert_eq!(d.hidden_blocks, vec!["Quote".to_string()]);
+        d.hidden_blocks.clear();
+        d.hidden.push("Slider".into());
+        a.apply_settings(d);
+        assert!(a.lesson_hidden.is_empty() && a.insert_hidden == vec!["Slider".to_string()], "each bar keeps its own list");
+    }
+
+    #[test]
+    fn gui_a_block_is_moved_copied_and_deleted_from_the_preview_and_the_outline_not_the_bar() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.add_block(brainbend_doc::lesson::BlockKind::Quote { text: "A quotation worth remembering.".into(), by: "Someone".into() });
+        a.add_block(brainbend_doc::lesson::BlockKind::Statement { text: "The one thing to remember.".into() });
+        let mut h = harness(a);
+        h.run_steps(4);
+        let blocks = |h: &egui_kittest::Harness<'_, App>| h.state().lesson_ref().sections[0].blocks.iter().map(|b| b.kind.label()).collect::<Vec<_>>();
+        let start = blocks(&h);
+        let right_click = |h: &mut egui_kittest::Harness<'static, App>, at: egui::Pos2| {
+            h.event(egui::Event::PointerMoved(at));
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
+            h.run_steps(1);
+            h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
+            h.run_steps(3);
+        };
+        // The quotation, in the middle of the page.
+        let at = h.query_all_by_value("A quotation worth remembering.").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
+        right_click(&mut h, at);
+        assert_eq!(h.state().blk, Some(start.len() - 2), "the right-click chooses the block");
+        h.get_by_label("Duplicate").click();
+        h.run_steps(3);
+        assert_eq!(blocks(&h).len(), start.len() + 1, "Duplicate copies it");
+        let at = h.query_all_by_value("A quotation worth remembering.").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
+        right_click(&mut h, at);
+        h.get_by_label("Move Up").click();
+        h.run_steps(3);
+        assert_eq!(h.state().blk, Some(start.len() - 3), "Move up moves the chosen block one place");
+        let at = h.query_all_by_value("A quotation worth remembering.").map(|n| n.rect().center()).find(|c| c.x > 300.0 && c.x < 1150.0).expect("the quotation in the preview");
+        right_click(&mut h, at);
+        h.get_by_label_contains("Delete").click();
+        h.run_steps(3);
+        assert_eq!(blocks(&h).len(), start.len(), "Delete removes it");
+    }
+
+    #[test]
+    fn gui_the_words_of_a_web_lesson_are_edited_on_the_page_not_in_properties() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.add_block(brainbend_doc::lesson::BlockKind::Statement { text: "The one thing to remember.".into() });
+        let mut h = harness(a);
+        h.run_steps(4);
+        let field = h.query_all_by_value("The one thing to remember.").find(|n| n.rect().center().x < 1180.0).expect("the statement on the page");
+        field.click();
+        h.run_steps(2);
+        h.event(egui::Event::Text(" Twice.".into()));
+        h.run_steps(3);
+        let last = |h: &egui_kittest::Harness<'_, App>| match &h.state().lesson_ref().sections[0].blocks.last().unwrap().kind { brainbend_doc::lesson::BlockKind::Statement { text } => text.text.clone(), _ => String::new() };
+        assert!(last(&h).contains("Twice."), "typing on the page changes the lesson: {}", last(&h));
+        assert!(h.state().dirty);
+        // Properties has no box for the same words.
+        let boxes = h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).chain(h.query_all_by_role(egui::accesskit::Role::TextInput)).filter(|n| egui_kittest::kittest::NodeT::accesskit_node(n).value().as_deref().is_some_and(|v| v.contains("Twice."))).count();
+        assert_eq!(boxes, 1, "the words are in one box only");
+        h.state_mut().undo();
+        h.run_steps(2);
+        assert!(!last(&h).contains("Twice."), "undo takes it back");
+    }
+
+    #[test]
+    fn shot_web_cover_styles() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        for (n, st) in brainbend_doc::lesson::CoverStyle::ALL.into_iter().enumerate() {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.mcp_run_lesson("set_banner_picture", &serde_json::json!({ "placeholder": "A team in hard hats", "shape": "wide" })).unwrap();
+            a.mcp_run_lesson("set_lesson", &serde_json::json!({ "title": "Stay safe", "subtitle": "Safety basics", "description": "Habits that keep your team safe.", "cover_style": st.key() })).unwrap();
+            let mut h = harness(a);
+            h.run_steps(6);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("cover-{n}-{}.png", st.key()))).unwrap();
+        }
+    }
+
+    #[test]
+    fn gui_the_corner_style_is_in_project_settings_and_the_ai_can_set_it() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        assert_eq!(a.lesson_ref().corner_radius, 4, "a new lesson has the small corner of Studio's own screens");
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "corners": "square" })).unwrap();
+        assert_eq!(a.lesson_ref().corner_radius, 0);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "corners": "pill" })).unwrap();
+        assert_eq!(a.lesson_ref().corner_radius, 24);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "corner_radius": 10 })).unwrap();
+        assert_eq!(a.lesson_ref().corner_radius, 10);
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "corners": "pointy" })).is_err(), "an unknown corner style is refused");
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "corner_radius": 99 })).is_err(), "a radius past the limit is refused");
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Corners").is_some(), "the group is in Project Settings");
+    }
+
+    /// `lesson-corner-settings.png` in BRAINBEND_SHOT_DIR: the Corners group of a web lesson's Project Settings, open.
+    #[test]
+    fn shot_lesson_corner_settings() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.lesson_mut().corner_radius = 10;
+        let mut h = harness(a);
+        h.run_steps(4);
+        h.get_by_label("Corners").click();
+        h.run_steps(4);
+        h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("lesson-corner-settings.png")).unwrap();
+    }
+
+    #[test]
+    fn gui_an_ai_tool_can_ask_for_a_picture_of_a_slide_and_gets_it_when_the_window_is_captured() {
+        let mut a = app();
+        {
+            let p = a.project.as_mut().unwrap();
+            let mut title = Object::new("t", "Title", Kind::Text, 200.0, 200.0, 1200.0, 300.0);
+            title.text = "Stay safe".into();
+            p.slides[0].layers[0].objects.push(title);
+            p.slides.push(Slide::new("s2", "Second", 1920.0, 1080.0));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let call = brainbend_mcp::ToolCall::new("look_at_slide".into(), serde_json::json!({ "slide": 1 }), tx);
+        let images = call.images.clone();
+        let mut h = harness(a);
+        h.state_mut().file_view = false;
+        h.state_mut().mcp_look(call);
+        assert!(h.state().word_capture.is_some(), "the slide is being drawn for the picture");
+        assert!(rx.try_recv().is_err(), "the answer waits for the picture");
+        for _ in 0..40 {
+            h.step();
+            if h.state().word_capture.is_none() { break; }
+            if h.state().word_capture.as_ref().is_some_and(|c| c.waiting()) {
+                let image = word_export::plain_image([1500, 950], egui::Color32::from_rgb(200, 220, 240));
+                h.input_mut().events.push(egui::Event::Screenshot { viewport_id: egui::ViewportId::ROOT, user_data: egui::UserData::default(), image });
+            }
+        }
+        let text = rx.try_recv().expect("the call is answered").expect("with a picture, not an error");
+        assert!(text.starts_with("Slide 1 of 2"), "{text}");
+        let images = images.lock().unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].mime, "image/png");
+        assert!(image::load_from_memory(&images[0].bytes).is_ok(), "the picture is a real PNG");
+        assert!(h.state().word_capture.is_none(), "the window is given back");
+    }
+
+    /// Takes a real picture of a web lesson in headless Chrome, Edge or Brave (no window opens); saved to BRAINBEND_SHOT_DIR if set.
+    #[test]
+    #[ignore = "runs headless Chrome"]
+    fn an_ai_tool_can_ask_for_a_picture_of_a_web_lesson_section() {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let call = brainbend_mcp::ToolCall::new("look_at_section".into(), serde_json::json!({ "section": 1, "width": 1000 }), tx);
+        let images = call.images.clone();
+        a.mcp_look(call);
+        let text = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("answered").expect("with a picture");
+        assert!(text.contains("section 1 of 1"), "{text}");
+        let images = images.lock().unwrap();
+        let img = image::load_from_memory(&images[0].bytes).expect("a PNG");
+        assert_eq!(img.width(), 1000);
+        assert!(img.height() >= 600);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { std::fs::write(std::path::PathBuf::from(dir).join("look-at-section.png"), &images[0].bytes).unwrap(); }
+    }
+
+    #[test]
+    fn gui_asking_for_a_picture_of_the_wrong_kind_of_project_or_a_missing_slide_is_answered_with_why() {
+        let ask = |a: &mut App, name: &str, args: serde_json::Value| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            a.mcp_look(brainbend_mcp::ToolCall::new(name.into(), args, tx));
+            rx.try_recv().expect("answered at once").expect_err("an error")
+        };
+        let mut slides = app();
+        assert!(ask(&mut slides, "look_at_slide", serde_json::json!({ "slide": 9 })).contains("There is no slide 9"));
+        assert!(ask(&mut slides, "look_at_section", serde_json::json!({})).contains("look_at_slide"));
+        assert!(slides.word_capture.is_none(), "nothing was started");
+        let mut lesson = App::default();
+        lesson.new_lesson_project(ProjectKind::WebLesson);
+        assert!(ask(&mut lesson, "look_at_slide", serde_json::json!({ "slide": 1 })).contains("look_at_section"));
+        assert!(ask(&mut lesson, "look_at_section", serde_json::json!({ "section": 7 })).to_lowercase().contains("section"));
+        assert!(ask(&mut App::default(), "look_at_slide", serde_json::json!({ "slide": 1 })).contains("No project"));
+    }
+
+    #[test]
+    fn gui_the_navigation_options_are_in_project_settings_and_the_ai_can_set_them() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "nav_style": "compact", "search": true, "sequential": true, "mark_complete": true, "progress_style": "circle", "show_menu": true })).unwrap();
+        {
+            let n = &a.lesson_ref().nav;
+            assert_eq!((n.style, n.search, n.sequential, n.mark_complete, n.progress), (brainbend_doc::lesson::NavStyle::Compact, true, true, true, brainbend_doc::lesson::ProgressStyle::Circle));
+        }
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "nav_style": "sideways" })).is_err(), "an unknown style is refused");
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Navigation").is_some(), "the group is in Project Settings");
+    }
+
+    #[test]
+    fn gui_section_header_styles_are_set_in_project_settings_and_by_the_ai_and_a_section_can_have_a_picture() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        assert_eq!(a.lesson_ref().header_style, brainbend_doc::lesson::HeaderStyle::Band);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": "picture", "animate_blocks": true })).unwrap();
+        assert!(a.lesson_ref().animate_blocks);
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": "zigzag" })).is_err());
+        assert_eq!(a.lesson_ref().sections[0].header(a.lesson_ref()), brainbend_doc::lesson::HeaderStyle::Picture, "set_lesson sets every section");
+        a.mcp_run_lesson("add_section", &serde_json::json!({ "title": "Two" })).unwrap();
+        assert_eq!(a.lesson_ref().sections[1].header_style, Some(brainbend_doc::lesson::HeaderStyle::Picture), "a new section looks like the one before it");
+        a.mcp_run_lesson("update_section", &serde_json::json!({ "section": 2, "header_style": "minimal" })).unwrap();
+        assert_eq!(a.lesson_ref().sections[1].header_style, Some(brainbend_doc::lesson::HeaderStyle::Minimal));
+        assert_eq!(a.lesson_ref().sections[0].header_style, Some(brainbend_doc::lesson::HeaderStyle::Picture), "the first is not changed");
+        a.sec = 1;
+        a.add_section();
+        assert_eq!(a.lesson_ref().sections[2].header_style, Some(brainbend_doc::lesson::HeaderStyle::Minimal), "Add section in the editor copies the section it follows");
+        a.sec = 0;
+        a.mcp_run_lesson("set_section_picture", &serde_json::json!({ "section": 1, "placeholder": "A team in hard hats" })).unwrap();
+        let key = a.lesson_ref().sections[0].image.clone().expect("the section has a header picture");
+        assert!(a.project.as_ref().unwrap().referenced_assets().contains(key.as_str()), "the picture is kept when saving");
+        let mut fresh = App::default();
+        fresh.new_lesson_project(ProjectKind::WebLesson);
+        let mut hf = harness(fresh);
+        hf.run_steps(4);
+        assert!(hf.query_by_label("Animation").is_some(), "the group is in Project Settings");
+        assert!(hf.query_by_label("Header style").is_none(), "the header style is chosen on each header, not in Project Settings");
+        let mut h = harness(a);
+        h.run_steps(2);
+        h.state_mut().undo();
+        h.run_steps(2);
+        assert!(h.state().lesson_ref().sections[0].image.is_none(), "undo takes the picture back");
+    }
+
+    #[test]
+    fn shot_web_header_styles() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        for st in brainbend_doc::lesson::HeaderStyle::ALL {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.web_open_section(0);
+            a.mcp_run_lesson("set_section_picture", &serde_json::json!({ "section": 1, "placeholder": "A team in hard hats", "shape": "wide" })).unwrap();
+            a.mcp_run_lesson("set_lesson", &serde_json::json!({ "header_style": st.key() })).unwrap();
+            let mut h = harness(a);
+            h.run_steps(6);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("header-{}.png", st.key()))).unwrap();
+        }
+    }
+
+    #[test]
+    fn gui_brand_holds_the_fonts_and_the_logo_and_the_ai_can_set_them() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "heading_font": "Montserrat", "body_font": "Open Sans" })).unwrap();
+        let t = &a.project.as_ref().unwrap().theme;
+        assert_eq!((t.heading_font.as_str(), t.body_font.as_str()), ("Montserrat", "Open Sans"));
+        assert!(a.mcp_run_lesson("set_lesson", &serde_json::json!({ "heading_font": "Definitely Not A Font" })).is_err(), "a font that is not there is refused");
+        a.mcp_run_lesson("set_logo", &serde_json::json!({ "placeholder": "Company logo", "shape": "wide" })).unwrap();
+        let key = a.lesson_ref().logo.clone().expect("a logo");
+        assert!(a.project.as_ref().unwrap().referenced_assets().contains(key.as_str()), "the logo is kept when saving");
+        a.undo();
+        assert!(a.lesson_ref().logo.is_none(), "undo takes the logo back");
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("Brand").is_some());
+        assert!(h.query_by_label("Headings").is_some() && h.query_by_label("Body").is_some(), "the font choices are in Brand");
+    }
+
+    #[test]
+    fn shot_web_brand_fonts() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.mcp_run_lesson("set_lesson", &serde_json::json!({ "heading_font": "Oswald", "body_font": "Lora" })).unwrap();
+        let mut h = harness(a);
+        h.run_steps(12);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("brand-fonts.png")).unwrap();
+    }
+
+    #[test]
+    fn gui_the_cover_has_a_tab_of_its_own_and_the_overview_works_like_the_scene_view() {
+        use egui_kittest::kittest::Queryable;
+        use web_tabs::{TocPick, WebTab};
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.add_section();
+        let mut h = harness(a);
+        h.run_steps(6);
+        // The Overview has the Project Settings and AI, as the Scene View does: no Outline (it would show the same thing) and no Properties.
+        assert!(h.state().toc_showing() && !h.state().cover_showing());
+        assert!(!h.state().tab_visible(0) && !h.state().tab_visible(P_SLIDES) && h.state().tab_visible(2) && h.state().tab_visible(P_PROJECT));
+        assert!(h.query_by_label_contains("OVERVIEW").is_some());
+        // Opening the cover gives it a tab beside the Overview, with the Outline and its own Properties.
+        h.state_mut().web_show_cover();
+        h.run_steps(6);
+        assert!(h.state().cover_showing() && !h.state().toc_showing());
+        assert_eq!(h.state().web_tabs, vec![WebTab::Toc, WebTab::Cover]);
+        assert!(h.query_by_label("COVER").is_some(), "the strip names the cover");
+        assert!(h.state().tab_visible(0) && h.state().tab_visible(P_SLIDES), "the cover has the Outline and Properties");
+        h.state_mut().right_tab = 0;
+        h.run_steps(6);
+        assert!(h.query_by_label("Show a Title Banner").is_some() && h.query_by_label("Layout").is_some(), "its layout settings are there");
+        h.state_mut().lesson_mut().cover.get_or_insert_with(Default::default).style = brainbend_doc::lesson::CoverStyle::SplitLeft;
+        h.run_steps(3);
+        // Choosing a section gives that section the cover's tab.
+        h.state_mut().web_open_section(1);
+        h.run_steps(4);
+        assert!(!h.state().cover_showing() && !h.state().toc_showing());
+        assert_eq!(h.state().web_tabs.len(), 2, "the section took the cover's tab");
+        h.state_mut().web_show_cover();
+        h.run_steps(4);
+        assert!(h.state().cover_showing());
+        h.get_by_label_contains("OVERVIEW").click();
+        h.run_steps(4);
+        assert!(h.state().toc_showing() && h.state().toc_pick == TocPick::Nothing);
+    }
+
+    /// Every shared panel row at a narrow, a middle and a wide panel, in dark and in light (BRAINBEND_SHOT_DIR: panel-gallery-*.png).
+    #[test]
+    fn shot_panel_gallery() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        use brainbend_doc::Rgba;
+        struct Sample { on: bool, off: bool, n: u32, pct: f32, nav: usize, prog: usize, colors: Vec<(String, String, Rgba)>, font: String, pick: usize }
+        for (name, w) in [("tiny", 200.0f32), ("narrow", 230.0f32), ("middle", 330.0), ("wide", 620.0)] {
+            for dark in [true, false] {
+                let sample = Sample { on: true, off: false, n: 3, pct: 80.0, nav: 0, prog: 1, font: "Montserrat".into(), pick: 0,
+                    colors: ["Text", "Background", "Dark Accent", "Light Accent", "Accent 1", "Accent 2", "Accent 3", "Accent 4", "Accent 5", "Accent 6"].iter().enumerate()
+                        .map(|(i, n)| (n.to_string(), String::new(), brainbend_doc::Theme::default().color(i))).collect() };
+                let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(w, 900.0)).build_ui_state(|ui, st: &mut Sample| {
+                    egui::Frame::new().fill(if ui.visuals().dark_mode { egui::Color32::from_gray(32) } else { egui::Color32::from_gray(244) }).inner_margin(8).show(ui, |ui| {
+                        ui.set_min_height(880.0);
+                        { ui.strong("Rows");
+                            panel::row(ui, "Heading Font", "", |ui, cw| crate::font_store::font_menu(ui, "g-font", &mut st.font, cw));
+                            panel::row(ui, "Menu", "", |ui, cw| { egui::ComboBox::from_id_salt("g-combo").width(cw).selected_text("Sidebar").show_ui(ui, |_| {}); });
+                            panel::row(ui, "Page Title", "", |ui, cw| { let mut t = String::from("Welcome"); ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut t)); });
+                            panel::row(ui, "Align", "", |ui, cw| { ui.add_sized([cw, panel::ROW_H], egui::Button::new("A full-width button")); });
+                            panel::number(ui, "Pass Mark", "", &mut st.pct, 0.0..=100.0, " %");
+                            panel::number(ui, "Slides Viewed", "", &mut st.n, 1..=99, "");
+                            panel::toggle(ui, &mut st.on, "Show Menu", "");
+                            panel::toggle(ui, &mut st.off, "Search", "");
+                            panel::note(ui, "Off, learners move with the Next buttons only.");
+                            ui.add_space(panel::GAP);
+                            let _ = panel::button(ui, "Choose logo…", "");
+                        }
+                        { ui.add_space(8.0); ui.strong("Pairs");
+                            panel::pair(ui, ("Color", ""), ("Highlight", ""), |ui, cw, k| { ui.add_sized([cw, panel::ROW_H], egui::Button::new(if k == 0 { "Text" } else { "None" })); });
+                            panel::pair(ui, ("Letter Spacing", ""), ("Case", ""), |ui, cw, k| { ribbon::format_panel::fit_combo(ui, &format!("g-pair-{k}"), cw, if k == 0 { "Normal" } else { "Sentence case" }, |_| {}); });
+                            panel::pair(ui, ("Width", ""), ("Height", ""), |ui, cw, _| { let mut v = 1920.0f32; ui.add_sized([cw, panel::ROW_H], egui::DragValue::new(&mut v).suffix(" px")); });
+                            panel::pair(ui, ("Direction", ""), ("", ""), |ui, cw, _| { ribbon::format_panel::fit_combo(ui, "g-pair-dir", cw, "Left to Right", |_| {}); });
+                        }
+                        { ui.add_space(8.0); ui.strong("Pickers");
+                            let nav = [panel::Tile { label: "Sidebar", tip: "", art: &panel::art::nav_sidebar }, panel::Tile { label: "Compact", tip: "", art: &panel::art::nav_compact }, panel::Tile { label: "Overlay", tip: "", art: &panel::art::nav_overlay }];
+                            if let Some(i) = panel::picker(ui, &nav, st.nav) { st.nav = i; }
+                            ui.add_space(panel::GAP);
+                            let prog = [panel::Tile { label: "Bar", tip: "", art: &panel::art::progress_bar }, panel::Tile { label: "Circle", tip: "", art: &panel::art::progress_circle }, panel::Tile { label: "Status", tip: "", art: &panel::art::progress_status }];
+                            if let Some(i) = panel::picker(ui, &prog, st.prog) { st.prog = i; }
+                            let _ = st.pick;
+                        }
+                        { ui.add_space(8.0); ui.strong("Colors"); panel::swatches(ui, &mut st.colors); }
+                    });
+                }, sample);
+                install_fonts(&h.ctx);
+                install_theme(&h.ctx);
+                h.ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+                install_theme(&h.ctx);
+                h.run_steps(6);
+                h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("panel-gallery-{name}-{}.png", if dark { "dark" } else { "light" }))).unwrap();
+            }
+        }
+    }
+
+    /// The Project Settings panel of a web lesson with its groups open (BRAINBEND_SHOT_DIR: project-settings-web.png).
+    #[test]
+    fn shot_project_settings_web() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.one_section = false;
+        let mut h = harness(a);
+        h.run_steps(6);
+        for g in ["Scoring", "Completion", "Navigation"] {
+            h.get_by_label(g).click();
+            h.run_steps(6);
+        }
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("project-settings-web.png")).unwrap();
+    }
+
+    /// The Project Settings panel of a media lesson with its groups open (BRAINBEND_SHOT_DIR: project-settings-media.png).
+    #[test]
+    fn shot_project_settings_media() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.open_to_scene_view = true;
+        a.new_project();
+        a.one_section = false;
+        let mut h = harness(a);
+        h.run_steps(6);
+        for g in ["Scoring", "Completion", "Navigation"] {
+            h.get_by_label(g).click();
+            h.run_steps(6);
+        }
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("project-settings-media.png")).unwrap();
+    }
+
+    #[test]
+    fn every_panel_of_collapsible_groups_has_expand_all_and_collapse_all() {
+        use egui_kittest::kittest::Queryable;
+        // A web lesson: Project Settings on the Overview, and Properties for the cover, a section and a block.
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let mut h = harness(a);
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand All").next().is_some() && h.query_all_by_label("Collapse All").next().is_some(), "Project Settings of a web lesson");
+        h.state_mut().web_show_cover();
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand All").next().is_some(), "the cover's Properties");
+        h.state_mut().web_open_section(0);
+        h.state_mut().blk = None;
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand All").next().is_some(), "a section's Properties");
+        h.state_mut().blk = Some(0);
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand All").next().is_some(), "a block's Properties");
+        // A media lesson's Project Settings.
+        let mut m = App::default();
+        m.open_to_scene_view = true;
+        m.new_project();
+        let mut h = harness(m);
+        h.run_steps(6);
+        assert!(h.query_all_by_label("Expand All").next().is_some(), "Project Settings of a media lesson");
+    }
+
+    /// A web lesson's section, cover and image-block Properties (BRAINBEND_SHOT_DIR: props-web-section.png, props-web-cover.png, props-web-image.png).
+    #[test]
+    fn shot_web_properties_panels() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        use egui_kittest::kittest::Queryable;
+        let shot = |name: &str, prep: &dyn Fn(&mut App), open: &[&str]| {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.one_section = false;
+            prep(&mut a);
+            let mut h = harness(a);
+            h.run_steps(8);
+            for g in open { h.get_by_label(g).click(); h.run_steps(6); }
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        };
+        shot("props-web-section.png", &|a| { a.web_open_section(0); a.blk = None; }, &["Picture", "Layout"]);
+        shot("props-web-cover.png", &|a| { a.web_show_cover(); }, &["Layout"]);
+        shot("props-web-image.png", &|a| {
+            a.web_open_section(0);
+            let kind = brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).find(|k| matches!(k, brainbend_doc::lesson::BlockKind::Image { .. })).unwrap();
+            a.add_block(kind);
+        }, &["Appearance", "Accessibility"]);
+        shot("props-web-heading.png", &|a| { a.web_open_section(0); a.blk = Some(0); }, &[]);
+        let add_kind = |a: &mut App, f: &dyn Fn(&brainbend_doc::lesson::BlockKind) -> bool| {
+            a.web_open_section(0);
+            let kind = brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).find(|k| f(k)).unwrap();
+            a.add_block(kind);
+        };
+        shot("props-web-imagetext.png", &|a| add_kind(a, &|k| matches!(k, brainbend_doc::lesson::BlockKind::ImageText { .. })), &["Layout", "Accessibility"]);
+        shot("props-web-items.png", &|a| add_kind(a, &|k| matches!(k, brainbend_doc::lesson::BlockKind::Items { .. })), &["Layout"]);
+    }
+
+    #[test]
+    fn gui_a_shape_can_be_filled_with_a_gradient_and_back_to_a_solid() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.one_section = false;
+        a.insert_rect();
+        let mut h = harness(a);
+        h.run_steps(6);
+        let get = |h: &egui_kittest::Harness<'static, App>| h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].clone();
+        assert!(get(&h).gradient.is_none());
+        h.get_by_label("Gradient").click();
+        h.run_steps(4);
+        let o = get(&h);
+        let g = o.gradient.expect("a gradient fill");
+        assert!(g.stops.len() >= 2 && o.fill == Some(g.stops[0].1), "two colors, and the flat fill holds the first");
+        h.query_all_by_label("Solid").next().expect("the Fill Type choice").click();
+        h.run_steps(4);
+        assert!(get(&h).gradient.is_none() && get(&h).fill.is_some(), "back to a solid keeps the first color");
+    }
+
+    /// The slide's transition tiles in a tall window, with an effect chosen (BRAINBEND_SHOT_DIR: props-media-transition-tall.png).
+    #[test]
+    fn shot_transition_tiles_tall() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = app();
+        a.view.selected = None;
+        {
+            let sl = &mut a.project.as_mut().unwrap().slides[0];
+            sl.fade_ms = 600;
+            sl.transition = brainbend_doc::Transition::of(brainbend_doc::TransitionKind::Push);
+        }
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1300.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 1u8)), vec!["transition".to_string()]));
+        h.run_steps(8);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("props-media-transition-tall.png")).unwrap();
+    }
+
+    /// The shape's gradient controls in a tall window, so all of them show (BRAINBEND_SHOT_DIR: props-media-shape-gradient-tall.png).
+    #[test]
+    fn shot_shape_gradient_tall() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = app();
+        a.one_section = false;
+        a.insert_rect();
+        let o = &mut a.project.as_mut().unwrap().slides[0].layers[0].objects[0];
+        if std::env::var_os("SHAPE_SOLID").is_none() { o.gradient = Some(brainbend_doc::Gradient { angle: 180.0, stops: vec![(0.0, Rgba(79, 129, 189, 255)), (1.0, Rgba(40, 70, 110, 255))] }); }
+        o.fill = Some(Rgba(79, 129, 189, 255));
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1500.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
+        h.run_steps(8);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("props-media-shape-gradient-tall.png")).unwrap();
+    }
+
+    /// The media lesson's Properties panel for a slide, a shape and a picture (BRAINBEND_SHOT_DIR: props-media-*.png).
+    #[test]
+    fn shot_media_properties_panels() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let shot = |name: &str, prep: &dyn Fn(&mut App), open: &[&str]| {
+            let mut a = app();
+            a.one_section = false;
+            prep(&mut a);
+            let mut h = harness(a);
+            h.run_steps(8);
+            for g in open { if let Some(n) = h.query_all_by_label(g).last() { n.click(); h.run_steps(6); } }
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        };
+        shot("props-media-slide.png", &|a| { a.view.selected = None; }, &["Background", "Timeline", "Transition", "Navigation"]);
+        shot("props-media-shape.png", &|a| { a.insert_rect(); }, &["Fill and Line", "Size and Position", "Accessibility"]);
+        shot("props-media-slide-gradient.png", &|a| { a.view.selected = None; let t = a.project.as_ref().unwrap().theme.clone(); a.project.as_mut().unwrap().slides[0].background = Some(Background::gradient(135.0, t.color(4), t.color(5))); }, &["Background"]);
+        shot("props-media-shape-gradient.png", &|a| { a.insert_rect(); let o = &mut a.project.as_mut().unwrap().slides[0].layers[0].objects[0]; o.gradient = Some(brainbend_doc::Gradient { angle: 180.0, stops: vec![(0.0, Rgba(79, 129, 189, 255)), (1.0, Rgba(40, 70, 110, 255))] }); o.fill = Some(Rgba(79, 129, 189, 255)); }, &[]);
+        shot("props-media-shape-line.png", &|a| { a.insert_rect(); }, &[]);
+        shot("props-media-text.png", &|a| { a.insert_text(); }, &["Text Formatting"]);
+        shot("props-media-text-paragraph.png", &|a| { a.insert_text(); }, &["Paragraph"]);
+        shot("props-media-text-animation.png", &|a| { a.insert_text(); }, &["Animation"]);
+    }
+
+    /// The other panels of a media lesson: Triggers, States, Slide Notes, Focus Order and the Timeline (BRAINBEND_SHOT_DIR: panels-media-*.png).
+    #[test]
+    fn shot_media_other_panels() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let shot = |name: &str, g: usize| {
+            let mut a = app();
+            a.insert_button();
+            a.insert_rect();
+            a.view.selected = Some((0, 0));
+            let id = a.project.as_ref().unwrap().slides[0].layers[0].objects[0].id.clone();
+            a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(id.clone()), event: Event::Click, action: Action::NextSlide, conditions: vec![] });
+            a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t2".into(), owner: Owner::Object(id.clone()), event: Event::KeyPress("Enter".into()), action: Action::SetObjectState { object: id, state: "Selected".into() }, conditions: vec![] });
+            a.show_panel_tab(g);
+            let mut h = harness(a);
+            h.run_steps(8);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        };
+        shot("panels-media-triggers.png", 1);
+        shot("panels-media-states.png", P_STATES);
+        shot("panels-media-notes.png", P_NOTES);
+        shot("panels-media-timeline.png", P_TIMELINE);
+        shot("panels-media-layers.png", dock::LAYERS);
+    }
+
+    /// The color menu is as wide as its picker, with a long palette in it (BRAINBEND_SHOT_DIR: color-menu.png when set).
+    #[test]
+    fn the_color_menu_is_as_wide_as_its_picker_whatever_the_palette() {
+        use brainbend_doc::Rgba;
+        let palette: Vec<Rgba> = (0..10u8).map(|i| Rgba(i * 25, 255 - i * 20, 90 + i * 8, 255)).collect();
+        let width = std::cell::Cell::new(0.0f32);
+        let mut cur: Option<Rgba> = Some(Rgba(247, 238, 214, 255));
+        let frames = std::cell::Cell::new(0);
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 560.0)).build_ui(|ui| {
+            // (the first frame is before the icon font is installed)
+            frames.set(frames.get() + 1);
+            if frames.get() <= 3 { return; }
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("palette-colors"), palette.clone()));
+            let r = egui::Frame::popup(ui.style()).show(ui, |ui| { ribbon::color_popup(ui, &mut cur, Some("No Color")); });
+            width.set(r.response.rect.width());
+        });
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(6);
+        assert!(width.get() <= 232.0 + 24.0, "the menu was {} wide", width.get());
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("color-menu.png")).unwrap(); }
+    }
+
+    /// A branching scene in each mode of the Slide List (BRAINBEND_SHOT_DIR: lists-branch-*.png).
+    #[test]
+    fn shot_branching_slide_list() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        for (shape, flow) in [("flow", true), ("outline", false)] {
+            for (name, mode) in [("large", list_view::ListMode::Large), ("icon", list_view::ListMode::Icon), ("text", list_view::ListMode::Text)] {
+                let mut a = app();
+                for _ in 0..4 { a.add_slide(SlideKind::Normal); }
+                for (k, n) in ["01 • Echoes of Tomorrow", "09 • The kingdoms above the clouds", "11 • Power without an anchor", "19 • Before the final tomorrow", "20 • An unexpected ally"].iter().enumerate() { a.project.as_mut().unwrap().slide_mut(k).name = n.to_string(); }
+                let id = |a: &App, i: usize| a.project.as_ref().unwrap().slide(i).id.clone();
+                let mk = |n: &str, to: String| brainbend_doc::Trigger { id: n.into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::JumpToSlide(to) };
+                let (s1, s2, s3, s4) = (id(&a, 1), id(&a, 2), id(&a, 3), id(&a, 4));
+                a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j1", s1));
+                a.project.as_mut().unwrap().slide_mut(0).triggers.push(mk("j2", s2));
+                a.project.as_mut().unwrap().slide_mut(1).triggers.push(mk("j3", s3.clone()));
+                a.project.as_mut().unwrap().slide_mut(2).triggers.push(mk("j4", s3));
+                a.project.as_mut().unwrap().slide_mut(3).triggers.push(mk("j5", s4));
+                a.slides_list = mode;
+                a.slides_flow = flow;
+                let mut h = harness(a);
+                h.run_steps(8);
+                h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("lists-branch-{shape}-{name}.png"))).unwrap();
+            }
+        }
+    }
+
+    /// Project Check and Focus Order docked in the side panel, and a trigger with conditions (BRAINBEND_SHOT_DIR: left-*.png).
+    #[test]
+    fn shot_leftovers_docked_tools_and_trigger_conditions() {
+        use egui_kittest::kittest::Queryable;
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.view.slide = 0;
+        a.insert_rect();
+        a.insert_ellipse();
+        let (rect, other) = { let ob = &a.project.as_ref().unwrap().slides[0].layers[0].objects; (ob[0].id.clone(), ob[1].id.clone()) };
+        {
+            let p = a.project.as_mut().unwrap();
+            p.variables.push(brainbend_doc::Variable { id: "score".into(), name: "score".into(), initial: brainbend_doc::Value::Num(0.0), built_in: false });
+            p.variables.push(brainbend_doc::Variable { id: "passed".into(), name: "passed".into(), initial: brainbend_doc::Value::Bool(false), built_in: false });
+            let conds = vec![
+                brainbend_doc::Condition { variable: "score".into(), cmp: brainbend_doc::Cmp::Ge, value: brainbend_doc::Value::Num(80.0), or_with_previous: false },
+                brainbend_doc::Condition { variable: "passed".into(), cmp: brainbend_doc::Cmp::Eq, value: brainbend_doc::Value::Bool(true), or_with_previous: true },
+            ];
+            p.slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(rect.clone()), event: Event::Click, action: Action::ShowObject(other.clone()), conditions: conds });
+        }
+        a.view.selected = Some((0, 0));
+        a.right_tab = 1;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1100.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
+        h.run_steps(5);
+        h.render().expect("renderer").save(dir.join("left-trigger-conditions.png")).unwrap();
+        // The Animation rows with an entrance, an exit and an emphasis set.
+        {
+            let o = &mut h.state_mut().project.as_mut().unwrap().slides[0].layers[0].objects[0];
+            o.entrance = Some(brainbend_doc::Entrance { kind: brainbend_doc::EffectKind::Fade, delay_ms: 0, duration_ms: 500 });
+            o.exit = Some(brainbend_doc::Entrance { kind: brainbend_doc::EffectKind::Fade, delay_ms: 0, duration_ms: 500 });
+            o.click_steps.entrance = 1;
+        }
+        h.state_mut().right_tab = 0;
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 0u8)), vec!["animation".to_string()]));
+        h.run_steps(6);
+        h.render().expect("renderer").save(dir.join("left-animation-rows.png")).unwrap();
+        // Project Check, docked, with a misspelled word as well as the error.
+        h.state_mut().insert_text();
+        { let p = h.state_mut().project.as_mut().unwrap(); if let Some(o) = p.slides[0].layers[0].objects.last_mut() { o.text = "Safty first, always.".into(); } }
+        h.state_mut().check_results = h.state().project.as_ref().map(|p| p.check());
+        h.run_steps(4);
+        h.get_by_label("Dock").click();
+        h.run_steps(5);
+        h.render().expect("renderer").save(dir.join("left-check-docked.png")).unwrap();
+        // Focus Order, docked.
+        h.state_mut().view.selected = None;
+        h.state_mut().focus_open = true;
+        h.run_steps(4);
+        h.get_by_label("Dock").click();
+        h.run_steps(5);
+        h.render().expect("renderer").save(dir.join("left-focus-docked.png")).unwrap();
+    }
+
+    /// The trigger cards of every kind of action, in the Triggers tab at its usual width (BRAINBEND_SHOT_DIR: triggers-actions-*.png).
+    #[test]
+    fn shot_trigger_cards_for_each_action() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let groups: Vec<(&str, Vec<fn(&str, &str, &str) -> Action>)> = vec![
+            ("a", vec![|_, _, _| Action::SetVariable { variable: "score".into(), value: brainbend_doc::Value::Num(10.0) }, |_, _, _| Action::AdjustVariable { variable: "score".into(), op: AdjustOp::Add, value: brainbend_doc::Value::Num(5.0) }, |o, _, _| Action::SetObjectState { object: o.into(), state: "Hover".into() }, |_, _, _| Action::ShowLayer("none".into()), |_, _, _| Action::HideLayer("none".into())]),
+            ("b", vec![|_, _, _| Action::RunJavaScript("alert(1)".into()), |_, s, _| Action::JumpToSlide(s.into()), |_, _, _| Action::SeekTimeline { target: String::new(), ms: 2500 }, |_, _, _| Action::OpenUrl("https://example.com".into()), |o, _, _| Action::PlayAnimation(o.into())]),
+            ("c", vec![|o, _, _| Action::PlayMedia(o.into()), |o, _, _| Action::PauseMedia(o.into()), |o, _, _| Action::StopMedia(o.into()), |o, _, _| Action::ShowObject(o.into()), |o, _, _| Action::HideObject(o.into()), |_, _, _| Action::NextSlide, |_, _, _| Action::PreviousSlide, |_, _, _| Action::CompleteCourse, |_, _, _| Action::ExitCourse, |_, _, _| Action::RestartCourse, |_, _, _| Action::Unsupported("Imported action".into())]),
+        ];
+        for (name, makers) in groups {
+            let mut a = app();
+            a.add_slide(SlideKind::Normal);
+            a.view.slide = 0;
+            a.insert_rect();
+            a.insert_ellipse();
+            let (rect, other) = { let ob = &a.project.as_ref().unwrap().slides[0].layers[0].objects; (ob[0].id.clone(), ob[1].id.clone()) };
+            let second = a.project.as_ref().unwrap().slides[1].id.clone();
+            a.project.as_mut().unwrap().variables.push(brainbend_doc::Variable { id: "score".into(), name: "score".into(), initial: brainbend_doc::Value::Num(0.0), built_in: false });
+            let slide = &mut a.project.as_mut().unwrap().slides[0];
+            for (k, mk) in makers.iter().enumerate() {
+                slide.triggers.push(Trigger { id: format!("t{k}"), owner: Owner::Object(rect.clone()), event: Event::Click, action: mk(&other, &second, ""), conditions: vec![] });
+            }
+            a.view.selected = Some((0, 0));
+            a.right_tab = 1;
+            // Tall, so every card of the group shows.
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 2300.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+            install_fonts(&h.ctx);
+            install_theme(&h.ctx);
+            h.run_steps(2);
+            *h.state_mut() = a;
+            h.run_steps(5);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("triggers-actions-{name}.png"))).unwrap();
+        }
+    }
+
+    /// The list panels of both lesson types in each of their modes (BRAINBEND_SHOT_DIR: lists-*.png).
+    #[test]
+    fn shot_list_panels() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let save = |h: &mut egui_kittest::Harness<'_, App>, name: &str| { h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap(); };
+        // A media lesson: three slides, the Slide List in each mode, and the Scene View.
+        for (name, mode) in [("large", list_view::ListMode::Large), ("icon", list_view::ListMode::Icon), ("text", list_view::ListMode::Text)] {
+            let mut a = app();
+            a.add_slide(SlideKind::Normal);
+            a.add_slide(SlideKind::Normal);
+            a.view.slide = 1;
+            a.slides_list = mode;
+            let mut h = harness(a);
+            h.run_steps(8);
+            save(&mut h, &format!("lists-media-slides-{name}.png"));
+        }
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.add_scene();
+        a.open_to_scene_view = true;
+        a.scene_view = true;
+        let mut h = harness(a);
+        h.run_steps(8);
+        save(&mut h, "lists-media-scene-view.png");
+        // A web lesson: the Outline in each mode.
+        for (name, mode) in [("large", list_view::ListMode::Large), ("icon", list_view::ListMode::Icon), ("text", list_view::ListMode::Text)] {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.web_open_section(0);
+            a.blk = Some(0);
+            a.outline_list = mode;
+            let mut h = harness(a);
+            h.run_steps(8);
+            save(&mut h, &format!("lists-web-outline-{name}.png"));
+        }
+    }
+
+    /// The File view's pages and the tool windows (BRAINBEND_SHOT_DIR: dialogs-*.png).
+    #[test]
+    fn shot_dialogs_and_pages() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let shot = |name: &str, prep: &dyn Fn(&mut App)| {
+            let mut a = app();
+            prep(&mut a);
+            let mut h = harness(a);
+            h.run_steps(8);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        };
+        shot("dialogs-player-settings.png", &|a| a.open_file_page(backstage::FilePage::Player));
+        shot("dialogs-publish.png", &|a| a.open_file_page(backstage::FilePage::Publish));
+        shot("dialogs-studio-settings.png", &|a| a.open_file_page(backstage::FilePage::Settings));
+        shot("dialogs-project-info.png", &|a| a.open_file_page(backstage::FilePage::Info));
+        shot("dialogs-help.png", &|a| a.open_file_page(backstage::FilePage::Help));
+        shot("dialogs-variables.png", &|a| { a.variables_open = true; });
+        shot("dialogs-find.png", &|a| { a.run_cmd(commands::Cmd::Find); });
+        shot("dialogs-brand-colors.png", &|a| { a.theme_colors_open = true; });
+        shot("dialogs-brand-colors-set.png", &|a| { a.project.as_mut().unwrap().palette = vec![brainbend_doc::Rgba(0, 83, 158, 255), brainbend_doc::Rgba(240, 120, 30, 255), brainbend_doc::Rgba(40, 150, 90, 200)]; a.theme_colors_open = true; });
+    }
+
+    /// The panel style guide (docs/panel-style.md) in one test: an on or off choice is a switch, and a choice of one is buttons or a drop-down,
+    /// so the app's code has no check box (except the tick that marks a row, which has no words) and no radio button.
+    #[test]
+    fn the_app_uses_switches_and_not_check_boxes_or_radio_buttons() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).collect();
+        files.extend(std::fs::read_dir(dir.join("ribbon")).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")));
+        assert!(files.len() > 20, "the test reads the app's source files");
+        // The needles are built in pieces so that this test does not find itself.
+        let needles = [["ui.", "checkbox("].concat(), ["ui.", "radio_value("].concat(), ["ui.", "radio("].concat()];
+        let mut found: Vec<String> = vec![];
+        for f in files {
+            let src = std::fs::read_to_string(&f).unwrap();
+            // Only the app's own code, not its tests.
+            let code = src.split("#[cfg(test)]").next().unwrap_or("");
+            for (ln, line) in code.lines().enumerate() {
+                for n in &needles {
+                    if line.contains(n.as_str()) {
+                        // A tick that marks one row of a list has no label: `, "")`.
+                        if n.starts_with("ui.checkbox") && line.contains(", \"\")") { continue; }
+                        found.push(format!("{}:{}: {}", f.file_name().unwrap().to_string_lossy(), ln + 1, line.trim()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "use panel::toggle for on or off and panel::choice or a drop-down for one of several:\n{}", found.join("\n"));
+    }
+
+    #[test]
+    fn shot_web_toc_cards() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.add_section();
+        a.add_section();
+        a.add_section();
+        a.lesson_mut().sections[0].summary = "What this lesson covers and why it matters.".into();
+        a.sec = 1;
+        for k in brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).take(10) { a.add_block(k); }
+        a.sec = 0; a.blk = None;
+        let mut h = harness(a);
+        h.run_steps(8);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("toc-cards.png")).unwrap();
+    }
+
+    #[test]
+    fn shot_web_cover_properties() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.add_section();
+        a.web_show_cover();
+        let mut h = harness(a);
+        h.run_steps(8);
+        h.state_mut().right_tab = 0;
+        h.run_steps(6);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("cover-props.png")).unwrap();
+        h.state_mut().right_tab = P_SLIDES;
+        h.run_steps(6);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("cover-outline.png")).unwrap();
+    }
+
+    #[test]
+    fn shot_list_modes() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mk = |a: App| {
+            let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1280.0, 830.0)).with_pixels_per_point(1.0).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+            install_fonts(&h.ctx); install_theme(&h.ctx); h.run_steps(2);
+            *h.state_mut() = a;
+            h
+        };
+        for m in list_view::ListMode::ALL {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            for k in brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).take(5) { a.add_block(k); }
+            a.add_section();
+            a.outline_list = m;
+            let mut h = mk(a);
+            h.run_steps(6);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("outline-{}.png", m.label().to_lowercase()))).unwrap();
+            let mut a = app();
+            a.add_slide(SlideKind::Normal);
+            a.add_slide(SlideKind::Normal);
+            a.slides_list = m;
+            let mut h = mk(a);
+            h.run_steps(6);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("slides-{}.png", m.label().to_lowercase()))).unwrap();
+        }
+    }
+
+    /// What a new Web Lesson looks like in the editor, with a few of every kind of block added, next to the media lesson's editor.
+    #[test]
+    fn shot_web_lesson_editor() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        for (name, light) in [("web-lesson-dark.png", false), ("web-lesson-light.png", true)] {
+            let mut a = App::default();
+            a.new_lesson_project(ProjectKind::WebLesson);
+            a.web_open_section(0);
+            a.show_menu_bar = true;
+            a.show_insert_bar = true;
+            for k in brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).take(13) { a.add_block(k); }
+            a.blk = Some(1);
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(1280.0, 830.0))
+                .with_pixels_per_point(1.5)
+                .build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+            install_fonts(&h.ctx);
+            install_theme(&h.ctx);
+            h.run_steps(2);
+            *h.state_mut() = a;
+            h.ctx.set_theme(if light { egui::ThemePreference::Light } else { egui::ThemePreference::Dark });
+            h.run_steps(8);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(name)).unwrap();
+        }
+    }
+
+    #[test]
+    fn gui_web_lesson_panels_dock_to_any_side_and_pop_out() {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.add_block(brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).next().unwrap());
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1280.0, 830.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
+        h.run_steps(4);
+        assert_eq!(h.state().area_of(P_SLIDES), Area::Left, "the Outline starts at the left");
+        assert_eq!(h.state().area_of(0), Area::Side, "Properties starts at the right");
+        assert!(h.state().tab_visible(P_SLIDES) && h.state().tab_visible(0));
+        assert!(!h.state().tab_visible(P_TIMELINE) && !h.state().tab_visible(dock::LAYERS), "the media panels stay out of a web lesson");
+        assert_eq!(h.state().tab_labels(&[P_SLIDES], 0)[0].1, "Outline");
+        assert!(h.state().tab_visible(2), "AI is there too");
+        assert_eq!(h.state().area_of(2), Area::Side, "AI starts beside Properties at the right");
+        for area in [Area::Bottom, Area::Top, Area::Side, Area::Window, Area::Left] {
+            h.state_mut().set_area(P_SLIDES, area);
+            h.run_steps(4);
+            assert_eq!(h.state().area_of(P_SLIDES), area);
+        }
+        // Dropping a popped-out tab on the left or top strip of the preview docks it there.
+        h.state_mut().set_area(P_SLIDES, Area::Window);
+        h.run_steps(4);
+        let canvas = h.ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("canvas-rect"))).expect("the preview is the working area");
+        for (edge, at) in [(dock::Edge::Left, canvas.left_center() + egui::vec2(8.0, 0.0)), (dock::Edge::Top, canvas.center_top() + egui::vec2(0.0, 8.0))] {
+            let (spot, _) = spot_at(&h.ctx, at).expect("a strip");
+            assert_eq!(spot, dock::Spot::EdgeEnd(edge));
+            h.state_mut().place_tab(P_SLIDES, spot);
+            h.run_steps(4);
+            assert_eq!(h.state().area_of(P_SLIDES), Area::of(Some(edge)));
+        }
+        h.state_mut().set_area(0, Area::Bottom);
+        h.run_steps(4);
+        assert_eq!(h.state().area_of(0), Area::Bottom);
+        h.state_mut().set_area(0, Area::Window);
+        h.run_steps(4);
+        assert!(h.state().tabs_in(Area::Window).contains(&0));
+        h.state_mut().apply_preset(dock::Preset::Standard);
+        h.run_steps(2);
+    }
+
+    #[test]
+    fn gui_the_web_lesson_insert_bar_adds_and_arranges_blocks() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.show_insert_bar = true;
+        // With the panels off the bar has the whole window, so every button shows.
+        a.panels.slides = false;
+        a.panels.properties = false;
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.query_by_label("More").is_none(), "everything fits");
+        let count = |h: &egui_kittest::Harness<'_, App>| h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks.len();
+        let start = count(&h);
+        assert!(h.query_by_label("Quote").is_some() && h.query_by_label("Spacer").is_some(), "the bar has the kinds of block");
+        for gone in ["+ Section", "Find", "Spelling", "Check", "Lesson settings", "Move Up", "Move Down", "Duplicate", "Delete"] { assert!(h.query_by_label(gone).is_none(), "{gone} is not something to add, so it is not on the bar"); }
+        h.get_by_label("Quote").click();
+        h.run_steps(3);
+        assert_eq!(count(&h), start + 1, "a block kind's button adds it");
+        assert_eq!(h.state().blk, Some(start), "and chooses it");
+        // Turned off in Studio Settings, the bar is gone.
+        h.state_mut().show_insert_bar = false;
+        h.run_steps(3);
+        assert!(h.query_by_label("Quote").is_none());
+    }
+
+    #[test]
+    fn gui_an_insert_bar_that_is_too_narrow_keeps_one_row_and_puts_the_rest_in_a_menu() {
+        use egui_kittest::kittest::Queryable;
+        // A web lesson in a narrow window.
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.show_insert_bar = true;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(700.0, 800.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
+        h.run_steps(4);
+        assert!(h.query_by_label("More").is_some(), "what does not fit goes in a menu");
+        assert!(h.query_by_label("Spacer").is_none(), "the last button is in the menu, not the row");
+        h.get_by_label("More").click();
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("Spacer").is_some(), "the menu holds it");
+        // A media lesson's bar too, in a narrow window.
+        let mut a = app();
+        a.show_insert_bar = true;
+        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(700.0, 800.0)).build_ui_state(|ui, app: &mut App| app.show(ui), App::default());
+        install_fonts(&h.ctx);
+        install_theme(&h.ctx);
+        h.run_steps(2);
+        *h.state_mut() = a;
+        h.run_steps(4);
+        assert!(h.query_by_label("More").is_some());
+        assert!(h.query_by_label("Text Box").is_some(), "the first buttons stay in the row");
+    }
+
+    #[test]
+    fn gui_the_status_bar_of_a_web_lesson_counts_sections_and_blocks() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        let kinds: Vec<_> = brainbend_doc::lesson::BlockKind::catalog().into_iter().flat_map(|(_, v)| v).take(3).collect();
+        for k in kinds { a.add_block(k); }
+        a.add_section();
+        a.sec = 0;
+        a.blk = None;
+        let mut h = harness(a);
+        h.run_steps(3);
+        let blocks = h.state().project.as_ref().unwrap().lesson.as_ref().unwrap().sections[0].blocks.len();
+        assert!(h.query_by_label("Section 1 of 2").is_some(), "the section is counted");
+        assert!(h.query_by_label(&format!("{blocks} blocks")).is_some(), "with its blocks");
+        assert!(h.query_by_label_contains("Slide ").is_none() && h.query_by_label_contains("1920").is_none(), "nothing of a slide");
+        h.state_mut().blk = Some(1);
+        h.run_steps(3);
+        assert!(h.query_by_label(&format!("Block 2 of {blocks}")).is_some(), "a chosen block is placed in its section");
+    }
+
+    #[test]
+    fn shot_state_rename() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id, "Normal".into()));
+        let mut h = harness(a);
+        h.run_steps(3);
+        h.state_mut().state_cmd = Some(states_panel::Cmd::Rename);
+        h.run_steps(4);
+        h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join("state-rename.png")).unwrap();
+    }
+
+    #[test]
+    fn shot_state_edit_mode() {
+        let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
+        for editing in [false, true] {
+            let mut a = app();
+            a.insert_button();
+            let (li, oi) = a.view.selected.unwrap();
+            let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+            let mut tick = blank_object("tick".into(), "Checkmark", Kind::Ellipse, 12.0, 12.0, 40.0, 40.0);
+            tick.fill = Some(Rgba(255, 200, 0, 255));
+            if let Some(st) = a.project.as_mut().unwrap().slides[0].layers[li].objects[oi].states.iter_mut().find(|s| s.name == "Visited") { st.extras = vec![tick]; }
+            a.bottom_tab = P_STATES;
+            a.view.state_view = Some((id, "Visited".into()));
+            a.view.state_editing = editing;
+            let mut h = harness(a);
+            h.run_steps(6);
+            h.render().expect("renderer").save(std::path::PathBuf::from(&dir).join(format!("state-{}.png", if editing { "editing" } else { "viewing" }))).unwrap();
+        }
+    }
+
+    #[test]
     fn shot_document_tabs() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
         for (name, light) in [("dark", false), ("light", true)] {
@@ -12310,7 +15187,7 @@ mod tests {
         a.view.selected = None;
         let mut h = harness(a);
         h.run_steps(4);
-        h.get_by_label("+ Add slide").click();
+        h.get_by_label("+ Add Slide").click();
         h.run_steps(3);
         h.get_by_label_contains("Graded question").click();
         h.run_steps(3);
@@ -12361,6 +15238,146 @@ mod tests {
     }
 
     #[test]
+    fn an_image_and_text_block_draws_its_picture_on_the_side_it_says() {
+        assert_eq!(lesson_view::picture_text_columns(false), (0, 1), "picture on the left: the picture in the first column");
+        assert_eq!(lesson_view::picture_text_columns(true), (1, 0), "picture on the right: the picture in the second column");
+    }
+
+    #[test]
+    fn a_slide_in_a_branch_cannot_be_moved_up_or_down() {
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        a.add_slide(SlideKind::Normal);
+        a.view.slide = 0; a.slide_multi.clear();
+        assert!((0..3).all(|i| a.slide_follows_order(i)), "with no triggers every slide follows the list");
+        a.slides_list = list_view::ListMode::Icon;
+        assert!(a.move_slides_offered(), "so Move up and Move down are offered in a list view");
+        a.slides_list = list_view::ListMode::Large;
+        assert!(!a.move_slides_offered(), "but not in the flow view");
+        a.slides_list = list_view::ListMode::Icon;
+        // The first slide jumps to the third: both take part in a branch, the second does not.
+        let to = a.project.as_ref().unwrap().slide(2).id.clone();
+        a.project.as_mut().unwrap().slide_mut(0).triggers.push(brainbend_doc::Trigger { id: "t-branch".into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::JumpToSlide(to) });
+        assert!(!a.slide_follows_order(0) && !a.slide_follows_order(2) && a.slide_follows_order(1));
+        a.view.slide = 1;
+        assert!(a.move_slides_offered(), "a slide with no part in the branch can still move");
+        a.view.slide = 2;
+        assert!(!a.move_slides_offered(), "one that is jumped to cannot");
+    }
+
+    #[test]
+    fn gui_the_lists_of_both_lesson_types_have_the_same_header_and_footer_controls() {
+        use egui_kittest::kittest::Queryable;
+        // A media lesson: the Slide List has a "..." menu for the scene and "+ Add Slide"; the Scene View has a visible "+ Add Scene".
+        let mut a = app();
+        a.add_slide(SlideKind::Normal);
+        let mut h = harness(a);
+        h.run_steps(6);
+        assert!(h.query_by_label("+ Add Slide").is_some(), "the Slide List footer adds a slide");
+        assert!(h.query_all_by_label(&crate::ribbon::GEAR.to_string()).next().is_some(), "and its header has the scene's menu");
+        h.state_mut().scene_view = true;
+        h.run_steps(6);
+        let scenes = h.state().project.as_ref().unwrap().scenes.len();
+        h.get_by_label("+ Add Scene").click();
+        h.run_steps(4);
+        assert_eq!(h.state().project.as_ref().unwrap().scenes.len(), scenes + 1, "the Scene View adds a scene from its button");
+        // A web lesson: the Outline has a footer with "+ Add Block" and a "Block" menu.
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.web_open_section(0);
+        a.blk = Some(0);
+        let mut h = harness(a);
+        h.run_steps(6);
+        assert!(h.query_by_label("+ Add Block").is_some() && h.query_by_label("Block").is_some(), "the Outline footer adds a block and acts on the chosen one");
+        let blocks = h.state().lesson_ref().sections[0].blocks.len();
+        h.get_by_label("+ Add Block").click();
+        h.run_steps(4);
+        h.query_all_by_label("Heading").last().unwrap().click();
+        h.run_steps(4);
+        assert_eq!(h.state().lesson_ref().sections[0].blocks.len(), blocks + 1, "a block was added from the footer menu");
+    }
+
+    #[test]
+    fn the_scorm_page_of_publish_shows_the_completion_rules_and_a_button_to_edit_them() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.file_view = false;
+        a.project.as_mut().unwrap().completion = Some(brainbend_doc::CompletionRules { all_viewed: true, quiz_passed: true, ..Default::default() });
+        a.open_file_page(backstage::FilePage::Publish);
+        a.publish_page = publish_dialog::PublishPage::OtherLms;
+        let mut h = harness(a);
+        h.run_steps(8);
+        assert!(h.query_by_label_contains("All Slides Viewed and Quiz Passed").is_some(), "the rules are told in words");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("publish-scorm.png")).unwrap(); }
+        h.get_by_label("Edit Completion Rules…").click();
+        h.run_steps(6);
+        assert!(!h.state().file_view, "back to the project");
+        assert!(h.state().scene_view, "on the page that holds Project Settings");
+        h.run_steps(6);
+        let open: Vec<String> = h.ctx.data(|d| d.get_temp(egui::Id::new(("format-bar-open", 10u8)))).unwrap_or_default();
+        assert_eq!(open, vec!["completion".to_string()], "the Completion group is the one open");
+        assert!(h.query_by_label("Quiz Passed").is_some(), "its rules show");
+    }
+
+    #[test]
+    fn gui_project_settings_have_a_completion_group_in_both_lesson_types() {
+        use egui_kittest::kittest::Queryable;
+        // A media lesson: nothing is set at first, and ticking a condition sets the rules.
+        let mut a = app();
+        a.open_to_scene_view = true;
+        a.new_project();
+        let mut h = harness(a);
+        open_bars(&h, 10, &["completion"]);
+        h.run_steps(6);
+        assert!(h.state().project.as_ref().unwrap().completion.is_none(), "a lesson completes as it did until the author says otherwise");
+        for label in ["All Slides Viewed", "At Least Some Slides Viewed", "Quiz Completed", "Quiz Passed"] { assert!(h.query_by_label(label).is_some(), "{label} is offered"); }
+        assert!(h.query_by_label("Reset to Default").is_none(), "nothing to reset yet");
+        h.get_by_label("Quiz Passed").click();
+        h.run_steps(4);
+        let r = h.state().project.as_ref().unwrap().completion.clone().expect("ticking sets the rules");
+        assert!(r.quiz_passed && r.all_viewed, "the default for a lesson with no questions was every slide viewed, and the choice adds to it: {r:?}");
+        assert!(h.query_by_label("Complete When").is_some(), "two conditions can be all or any");
+        h.get_by_label("Reset to Default").click();
+        h.run_steps(4);
+        assert!(h.state().project.as_ref().unwrap().completion.is_none(), "Reset to Default goes back to the way it was");
+        // A web lesson: the same group, with sections.
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let mut h = harness(a);
+        open_bars(&h, 10, &["completion"]);
+        h.run_steps(6);
+        assert!(h.query_by_label("All Sections Viewed").is_some() && h.query_by_label("At Least Some Sections Viewed").is_some(), "the same group, counting sections");
+        h.get_by_label("At Least Some Sections Viewed").click();
+        h.run_steps(4);
+        let r = h.state().project.as_ref().unwrap().completion.clone().expect("rules set");
+        assert_eq!(r.viewed_count, Some(1), "three sections would be too many for a lesson with one");
+        assert!(h.query_by_label("Sections Viewed").is_some(), "the number of sections is asked for");
+    }
+
+    #[test]
+    fn the_arrange_menu_orders_groups_and_aligns_the_chosen_objects() {
+        use commands::Cmd;
+        let mut a = app();
+        a.insert_rect(); a.insert_rect(); a.insert_rect();
+        a.view.slide = 0;
+        a.view.selected = None; a.view.multi.clear();
+        assert!(!a.cmd_enabled(Cmd::Group) && !a.cmd_enabled(Cmd::BringToFront) && !a.cmd_enabled(Cmd::Align(0, 0)), "nothing is chosen");
+        a.view.selected = Some((0, 0));
+        assert!(a.cmd_enabled(Cmd::BringToFront) && a.cmd_enabled(Cmd::Align(0, 1)), "one object can be ordered and aligned to the slide");
+        assert!(!a.cmd_enabled(Cmd::Group) && !a.cmd_enabled(Cmd::Distribute(0)), "but not grouped or distributed");
+        a.run_cmd(Cmd::SelectAll);
+        assert!(a.cmd_enabled(Cmd::Group) && a.cmd_enabled(Cmd::Distribute(1)), "three can be grouped and distributed");
+        a.run_cmd(Cmd::Group);
+        let slide = a.view.slide;
+        let layer = &a.project.as_ref().unwrap().slide(slide).layers[0];
+        assert!(layer.objects.iter().all(|o| o.group.is_some()), "Group put them in one group");
+        a.run_cmd(Cmd::Ungroup);
+        let layer = &a.project.as_ref().unwrap().slide(slide).layers[0];
+        assert!(layer.objects.iter().all(|o| o.group.is_none()), "Ungroup took them out");
+        assert_eq!(Cmd::Align(1, 2).label(), "Align Bottom");
+    }
+
+    #[test]
     fn window_commands_switch_panels_and_lay_them_out() {
         use commands::Cmd;
         let mut a = app();
@@ -12399,7 +15416,7 @@ mod tests {
         h.run_steps(3);
         assert!(h.query_by_label_contains("Paste").is_some() && !h.state().cmd_enabled(commands::Cmd::Paste), "Paste is listed, and greyed out because nothing was copied");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("menu-bar.png")).unwrap(); }
-        assert_eq!(commands::menus().iter().map(|m| m.0).collect::<Vec<_>>(), vec!["File", "Edit", "View", "Insert", "Tools", "Window", "Help"]);
+        assert_eq!(commands::menus().iter().map(|m| m.0).collect::<Vec<_>>(), vec!["File", "Edit", "View", "Insert", "Arrange", "Tools", "Window", "Help"]);
     }
 
     #[test]
@@ -12432,16 +15449,16 @@ mod tests {
         assert!(a.in_master_view());
         assert!(!a.cmd_enabled(Cmd::LayoutBuilder), "already in it");
         // With no project open, the project's tools are off, and the app's own are on.
-        let mut b = App::default();
+        let b = App::default();
         assert!(!b.cmd_enabled(Cmd::Tool(Tool::Variables)) && !b.cmd_enabled(Cmd::LayoutBuilder) && !b.cmd_enabled(Cmd::SlideSize(1280, 720)));
         assert!(b.cmd_enabled(Cmd::Settings) && b.cmd_enabled(Cmd::Open));
-        assert_eq!(Cmd::Tool(Tool::Spelling).shortcut().as_deref(), Some("F7"));
+        assert_eq!(Cmd::Tool(Tool::Check).shortcut().as_deref(), Some("F7"));
     }
 
     #[test]
     fn the_insert_bar_has_a_button_for_every_object_and_one_click_adds_it() {
         use egui_kittest::kittest::Queryable;
-        let names = ["Text Box", "Table", "Slide Number", "Placeholder", "Symbol", "Hyperlink", "Picture", "Shape", "Video", "Audio", "Caption", "360° Image", "Equation", "Icons", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
+        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
         let count = |show: bool| {
             let mut a = app();
             a.show_insert_bar = show;
@@ -12514,15 +15531,15 @@ mod tests {
         a.view.selected = None;
         let mut h = harness(a);
         h.run_steps(5);
-        for label in ["File", "Edit", "Window", "Try It", "Preview", "Publish"] {
+        for label in ["File", "Edit", "Window", "Preview", "Publish"] {
             assert!(h.query_all_by_label(label).next().is_some(), "{label} is in the bar");
         }
         // The menus are at the left and the buttons at the right, in one row.
-        let (x, y) = |l: &str| -> (f32, f32) {
+        let (x, y) = {
             use egui_kittest::kittest::NodeT;
-            let b = h.get_all_by_label(l).next().unwrap().accesskit_node().raw_bounds().unwrap();
+            let b = h.get_all_by_label("File").next().unwrap().accesskit_node().raw_bounds().unwrap();
             (b.x0 as f32, b.y0 as f32)
-        }("File");
+        };
         let (px, py) = {
             use egui_kittest::kittest::NodeT;
             let b = h.get_all_by_label("Publish").next().unwrap().accesskit_node().raw_bounds().unwrap();
@@ -12548,7 +15565,7 @@ mod tests {
         assert!(close.y0 < file.y0, "the window buttons are in the row above the menus");
         assert!(close.x0 > 1200.0, "and at the right: {}", close.x0);
         // Save, Undo, Redo and Find are in the caption row, not beside the menus.
-        assert_eq!(h.state().caption, true);
+        assert!(h.state().caption);
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("caption-bar.png")).unwrap(); }
     }
 
@@ -12568,7 +15585,7 @@ mod tests {
     #[test]
     fn shot_file_pages() {
         let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") else { return };
-        for (name, page) in [("project", backstage::FilePage::Project), ("publish", backstage::FilePage::Publish), ("player", backstage::FilePage::Player), ("settings", backstage::FilePage::Settings), ("help", backstage::FilePage::Help)] {
+        for (name, page) in [("publish", backstage::FilePage::Publish), ("player", backstage::FilePage::Player), ("settings", backstage::FilePage::Settings), ("help", backstage::FilePage::Help)] {
             let mut a = app();
             a.file_view = true;
             a.file_page = page;
@@ -12787,9 +15804,9 @@ mod tests {
         let mut h = harness(a);
         h.run_steps(5);
         // The window draws the editing mode, with a bar of its own.
-        assert!(h.query_by_label("Add marker").is_some() && h.query_by_label("Draw hotspot").is_some(), "the window has the bar for what goes on the picture");
+        assert!(h.query_by_label("Add Marker").is_some() && h.query_by_label("Draw Hotspot").is_some(), "the window has the bar for what goes on the picture");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("pano-window.png")).unwrap(); }
-        h.get_by_label("Add marker").click();
+        h.get_by_label("Add Marker").click();
         h.run_steps(3);
         let pins = |h: &egui_kittest::Harness<'_, App>| match &h.state().project.as_ref().unwrap().slides[0].layers[0].objects[at.1].kind { Kind::Pano(p) => p.pins.clone(), _ => panic!() };
         assert_eq!(pins(&h).len(), 1, "the window added a marker");
@@ -12958,22 +15975,21 @@ mod tests {
         assert!(!a.in_master_view(), "the main window has left the Layout Builder");
         assert!(a.project.as_ref().unwrap().layouts_open(), "the window keeps the master and layouts open");
         assert!(a.editor_windows.iter().any(|w| w.id == id && w.layouts && w.tab.slide_id == chosen), "on the layout that was chosen");
-        assert_eq!(a.view.slide, 0.min(slides.saturating_sub(1)).max(a.view.slide), "the main window is back on a slide");
         assert!(a.view.slide < slides, "a slide of the project");
         let mut h = harness(a);
         h.run_steps(5);
         // The window has the list of layouts, with its own buttons.
         // The window lists the layouts; the main window's Slide List is still its slides.
-        assert_eq!(h.query_all_by_label("+ Add layout").count(), 1, "the layouts are listed in the window only");
-        assert!(h.query_all_by_label_contains("+ Add slide").count() >= 1, "and the main window lists its slides");
-        h.get_by_label("+ Add layout").click();
+        assert_eq!(h.query_all_by_label("+ Add Layout").count(), 1, "the layouts are listed in the window only");
+        assert!(h.query_all_by_label_contains("+ Add Slide").count() >= 1, "and the main window lists its slides");
+        h.get_by_label("+ Add Layout").click();
         h.run_steps(4);
         assert_eq!(h.state().project.as_ref().unwrap().layouts.len(), n_layouts + 1, "a layout added in the window is a layout of the project");
         // The main window is not in the builder and edits its slide.
         assert!(!h.state().in_master_view());
         h.state_mut().insert_rect();
         h.run_steps(2);
-        assert!(h.state().project.as_ref().unwrap().slide(0).layers[0].objects.len() >= 1, "the main window added a shape to its slide");
+        assert!(!h.state().project.as_ref().unwrap().slide(0).layers[0].objects.is_empty(), "the main window added a shape to its slide");
         assert_eq!(h.state().project.as_ref().unwrap().layouts.len(), n_layouts + 1);
         // The windows are remembered like the others.
         let text = h.state().windows_json();
@@ -13020,6 +16036,29 @@ mod tests {
         assert_eq!(a.side_tab_ids(), vec![0, 1, 2, dock::LAYERS]);
         assert_eq!(a.bottom_tab_ids(), vec![P_TIMELINE, P_NOTES, P_STATES]);
         assert!(a.docked.is_empty() && a.dock.window.contains(&(TOOL_TAB + Tool::Variables.index())), "the tool is a window again");
+    }
+
+    #[test]
+    fn the_docked_variables_table_keeps_one_row_for_each_variable_with_long_names_and_used_ones() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.file_view = false;
+        a.scene_view = true;
+        let mut vars = sample_variables();
+        vars.push(var("v5", "A_very_long_variable_name_that_will_not_fit_in_the_column", Value::Text("and a long starting value too, to see it clip".into())));
+        a.project.as_mut().unwrap().variables.extend(vars);
+        a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Slide, event: Event::SlideStart, conditions: vec![], action: Action::SetVariable { variable: "v1".into(), value: Value::Num(1.0) } });
+        let mut h = harness(a);
+        h.run_steps(3);
+        h.state_mut().variables_open = true;
+        h.run_steps(3);
+        h.get_by_label("Dock").click();
+        h.run_steps(5);
+        assert_eq!(h.state().docked, vec![Tool::Variables]);
+        // Docked, every variable is still one row with its own delete button, and the long name and value are cut short instead of pushing the row wider.
+        for name in ["Score", "Passed", "Learner Name", "Attempts"] { assert!(h.query_by_label(name).is_some(), "{name} is listed"); }
+        assert_eq!(h.query_all_by_label("Delete variable and the triggers that use it").count(), 5);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("variables-docked.png")).unwrap(); }
     }
 
     #[test]
@@ -13329,6 +16368,175 @@ mod tests {
         h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("button-gallery-real.png")).unwrap();
     }
 
+    /// The States panel's keys: new (a copy), arrows, rename and delete, on the state being viewed.
+    #[test]
+    fn gui_states_panel_keys_duplicate_move_rename_and_delete() {
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id, "Hover".into()));
+        let names = |h: &egui_kittest::Harness<'_, App>| -> Vec<String> { h.state().project.as_ref().unwrap().slides[0].layers[li].objects[oi].states.iter().map(|s| s.name.clone()).collect() };
+        let viewed = |h: &egui_kittest::Harness<'_, App>| h.state().view.state_view.as_ref().unwrap().1.clone();
+        let mut h = harness(a);
+        h.run_steps(3);
+        h.state_mut().state_cmd = Some(states_panel::Cmd::Duplicate);
+        h.run_steps(3);
+        assert_eq!(names(&h).len(), 7, "a copy was added");
+        assert_eq!(viewed(&h), "State 7", "and it is the one being viewed");
+        h.state_mut().state_cmd = Some(states_panel::Cmd::Prev);
+        h.run_steps(3);
+        assert_eq!(viewed(&h), "Selected", "the arrow moved to the one before it");
+        // Delete takes the one in view away, and the starting state is kept.
+        h.state_mut().state_cmd = Some(states_panel::Cmd::Delete);
+        h.run_steps(3);
+        assert_eq!(names(&h).len(), 6);
+        assert!(!names(&h).contains(&"Selected".to_string()));
+        h.state_mut().view.state_view = Some((h.state().view.state_view.as_ref().unwrap().0.clone(), "Normal".into()));
+        h.state_mut().state_cmd = Some(states_panel::Cmd::Delete);
+        h.run_steps(3);
+        assert_eq!(names(&h).len(), 6, "the state the object starts in cannot be deleted");
+        // Rename: the name is edited where it is written; Enter keeps it.
+        h.state_mut().view.state_view = Some((h.state().view.state_view.as_ref().unwrap().0.clone(), "Hover".into()));
+        h.state_mut().state_cmd = Some(states_panel::Cmd::Rename);
+        h.run_steps(3);
+        h.key_press(egui::Key::A); // focus is in the field; select all first so typing replaces
+        h.event(egui::Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND });
+        h.event(egui::Event::Text("Over".into()));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(names(&h).contains(&"Over".to_string()), "renamed: {:?}", names(&h));
+    }
+
+    /// With a press in the States panel, Delete and Cmd+D are about its states, and never delete or copy the object on the canvas.
+    #[test]
+    fn gui_with_the_states_panel_in_front_delete_and_duplicate_leave_the_object_alone() {
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id, "Hover".into()));
+        a.states_focus = true;
+        let mut h = harness(a);
+        h.run_steps(3);
+        let objects = |h: &egui_kittest::Harness<'_, App>| (h.state().project.as_ref().unwrap().slides[0].layers[li].objects.len(), h.state().project.as_ref().unwrap().slides[0].layers[li].objects[oi].states.len());
+        let before = objects(&h);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
+        h.run_steps(4);
+        assert_eq!(objects(&h), (before.0, before.1 + 1), "Cmd+D made a state, not a second button");
+        h.key_press(egui::Key::Delete);
+        h.run_steps(4);
+        assert_eq!(objects(&h), before, "Delete removed the state that was in view, not the button");
+    }
+
+    /// The main window coming to the front, with no click in it, is the active editor again (issue #74).
+    #[test]
+    fn gui_the_main_window_gaining_the_focus_becomes_the_active_editor() {
+        let a = app();
+        let mut h = harness(a);
+        h.run_steps(3);
+        let focus = |h: &mut egui_kittest::Harness<'_, App>, on: bool| {
+            h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().focused = Some(on);
+            h.step();
+        };
+        focus(&mut h, false);
+        h.state_mut().focus_window = Some(1);
+        focus(&mut h, false);
+        assert_eq!(h.state().focus_window, Some(1), "an unfocused window changes nothing");
+        focus(&mut h, true);
+        assert!(h.state().focus_window.is_none(), "the main window is the active editor once it has the focus");
+    }
+
+    /// Clicking an empty place on the slide while a non-starting state is open lets go of the object: the States panel stops showing its states.
+    #[test]
+    fn gui_clicking_off_a_button_lets_go_of_its_states() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.insert_button();
+        let id = a.selected_object().unwrap().id.clone();
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id, "Hover".into()));
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert!(h.state().view.state_editing && h.query_by_label("Select an object to see its states.").is_none());
+        let at = egui::pos2(1000.0, 560.0);
+        h.event(egui::Event::PointerMoved(at));
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+        h.run_steps(1);
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() });
+        h.run_steps(4);
+        assert!(h.state().view.selected.is_none(), "the click left nothing selected");
+        assert!(h.query_by_label("Select an object to see its states.").is_some(), "so no states are shown");
+    }
+
+    /// Clicking away from the object and back opens it in the state it starts in.
+    #[test]
+    fn clicking_away_and_back_opens_the_starting_state() {
+        let mut a = app();
+        a.insert_button();
+        let id = a.selected_object().unwrap().id.clone();
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id.clone(), "Hover".into()));
+        a.begin_state_swap();
+        a.end_state_swap();
+        assert!(a.view.state_editing);
+        // Still selected: a press elsewhere changes nothing.
+        a.click_away_from_states();
+        assert_eq!(a.view.state_view.as_ref().map(|v| v.1.as_str()), Some("Hover"));
+        // Nothing selected after the press: the next choice starts from the default.
+        a.view.selected = None;
+        a.click_away_from_states();
+        assert!(a.view.state_view.is_none() && !a.view.state_editing);
+        let (li, oi) = a.project.as_ref().unwrap().slides[0].layers.iter().enumerate().find_map(|(l, ly)| ly.objects.iter().position(|o| o.id == id).map(|o| (l, o))).unwrap();
+        a.view.selected = Some((li, oi));
+        a.begin_state_swap();
+        assert_eq!(a.view.state_view.as_ref().map(|v| v.1.as_str()), Some("Normal"));
+        a.end_state_swap();
+    }
+
+    /// Choosing a state is editing it: what is inserted goes into it, with no Edit button. The starting Normal is the slide's own object.
+    #[test]
+    fn choosing_a_state_edits_it_and_the_starting_normal_is_the_slide() {
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+        a.bottom_tab = P_STATES;
+        let count = |a: &App| a.project.as_ref().unwrap().slides[0].layers[li].objects.len();
+        let hover = |a: &App| a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].states.iter().find(|s| s.name == "Hover").unwrap().extras.len();
+        a.view.state_view = Some((id.clone(), "Normal".into()));
+        a.begin_state_swap();
+        assert!(!a.view.state_editing, "the starting Normal is the object on the slide");
+        a.end_state_swap();
+        a.view.state_view = Some((id, "Hover".into()));
+        a.begin_state_swap();
+        assert!(a.view.state_editing, "choosing Hover is editing it");
+        a.insert_rect();
+        a.end_state_swap();
+        assert_eq!((count(&a), hover(&a)), (1, 1), "the shape went into Hover");
+    }
+
+    /// Shine is set in Properties, for the state being viewed in the States tab.
+    #[test]
+    fn gui_shine_is_set_in_properties_for_the_viewed_state() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.insert_button();
+        let (li, oi) = a.view.selected.unwrap();
+        let id = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
+        a.bottom_tab = P_STATES;
+        a.view.state_view = Some((id, "Down".into()));
+        let mut h = harness(a);
+        h.run_steps(4);
+        open_bars(&h, 0, &["Button Styles"]);
+        h.run_steps(8);
+        assert!(h.query_by_label("Shine").is_some(), "Properties has a Shine control for a button");
+    }
+
     #[test]
     fn gui_button_styles_gallery_shows_for_a_button_and_applies() {
         use egui_kittest::kittest::Queryable;
@@ -13369,7 +16577,7 @@ mod tests {
     }
 
     #[test]
-    fn gui_a_heading_shows_its_level_on_the_text_styles_button() {
+    fn gui_a_heading_style_is_drawn_in_the_text_formatting_panel() {
         let mut a = app();
         a.insert_text();
         a.apply_text_style(TextRole::H2);
@@ -13380,7 +16588,8 @@ mod tests {
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
             h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("heading-badge.png")).unwrap();
         }
-        { use egui_kittest::kittest::Queryable; h.get_by_label("Heading 2"); }
+        // The Style drop-down names the style (it has no corner badge any more); the panel draws it.
+        assert_eq!(h.state().selected_object().map(|o| o.role), Some(TextRole::H2));
     }
 
     #[test]
@@ -13521,47 +16730,47 @@ mod tests {
     fn opening_one_bar_of_the_properties_panel_closes_the_one_that_was_open() {
         use egui_kittest::kittest::Queryable;
         let mut a = app();
-        let o = Object::new("t", "Title", Kind::Text, 100.0, 100.0, 600.0, 120.0);
+        let o = Object::new("t", "Page", Kind::Web(brainbend_doc::WebObject { url: String::new(), scroll: true }), 100.0, 100.0, 600.0, 120.0);
         a.project.as_mut().unwrap().slides[0].layers[0].objects.push(o);
         a.view.selected = Some((0, 0));
         let mut h = harness(a);
         h.run_steps(5);
-        assert!(h.query_by_label("Read as").is_some() && h.query_by_label("Width").is_none(), "Settings starts open");
+        assert!(h.query_by_label("Web Address").is_some() && h.query_by_label("Width").is_none(), "Settings starts open");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Read as").is_none(), "opening Size and Position closed Settings");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Web Address").is_none(), "opening Size and Position closed Settings");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Read as").is_none(), "clicking the open bar closes it, and nothing else opens");
+        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Web Address").is_none(), "clicking the open bar closes it, and nothing else opens");
     }
 
     #[test]
     fn sections_can_stay_open_together_and_be_opened_or_closed_all_at_once() {
         use egui_kittest::kittest::Queryable;
         let mut a = app();
-        let o = Object::new("t", "Title", Kind::Text, 100.0, 100.0, 600.0, 120.0);
+        let o = Object::new("t", "Page", Kind::Web(brainbend_doc::WebObject { url: String::new(), scroll: true }), 100.0, 100.0, 600.0, 120.0);
         a.project.as_mut().unwrap().slides[0].layers[0].objects.push(o);
         a.view.selected = Some((0, 0));
         a.one_section = false;
         let mut h = harness(a);
         h.run_steps(5);
-        assert!(h.query_by_label("Read as").is_some(), "Settings starts open");
+        assert!(h.query_by_label("Web Address").is_some(), "Settings starts open");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Read as").is_some(), "with the option off, opening one leaves the other open");
-        h.get_by_label("Collapse all").click();
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Web Address").is_some(), "with the option off, opening one leaves the other open");
+        h.get_by_label("Collapse All").click();
         h.run_steps(5);
-        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Read as").is_none(), "Collapse all closes every section");
-        h.get_by_label("Expand all").click();
+        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Web Address").is_none(), "Collapse all closes every section");
+        h.get_by_label("Expand All").click();
         h.run_steps(5);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Read as").is_some(), "Expand all opens every section");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Web Address").is_some(), "Expand all opens every section");
         h.state_mut().one_section = true;
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Read as").is_some(), "a click on an open bar still closes just that bar");
+        assert!(h.query_by_label("Width").is_none() && h.query_by_label("Web Address").is_some(), "a click on an open bar still closes just that bar");
         h.get_by_label("Size and Position").click();
         h.run_steps(4);
-        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Read as").is_none(), "with the option on, opening one closes the rest");
+        assert!(h.query_by_label("Width").is_some() && h.query_by_label("Web Address").is_none(), "with the option on, opening one closes the rest");
     }
 
     #[test]
@@ -13603,10 +16812,8 @@ mod tests {
         a.project.as_mut().unwrap().slides[0].layers[0].objects.push(o);
         a.view.selected = Some((0, 0));
         let mut h = harness(a);
-        h.run_steps(3);
-        h.get_by_label("Text Formatting").click();
-        h.run_steps(5);
-        h.get_by_label("Remove link").click();
+        h.run_steps(8);
+        h.get_by_label("Remove Link").click();
         h.run_steps(4);
         let o = &h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0];
         assert!(o.char_fmts().iter().all(|(_, f)| f.link.is_none()), "the link is gone from the words");
@@ -13625,7 +16832,7 @@ mod tests {
         h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 0u8)), vec!["interactive-s".to_string()]));
         h.run_steps(8);
         let acts = |h: &egui_kittest::Harness<'_, App>| h.query_all_by_role(egui::accesskit::Role::ComboBox).find(|c| c.accesskit_node().value().as_deref().is_some_and(|v| matches!(v, "Nothing special" | "Check box" | "Dial"))).map(|c| c.rect().center());
-        assert!(h.query_by_label("Acts as").is_some(), "the bar opened");
+        assert!(h.query_by_label("Acts As").is_some(), "the bar opened");
         let found: Vec<_> = h.query_all_by_role(egui::accesskit::Role::ComboBox).map(|c| c.accesskit_node().value().map(|v| v.to_string())).collect();
         let at = acts(&h).unwrap_or_else(|| panic!("the Acts as drop-down is there: {found:?}"));
         h.query_all_by_role(egui::accesskit::Role::ComboBox).find(|c| c.rect().center() == at).unwrap().click();
@@ -13656,7 +16863,7 @@ mod tests {
         h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 0u8)), vec!["animation".to_string()]));
         h.run_steps(8);
         for label in ["Entrance", "Exit", "Emphasis", "Motion"] { assert!(h.query_by_label(label).is_some(), "{label} row"); }
-        h.get_by_label("Hidden when the slide starts").click();
+        h.get_by_label("Hidden When the Slide Starts").click();
         h.run_steps(3);
         assert!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].hidden, "hidden at the start, set in the panel");
         // The slide's transition, with nothing selected.
@@ -13666,7 +16873,7 @@ mod tests {
         assert!(h.query_by_label("Transition").is_some(), "the slide has a Transition bar");
         h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 1u8)), vec!["transition".to_string()]));
         h.run_steps(8);
-        assert!(h.query_by_label("Duration").is_some() && h.query_by_label("Apply to all slides").is_some(), "its duration and Apply to all");
+        assert!(h.query_by_label("Duration").is_some() && h.query_by_label("Apply to All Slides").is_some(), "its duration and Apply to all");
     }
 
     #[test]
@@ -13693,7 +16900,7 @@ mod tests {
         h.state_mut().view.layer = 1;
         h.run_steps(5);
         assert!(h.query_by_label("When This Layer Shows").is_some() && h.query_by_label("Navigation").is_none(), "another layer shows what it does to the slide");
-        assert!(h.query_by_label("Delete layer").is_none(), "deleting is in the layers list");
+        assert_eq!(h.query_all_by_label("Delete layer").count(), 1, "deleting is in the layers list, and only there");
     }
 
     #[test]
@@ -13709,18 +16916,18 @@ mod tests {
         open_bars(&h, 0, &["effects"]);
         h.run_steps(8);
         let obj = |h: &egui_kittest::Harness<'_, App>| h.state().project.as_ref().unwrap().slides[0].layers[0].objects[0].clone();
-        for label in ["Soft shadow", "Warm glow", "Mirror", "Use shadow", "Use glow", "Use reflection", "Use soft edges"] {
+        for label in ["Soft shadow", "Warm glow", "Mirror", "Use Shadow", "Use Glow", "Use Reflection", "Use Soft Edges"] {
             assert!(h.query_by_label(label).is_some(), "{label} is in the Effects bar");
         }
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("effects-bar.png")).unwrap(); }
         h.get_by_label("Soft shadow").click();
         h.run_steps(4);
         assert!(obj(&h).shadow.is_some() && obj(&h).glow.is_none(), "the preset turns on a shadow");
-        h.get_by_label("Use shadow").click();
+        h.get_by_label("Use Shadow").click();
         h.run_steps(4);
         assert!(obj(&h).shadow.is_none(), "the switch turns the shadow off again");
         // (Soft edges is further down the bar than a short window shows, so its switch is not clicked here.)
-        for switch in ["Use glow", "Use reflection"] {
+        for switch in ["Use Glow", "Use Reflection"] {
             h.get_by_label(switch).click();
             h.run_steps(4);
         }
@@ -13817,6 +17024,113 @@ mod tests {
     }
 
     #[test]
+    fn studio_settings_choose_the_theme_and_the_interface_font_and_switch_tools_off() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.open_file_page(backstage::FilePage::Settings);
+        let mut h = harness(a);
+        h.state_mut().view.selected = None;
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 15u8)), vec!["studio-look".to_string(), "studio-tools".to_string()]));
+        h.run_steps(6);
+        assert!(h.query_by_label("Theme").is_some() && h.query_by_label("Interface Font").is_some(), "the Appearance group");
+        assert!(h.query_by_label("Project Check").is_some() && h.query_by_label("Brand Colors").is_some() && h.query_by_label("Variables").is_some(), "a switch for each tool");
+        assert!(h.query_by_label("Find and Replace").is_none(), "Find and Replace stays: it is an everyday command");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("settings-look.png")).unwrap(); }
+        // The defaults: follow the computer, Inter, every tool on.
+        let d = h.state().settings_draft();
+        assert_eq!((d.ui_theme.as_str(), d.ui_font.as_str(), d.tools_hidden.len()), ("system", "Inter", 0));
+        // Choosing changes them.
+        let mut d = h.state().settings_draft();
+        d.ui_theme = "dark".into();
+        d.ui_font = "Lato".into();
+        d.tools_hidden = vec![Tool::Spelling.key().to_string(), Tool::Colors.key().to_string()];
+        h.state_mut().apply_settings(d);
+        h.run_steps(3);
+        assert_eq!(h.ctx.theme(), egui::Theme::Dark, "the theme was applied");
+        assert_eq!((h.state().ui_theme.as_str(), h.state().ui_font.as_str()), ("dark", "Lato"));
+        // A hidden tool is out of the menu, command search and its key; the others stay.
+        let a = h.state();
+        assert!(a.tool_hidden(Tool::Spelling) && a.tool_hidden(Tool::Colors) && !a.tool_hidden(Tool::Check) && !a.tool_hidden(Tool::Find));
+        assert!(!a.cmd_enabled(commands::Cmd::Tool(Tool::Spelling)) && !a.cmd_enabled(commands::Cmd::Tool(Tool::Colors)), "greyed out where a menu cannot drop it");
+        let labels: Vec<String> = a.palette_entries().into_iter().map(|e| e.label).collect();
+        assert!(!labels.iter().any(|l| l == "Spelling" || l == "Brand Colors"), "{labels:?}");
+        assert!(labels.iter().any(|l| l == "Project Check") && labels.iter().any(|l| l == "Variables"));
+        // Turning them back on brings them back.
+        let mut d = h.state().settings_draft();
+        d.tools_hidden.clear();
+        h.state_mut().apply_settings(d);
+        assert!(!h.state().tool_hidden(Tool::Spelling));
+    }
+
+    #[test]
+    fn the_preview_settings_choose_the_browser_and_the_window_and_say_which_is_the_default() {
+        use egui_kittest::kittest::Queryable;
+        let mut a = app();
+        a.open_file_page(backstage::FilePage::Settings);
+        let mut h = harness(a);
+        h.state_mut().view.selected = None;
+        h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 15u8)), vec!["studio-preview".to_string()]));
+        h.run_steps(6);
+        assert!(h.query_by_label("Browser").is_some(), "the Browser row is in the Preview group");
+        assert!(h.query_by_label("Open as an App Window").is_some());
+        assert!(h.query_by_label("Default Size").is_some(), "the size a preview opens at");
+        assert!(h.query_by_label("Act Like a Phone or Tablet").is_some(), "the switch for emulation");
+        assert!(h.query_by_label_contains("A Chromium browser (Chrome, Edge or Brave) is best for Preview").is_some(), "the note that says which browser is best");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("settings-preview.png")).unwrap(); }
+        // What is chosen is kept.
+        let mut d = h.state().settings_draft();
+        assert_eq!((d.preview_browser.as_str(), h.state().preview_app_window), ("", true), "the default browser, as an app window, until chosen");
+        d.preview_browser = "Firefox".into();
+        d.preview_app_window = false;
+        d.preview_device = "tablet".into();
+        d.preview_emulate = false;
+        h.state_mut().apply_settings(d);
+        assert_eq!((h.state().preview_browser.as_str(), h.state().preview_app_window, h.state().preview_device.as_str()), ("Firefox", false, "tablet"));
+        assert!(!h.state().preview_emulate && !h.state().settings_draft().preview_emulate, "the emulation switch is kept too");
+        let again = h.state().settings_draft();
+        assert_eq!((again.preview_browser.as_str(), again.preview_app_window, again.preview_device.as_str()), ("Firefox", false, "tablet"), "and shown again as chosen");
+    }
+
+    #[test]
+    fn gui_editing_an_empty_placeholder_does_not_show_its_prompt_behind_the_typing() {
+        use brainbend_doc::PlaceholderKind;
+        for (kind, name) in [(PlaceholderKind::Heading2, "heading"), (PlaceholderKind::Text, "text"), (PlaceholderKind::Title, "title")] {
+            let mut a = app();
+            let theme = a.project.as_ref().unwrap().theme.clone();
+            let mut o = brainbend_doc::master::placeholder_object("ph", kind, &theme, 200.0, 300.0, 1200.0, 200.0);
+            o.text.clear();
+            o.rich = None;
+            a.insert(o);
+            let (li, oi) = a.view.selected.unwrap();
+            let mut h = harness(a);
+            h.run_steps(4);
+            let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
+            let o = h.state().project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
+            // The inside of the object, clear of its outline, its frame and the edit cursor at its left edge.
+            let inner = egui::Rect::from_min_size(origin + egui::vec2(o.x + 40.0, o.y + 20.0) * scale, egui::vec2(o.w - 80.0, o.h - 40.0) * scale);
+            let marks = |img: &image::RgbaImage| {
+                let mut n = 0;
+                for y in inner.top() as u32..inner.bottom() as u32 { for x in inner.left() as u32..inner.right() as u32 {
+                    let p = img.get_pixel(x, y).0;
+                    if p[0] < 235 || p[1] < 235 || p[2] < 235 { n += 1; }
+                } }
+                n
+            };
+            h.state_mut().view.selected = None;
+            h.run_steps(3);
+            let prompt_marks = marks(&h.render().expect("renderer"));
+            assert!(prompt_marks > 150, "{name}: an empty placeholder shows its prompt ({prompt_marks})");
+            h.state_mut().view.editing = Some((li, oi));
+            h.state_mut().view.editing_old = String::new();
+            h.run_steps(4);
+            let shot = h.render().expect("renderer");
+            if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { shot.save(std::path::PathBuf::from(dir).join(format!("placeholder-editing-{name}.png"))).unwrap(); }
+            let editing_marks = marks(&shot);
+            assert!(editing_marks < 20, "{name}: while it is edited nothing is drawn behind the typing ({editing_marks} marks; {prompt_marks} with the prompt)");
+        }
+    }
+
+    #[test]
     fn gui_editing_text_in_place_stays_inside_the_object_and_shows_the_text() {
         let mut a = app();
         a.insert_text();
@@ -13851,95 +17165,44 @@ mod tests {
         h
     }
 
+
+
+
+
+
+
+
+
+
+
     #[test]
-    fn pressing_a_button_in_try_it_says_when_it_would_jump_to_another_slide() {
+    fn an_open_preview_is_sent_an_edit_once_it_has_settled_and_not_while_it_is_still_changing() {
         let mut a = app();
-        a.insert_button();
+        a.insert_text();
         let (li, oi) = a.view.selected.unwrap();
-        let (id, name) = ("Quiz time".to_string(), "Quiz time");
-        let target = {
-            let p = a.project.as_mut().unwrap();
-            let mut s2 = Slide::new("slide-2", name, 1280.0, 720.0);
-            s2.name = id;
-            let sid = s2.id.clone();
-            p.slides.push(s2);
-            sid
-        };
-        let oid = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].id.clone();
-        a.project.as_mut().unwrap().slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object(oid), event: Event::Click, action: Action::JumpToSlide(target), conditions: vec![] });
-        let o = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(4);
-        assert!(h.state().try_note.is_none(), "nothing pressed yet");
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        let note = h.state().try_note.clone().expect("the press says what Try It did not do");
-        assert!(note.contains("jumps to Quiz time") && note.contains("Preview"), "{note}");
-        assert_eq!(h.state().view.slide, 0, "Try It stays on the slide: the jump is explained, not followed");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-jump-note.png")).unwrap(); }
-        use egui_kittest::kittest::Queryable;
-        // It is a dialog with an OK button; OK dismisses it and leaves Try It on.
-        h.run_steps(3);
-        h.get_by_label("Not run in Try It");
-        h.get_by_label("OK").click();
-        h.run_steps(3);
-        assert!(h.state().try_note.is_none() && h.state().try_mode, "OK closes the dialog and Try It stays on");
-        assert!(h.query_by_label("Not run in Try It").is_none());
-        // Pressing again brings it back, and Esc closes it before it stops Try It.
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        assert!(h.state().try_note.is_some());
-        h.key_press(egui::Key::Escape);
-        h.run_steps(3);
-        assert!(h.state().try_note.is_none() && h.state().try_mode, "the first Esc closes the dialog");
-        // Stopping Try It also clears a note.
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        h.state_mut().try_mode = false;
-        h.run_steps(3);
-        assert!(h.state().try_note.is_none(), "the note goes when Try It stops");
+        a.preview(PreviewScope::All);
+        assert!(!a.preview_ids.is_empty(), "what was previewed is remembered");
+        let edit = |a: &mut App, t: &str| { a.project.as_mut().unwrap().slides[0].layers[li].objects[oi].text = t.into(); };
+        // Nothing changed: nothing is sent, whether or not the window is open.
+        assert!(a.preview_due(10.0, true).is_none());
+        assert!(a.preview_due(11.0, true).is_none());
+        edit(&mut a, "First edit");
+        assert!(a.preview_due(12.0, false).is_none(), "no window open, nothing is sent");
+        assert!(a.preview_due(12.1, true).is_none(), "just seen to have changed: wait to see whether it is still changing");
+        assert!(a.preview_due(12.3, true).is_none(), "looked at too soon after the last look");
+        edit(&mut a, "Second edit");
+        assert!(a.preview_due(12.7, true).is_none(), "it changed again, so the wait starts over");
+        assert!(a.preview_due(13.2, true).is_none(), "settled for less than a moment");
+        let sent = a.preview_due(13.8, true).expect("settled, so it is sent");
+        assert!(sent.slides[0].layers[li].objects[oi].text == "Second edit", "the latest text goes");
+        assert!(a.preview_due(15.0, true).is_none(), "and it is not sent again until something else changes");
+        // A slide that is no longer in the project is not what is sent.
+        a.preview_ids = vec!["gone".into()];
+        edit(&mut a, "Third edit");
+        a.preview_due(16.0, true);
+        assert!(a.preview_due(17.0, true).is_none());
     }
 
-    /// A button on the base layer, a layer over it that is showing, and Try It on with that layer already shown.
-    fn try_it_over_a_layer(modal: bool) -> (egui_kittest::Harness<'static, App>, Object) {
-        let mut a = app();
-        a.insert_button();
-        let (li, oi) = a.view.selected.unwrap();
-        a.add_layer();
-        let layer_id = {
-            let p = a.project.as_mut().unwrap();
-            let l = p.slides[0].layers.last_mut().unwrap();
-            l.name = "Pop-up".into();
-            l.modal = modal;
-            l.id.clone()
-        };
-        a.view.layer = 0;
-        let o = a.project.as_ref().unwrap().slides[0].layers[li].objects[oi].clone();
-        a.try_mode = true;
-        let mut h = harness(a);
-        h.run_steps(3);
-        h.state_mut().try_slide = Some(0);
-        h.state_mut().try_layers = vec![layer_id];
-        h.run_steps(3);
-        (h, o)
-    }
-
-    #[test]
-    fn pressing_something_a_blocking_layer_covers_says_so() {
-        let (mut h, o) = try_it_over_a_layer(true);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        let note = h.state().try_note.clone().expect("a dead-looking press explains itself");
-        assert!(note.contains("Pop-up") && note.contains("Block clicks on the layers beneath"), "{note}");
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("try-it-blocked-note.png")).unwrap(); }
-    }
-
-    #[test]
-    fn a_layer_that_lets_clicks_through_gives_no_blocked_note() {
-        let (mut h, o) = try_it_over_a_layer(false);
-        let (origin, scale) = h.state().view.canvas_frame.expect("the canvas has been drawn");
-        click_at(&mut h, origin + egui::vec2(o.x + o.w / 2.0, o.y + o.h / 2.0) * scale);
-        assert!(h.state().try_note.is_none(), "{:?}", h.state().try_note);
-    }
 
     #[test]
     fn dragging_the_rotate_handle_while_editing_text_ends_the_edit_and_turns_the_box() {
@@ -14262,9 +17525,9 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         h.run_steps(4);
-        assert_eq!(h.query_all_by_label("Outline hidden objects").count(), 1, "once, by the zoom, and not in the ribbon or the Properties");
+        assert_eq!(h.query_all_by_label("Outline Hidden Objects").count(), 1, "once, by the zoom, and not in the ribbon or the Properties");
         assert!(!h.state().view.show_hidden);
-        h.get_by_label("Outline hidden objects").click();
+        h.get_by_label("Outline Hidden Objects").click();
         h.run_steps(3);
         assert!(h.state().view.show_hidden, "ticking it outlines the hidden objects on the canvas");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("status-outline.png")).unwrap(); }
@@ -14298,7 +17561,7 @@ mod tests {
         h.run_steps(4);
         let centre = |h: &egui_kittest::Harness<'_, App>, c: Rgba| h.get_by_label(&format!("Brand color {}", c.hex())).rect().center();
         let (from, to) = (centre(&h, red), centre(&h, blue));
-        let (from, to) = (egui::pos2(from.x as f32, from.y as f32), egui::pos2(to.x as f32, to.y as f32));
+        let (from, to) = (egui::pos2(from.x, from.y), egui::pos2(to.x, to.y));
         h.event(egui::Event::PointerMoved(from));
         h.run_steps(2);
         h.event(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
@@ -14322,12 +17585,13 @@ mod tests {
         h.run_steps(4);
         // The only bar runs the whole (automatic) timeline; find its right end from where the row is drawn.
         let img = h.render().expect("renderer");
-        let (w, hgt) = (img.width() as f32, img.height() as f32);
+        let (_w, hgt) = (img.width() as f32, img.height() as f32);
         let mut best: Option<(f32, f32)> = None;
-        for y in (hgt * 0.7) as u32..hgt as u32 {
+        // (Not the status bar at the very bottom, whose switch is a similar grey.)
+        for y in (hgt * 0.7) as u32..(hgt - 60.0) as u32 {
             for x in 0..img.width() {
                 let p = img.get_pixel(x, y);
-                if p.0[0] == 0x50 && p.0[1] == 0x50 && p.0[2] == 0x50 { if best.map_or(true, |b| x as f32 > b.0 || (x as f32 == b.0 && false)) { best = Some((x as f32, y as f32)); } }
+                if p.0[0] == 0x50 && p.0[1] == 0x50 && p.0[2] == 0x50 && best.is_none_or(|b| x as f32 > b.0 || (x as f32 == b.0 && false)) { best = Some((x as f32, y as f32)); }
             }
         }
         let (rx, ry) = best.expect("a bar");
@@ -14390,7 +17654,8 @@ mod tests {
         h.run_steps(3);
         h.ctx.data_mut(|d| d.insert_temp(egui::Id::new(("format-bar-open", 1u8)), vec!["transition".to_string()]));
         h.run_steps(8);
-        let shown = |h: &egui_kittest::Harness<'_, App>, v: &str| h.query_all_by_role(egui::accesskit::Role::ComboBox).any(|c| c.accesskit_node().value().as_deref() == Some(v));
+        // The effects are tiles; the chosen one is the one that reads as selected.
+        let shown = |h: &egui_kittest::Harness<'_, App>, v: &str| h.query_all_by_role_and_label(egui::accesskit::Role::RadioButton, v).any(|c| c.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True));
         assert!(shown(&h, "None") && h.query_by_label("Options").is_none(), "a slide with no transition says None and has no options");
         {
             let sl = &mut h.state_mut().project.as_mut().unwrap().slides[0];
@@ -14398,7 +17663,7 @@ mod tests {
             sl.transition = brainbend_doc::Transition::of(brainbend_doc::TransitionKind::Split);
         }
         h.run_steps(4);
-        assert!(shown(&h, "Split"), "the drop-down names the kind");
+        assert!(shown(&h, "Split"), "the tile of the kind is the chosen one");
         assert!(h.query_by_label("Options").is_some() && h.query_by_label("Duration").is_some(), "its options and duration follow");
     }
 
@@ -14481,12 +17746,12 @@ mod tests {
         h.run_steps(3);
         assert!(h.state().publish_page == publish_dialog::PublishPage::Video);
         assert!(!disabled_publish(&h), "Video can be published");
-        assert!(h.query_by_label("Quality").is_some() && h.query_by_label_contains("Include sound").is_some(), "its choices are shown");
+        assert!(h.query_by_label("Quality").is_some() && h.query_by_label_contains("Include Sound").is_some(), "its choices are shown");
         h.get_by_label("Other LMS").click();
         h.run_steps(3);
         assert!(!disabled_publish(&h));
         assert!(h.state().publish_lms == brainbend_publish_html::Lms::Scorm12);
-        h.get_by_label("SCORM 2004 4th Edition").click();
+        h.get_by_label("SCORM 2004").click();
         h.run_steps(3);
         assert!(h.state().publish_lms == brainbend_publish_html::Lms::Scorm2004, "the choice is kept");
     }
@@ -14503,16 +17768,23 @@ mod tests {
         h.run_steps(8);
         assert!(h.query_by_label("Pass mark").is_some(), "the properties list shows under the options");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("publish-pdf.png")).unwrap(); }
-        for label in ["Landscape", "Portrait", "1 slide", "2 slides", "3 slides", "All slides (1)", "The current scene (1)", "The selected slides (1)", "Correct answers", "Space for notes", "Slide notes", "Alt text"] {
+        for label in ["Landscape", "Portrait", "1 slide", "2 slides", "3 slides", "Slides to Include", "Correct Answers", "Space for Notes", "Slide Notes", "Alt Text"] {
             assert!(h.query_by_label(label).is_some(), "{label} is offered");
         }
         let o = h.state().handout;
         assert!(o.orientation == HandoutOrientation::Landscape && o.per_page == 1 && o.correct_answers && !o.note_lines && !o.slide_notes && !o.alt_text, "it starts as the plain handout the File menu always made");
         // One click at a time: clicks queued together land on whichever widget the pointer ended on.
-        for label in ["Portrait", "3 slides", "Space for notes", "Alt text", "Correct answers", "The selected slides (1)"] {
+        for label in ["Portrait", "3 slides", "Space for Notes", "Alt Text", "Correct Answers"] {
             h.get_by_label(label).click();
             h.run_steps(3);
         }
+        // The range is a drop-down: open it and choose the selected slides.
+        use egui_kittest::kittest::NodeT;
+        let range_box = h.query_all_by_role(egui::accesskit::Role::ComboBox).find(|c| c.accesskit_node().value().as_deref().is_some_and(|v| v.starts_with("All slides"))).expect("the range drop-down");
+        range_box.click();
+        h.run_steps(3);
+        h.get_by_label("The selected slides (1)").click();
+        h.run_steps(3);
         let o = h.state().handout;
         assert!(o.orientation == HandoutOrientation::Portrait && o.per_page == 3 && o.note_lines && o.alt_text && !o.correct_answers, "{o:?}");
         assert!(h.state().handout_range == publish_dialog::HandoutRange::Selected);
@@ -14745,10 +18017,10 @@ mod tests {
         assert!(h.query_by_label("LAYOUT BUILDER").is_none(), "no Layout Builder tab until it is open");
         h.state_mut().enter_master_view();
         h.run_steps(4);
-        assert!(h.query_by_label("SCENE VIEW").is_some() && h.query_by_label("LAYOUT BUILDER").is_some(), "Scene View and the Layout Builder are both tabs");
+        assert!(h.query_by_label("OVERVIEW").is_some() && h.query_by_label("LAYOUT BUILDER").is_some(), "Scene View and the Layout Builder are both tabs");
         assert!(h.query_by_label_contains("Slide 2").is_some(), "the open slides keep their tabs, named from the real slides");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("layout-builder-tab.png")).unwrap(); }
-        h.get_by_label("SCENE VIEW").click();
+        h.get_by_label("OVERVIEW").click();
         h.run_steps(4);
         assert!(!h.state().in_master_view() && h.state().scene_view, "Scene View leaves the Layout Builder");
         assert!(h.query_by_label("LAYOUT BUILDER").is_some(), "its tab stays, so it can be opened again");
@@ -14819,7 +18091,7 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         let before = h.state().project.as_ref().unwrap().slides[0].layers[0].objects.len();
-        drop_files(&mut h, &[png.clone()]);
+        drop_files(&mut h, std::slice::from_ref(&png));
         let p = h.state().project.as_ref().unwrap();
         let objects = &p.slides[0].layers[0].objects;
         assert_eq!(objects.len(), before + 1, "one picture was added");
@@ -14853,7 +18125,7 @@ mod tests {
         let mut a = app();
         a.file_view = false;
         let mut h = harness(a);
-        drop_files(&mut h, &[mp3.clone()]);
+        drop_files(&mut h, std::slice::from_ref(&mp3));
         let p = h.state().project.as_ref().unwrap();
         let o = p.slides[0].layers[0].objects.last().unwrap();
         assert!(matches!(o.kind, Kind::Audio), "{:?}", o.name);
@@ -14865,7 +18137,7 @@ mod tests {
     fn dropping_a_picture_with_no_project_open_asks_for_a_project_first() {
         let png = tiny_png("none.png");
         let mut h = harness(App::default());
-        drop_files(&mut h, &[png.clone()]);
+        drop_files(&mut h, std::slice::from_ref(&png));
         assert!(h.state().project.is_none());
         assert!(h.state().status.contains("Open or start a project first"), "{}", h.state().status);
         let _ = std::fs::remove_file(png);
@@ -14879,7 +18151,7 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         let before = h.state().project.as_ref().unwrap().slides[0].layers[0].objects.len();
-        drop_files(&mut h, &[bad.clone()]);
+        drop_files(&mut h, std::slice::from_ref(&bad));
         assert_eq!(h.state().project.as_ref().unwrap().slides[0].layers[0].objects.len(), before);
         assert!(h.state().status.contains("Not a usable picture"), "{}", h.state().status);
         let _ = std::fs::remove_file(bad);
@@ -14894,7 +18166,7 @@ mod tests {
         a.publish_page = publish_dialog::PublishPage::Print;
         let mut h = harness(a);
         h.run_steps(4);
-        for name in ["Landscape", "Portrait", "Slides per page", "Correct answers", "Space for notes", "Slide notes", "Alt text"] {
+        for name in ["Landscape", "Portrait", "Slides per Page", "Correct Answers", "Space for Notes", "Slide Notes", "Alt Text"] {
             assert!(h.query_by_label(name).is_some(), "{name} is offered for Print");
         }
         assert!(h.query_by_label_contains("print dialog").is_some(), "it says what Publish does");
@@ -14933,17 +18205,17 @@ mod tests {
         assert!(h.query_by_label("Landscape").is_none() && h.query_by_label("Portrait").is_none(), "the page is always portrait, so there is nothing to choose");
         assert!(h.query_by_label("3 slides").is_none() && h.query_by_label("2 slides").is_some() && h.query_by_label("1 slide").is_some());
         assert_eq!((h.state().handout.orientation, h.state().handout.per_page), (brainbend_publish_html::HandoutOrientation::Portrait, 2), "what PDF had chosen is brought within what Word does");
-        assert!(h.state().handout.note_lines == false && !h.state().handout.slide_notes && !h.state().handout.alt_text, "two to a page have nothing else");
-        assert!(h.query_by_label("Correct answers").is_some());
+        assert!(!h.state().handout.note_lines && !h.state().handout.slide_notes && !h.state().handout.alt_text, "two to a page have nothing else");
+        assert!(h.query_by_label("Correct Answers").is_some());
         h.get_by_label("1 slide").click();
         h.run_steps(4);
-        for name in ["Just the slides", "Slide notes and alt text under each slide"] { assert!(h.query_by_label(name).is_some(), "{name}"); }
-        assert!(h.query_by_label("Lines to write notes on").is_none() && h.query_by_label("Space for notes").is_none(), "Word is for typing, so it has no lines to write on");
+        assert!(h.query_by_label("Notes and Alt Text Under Each Slide").is_some(), "one slide to a page can have its notes and alt text under it");
+        assert!(h.query_by_label("Lines to write notes on").is_none() && h.query_by_label("Space for Notes").is_none(), "Word is for typing, so it has no lines to write on");
         assert!(!h.state().handout.note_lines, "and any lines PDF had asked for are off");
-        h.get_by_label("Slide notes and alt text under each slide").click();
+        h.get_by_label("Notes and Alt Text Under Each Slide").click();
         h.run_steps(3);
         assert!(h.state().handout.slide_notes && h.state().handout.alt_text, "notes and alt text are on");
-        h.get_by_label("Just the slides").click();
+        h.get_by_label("Notes and Alt Text Under Each Slide").click();
         h.run_steps(3);
         assert!(!h.state().handout.slide_notes && !h.state().handout.alt_text);
         assert!(publish_dialog::PublishPage::Word.available());
@@ -14997,7 +18269,7 @@ mod tests {
         let font = h.get_all_by_role(egui::accesskit::Role::ComboBox).find(|c| c.accesskit_node().value().as_deref() == Some("Open Sans")).expect("the font drop-down in Text Formatting");
         font.click();
         h.run_steps(4);
-        for expected in ["BrainBend fonts", "Inter", "Lora", "More fonts from Google Fonts…"] {
+        for expected in ["BrainBend fonts", "Inter", "Lora", "More Fonts From Google Fonts…"] {
             assert!(h.query_by_label(expected).is_some(), "{expected} is in the menu");
         }
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
@@ -15035,12 +18307,12 @@ mod tests {
         h.state_mut().file_view = true;
         h.state_mut().file_page = backstage::FilePage::Info;
         h.run_steps(3);
-        assert!(h.query_by_label("Check for updates").is_none(), "Project Info no longer carries the About section");
+        assert!(h.query_by_label("Check for Updates").is_none(), "Project Info no longer carries the About section");
         assert!(h.query_by_label("Project name").is_some());
         h.get_by_label("About").click();
         h.run_steps(3);
         assert!(h.state().file_page == backstage::FilePage::About);
-        assert!(h.query_by_label("Check for updates").is_some());
+        assert!(h.query_by_label("Check for Updates").is_some());
         assert!(h.query_by_label_contains("Version ").is_some());
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") {
             h.render().expect("renderer").save(std::path::Path::new(&dir).join("file-about.png")).unwrap();
@@ -15150,14 +18422,12 @@ mod tests {
             h.run_steps(4);
             assert!(h.state().file_page == want, "{nav} opens its page");
         };
-        page(&mut h, "Project Settings", backstage::FilePage::Project);
-        assert!(h.query_all_by_label_contains("Slide size").next().is_some() && h.query_all_by_label_contains("Pass mark").next().is_some());
         page(&mut h, "Player Settings", backstage::FilePage::Player);
         assert!(h.query_all_by_label_contains("Features").next().is_some(), "the player's tabs are on the page");
         page(&mut h, "Studio Settings", backstage::FilePage::Settings);
-        assert!(h.query_all_by_label_contains("Show the menu bar").next().is_some());
+        assert!(h.query_all_by_label_contains("Show the Menu Bar").next().is_some());
         page(&mut h, "Help", backstage::FilePage::Help);
-        assert!(h.query_all_by_label_contains("Set up AI").next().is_some());
+        assert!(h.query_all_by_label_contains("Set Up AI").next().is_some());
         // Back to the project.
         h.get_by_label("Back to Project").click();
         h.run_steps(3);
@@ -15304,7 +18574,7 @@ mod tests {
         a.undo();
         assert_eq!(a.project.as_ref().unwrap().slides.len(), 5, "one undo step restores both");
         // The last slides cannot all be deleted.
-        a.slide_multi = ids.iter().cloned().collect();
+        a.slide_multi = ids.to_vec();
         a.delete_slides(a.slide_selection());
         assert_eq!(a.project.as_ref().unwrap().slides.len(), 5);
     }
@@ -16175,7 +19445,7 @@ mod tests {
         assert!(h.state().view.outline_sel.is_some(), "and it is the chosen corner");
         // Click the middle of the top edge: a corner is added there, and dragging moves it.
         let tl = *handles.iter().min_by(|a, b| (a.x + a.y).total_cmp(&(b.x + b.y))).unwrap();
-        let top_right = *handles.iter().filter(|p| (p.y - tl.y).abs() < 3.0 && p.x > tl.x + 20.0).next().unwrap();
+        let top_right = *handles.iter().find(|p| (p.y - tl.y).abs() < 3.0 && p.x > tl.x + 20.0).unwrap();
         let mid = egui::pos2((tl.x + top_right.x) / 2.0, tl.y);
         drag(&mut h, mid, mid + egui::vec2(0.0, 70.0));
         let area = spot_of(&h).hit_area.unwrap();
@@ -16373,7 +19643,7 @@ mod tests {
             }
         }
         assert!(moved, "dragging the border changed column widths: {before:?} -> {:?}", widths(&h));
-        assert!(h.state().undo.len() >= 1);
+        assert!(!h.state().undo.is_empty());
     }
 
     #[test]
@@ -16424,7 +19694,7 @@ mod tests {
         h.run_steps(3);
         let base = h.state().project.as_ref().unwrap().slides.len();
         let n0 = h.state().project.as_ref().unwrap().layout_slides.len();
-        h.get_by_label("+ Add layout").click();
+        h.get_by_label("+ Add Layout").click();
         h.run_steps(3);
         assert_eq!(h.state().project.as_ref().unwrap().layout_slides.len(), n0 + 1);
         let i = h.state().view.slide - base;

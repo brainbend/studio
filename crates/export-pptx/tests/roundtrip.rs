@@ -385,6 +385,32 @@ fn extra_layers_become_hidden_slides_with_jump_links() {
 }
 
 #[test]
+fn a_clickable_group_carries_its_click_on_the_group_in_powerpoint() {
+    let mut p = Project::new("Groups");
+    p.slides.push(Slide::new("s1", "Home", 1920.0, 1080.0));
+    p.slides.push(Slide::new("s2", "Next", 1920.0, 1080.0));
+    p.sanitize();
+    let mut card = Object::new("card", "Card", Kind::Rect, 100.0, 100.0, 300.0, 200.0);
+    card.group = Some("g1".into());
+    let mut label = Object::new("label", "Label", Kind::Text, 120.0, 120.0, 200.0, 50.0);
+    label.group = Some("g1".into());
+    let mut plain = Object::new("p1", "P1", Kind::Rect, 600.0, 100.0, 100.0, 100.0);
+    plain.group = Some("g2".into());
+    let mut plain2 = Object::new("p2", "P2", Kind::Rect, 650.0, 150.0, 100.0, 100.0);
+    plain2.group = Some("g2".into());
+    p.slides[0].layers[0].objects.extend([card, label, plain, plain2]);
+    p.slides[0].triggers.push(Trigger { id: "t1".into(), owner: Owner::Object("card".into()), event: Event::Click, action: Action::JumpToSlide("s2".into()), conditions: vec![] });
+    let (bytes, _) = brainbend_export_pptx::export(&p).unwrap();
+    let files = parts(&bytes);
+    let xml = String::from_utf8(files.iter().find(|f| f.0 == "ppt/slides/slide1.xml").unwrap().1.clone()).unwrap();
+    let groups: Vec<&str> = xml.split("<p:grpSp>").skip(1).collect();
+    assert_eq!(groups.len(), 2, "both groups are written");
+    let first_cnv = groups[0].split("</p:cNvPr>").next().unwrap();
+    assert!(first_cnv.contains("hlinksldjump"), "the clickable group has the jump on the group itself: {first_cnv}");
+    assert!(!groups[1].split("<p:cNvGrpSpPr/>").next().unwrap().contains("hlink"), "a group nobody clicks has none");
+}
+
+#[test]
 fn text_links_survive_export_and_import() {
     let mut p = Project::new("Links");
     p.slides.push(Slide::new("s1", "One", 1920.0, 1080.0));

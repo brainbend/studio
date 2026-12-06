@@ -17,8 +17,9 @@ const WEB_PAGE: &str = r##"<!doctype html>
 <body>
 <a class="skip" href="#main">Skip to the lesson</a>
 <div id="home" class="wl-home">
-<header class="wl-hero"><div class="wl-hero-in">
+<header class="wl-hero" id="hero"><div class="wl-hero-in">
 <div class="wl-hero-text">
+<img id="hero-logo" class="wl-hero-logo" alt="" hidden>
 <p class="wl-eyebrow" id="hero-sub" hidden></p>
 <h1 id="hero-title" tabindex="-1"></h1>
 <p class="wl-hero-desc" id="hero-desc" hidden></p>
@@ -36,12 +37,12 @@ const WEB_PAGE: &str = r##"<!doctype html>
 <div id="module" class="wl-module" hidden>
 <header class="wl-top">
 <button id="back-btn" type="button" class="wl-ghost"><span aria-hidden="true">&#8249;</span> Overview</button>
-<div class="wl-title">%TITLE%</div>
+<img id="top-logo" class="wl-top-logo" alt="" hidden><div class="wl-title">%TITLE%</div>
 <div class="wl-bar"><div class="wl-bar-track" id="bar-box" role="progressbar" aria-label="Module progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="bar"></div></div><span id="bar-text">0%</span></div>
 <button id="menu-btn" type="button" class="wl-ghost" aria-expanded="false" aria-controls="menu">Modules</button>
 </header>
 <div class="wl-layout">
-<nav id="menu" aria-label="Modules"><button id="menu-home" type="button" class="wl-ghost"><span aria-hidden="true">&#8249;</span> All modules</button><ol></ol></nav>
+<nav id="menu" aria-label="Modules"><button id="menu-home" type="button" class="wl-ghost"><span aria-hidden="true">&#8249;</span> All modules</button><input id="menu-search" class="wl-search" type="search" placeholder="Search" aria-label="Search the lesson" hidden><ol></ol></nav>
 <div id="scrim" hidden></div>
 <main id="main" tabindex="-1"></main>
 </div>
@@ -134,15 +135,18 @@ pub(crate) fn build_web(project: &Project, lms: Lms) -> Result<Vec<(String, Vec<
         .map(|p| mix(text, page, p as f32 / 100.0))
         .find(|c| worst(*c, &[page, soft]) >= 4.5)
         .unwrap_or(text);
+    let corner_scale = format!("{:.3}", lesson.corner_scale());
     let vars = format!(
-        "--text:{};--page:{};--dark:{};--on-dark:{};--light:{};--accent:{};--accent-fill:{};--on-accent:{};--accent2:{};--on-accent2:{};--accent-text:{};--eyebrow:{};--muted:{};--heading-font:{};--body-font:{}",
+        "--text:{};--page:{};--dark:{};--on-dark:{};--light:{};--accent:{};--accent-fill:{};--on-accent:{};--accent2:{};--on-accent2:{};--accent-text:{};--eyebrow:{};--muted:{};--heading-font:{};--body-font:{};--rs:{};--r-pill:{}",
         hex(text), hex(page), hex(dark), hex(on_dark), hex(t.color(3)), hex(primary), hex(accent_fill), hex(on_accent), hex(secondary), on(secondary),
-        hex(accent_text), hex(eyebrow), hex(muted), quote_font(&t.heading_font), quote_font(&t.body_font)
+        hex(accent_text), hex(eyebrow), hex(muted), quote_font(&t.heading_font), quote_font(&t.body_font),
+        corner_scale, lesson.button_corner_css()
     );
     let mut value = serde_json::json!({
         "name": project.name,
         "lesson": lesson,
         "pass_mark": project.pass_mark,
+        "completion": project.completion,
         "variables": project.variables,
         "assetUrls": urls,
         "lms": lms.player_mode(),
@@ -212,6 +216,35 @@ mod tests {
     }
 
     #[test]
+    fn the_corner_setting_changes_how_round_a_published_lesson_is() {
+        let page = |radius: u32| {
+            let mut p = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
+            p.lesson.as_mut().unwrap().corner_radius = radius;
+            p.sanitize();
+            let files = crate::build(&p, Lms::None).unwrap();
+            String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap()
+        };
+        // A new lesson has the small corner of Studio's own screens; one saved before the setting existed keeps the look it had.
+        let fresh = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
+        assert_eq!(fresh.lesson.as_ref().unwrap().corner_radius, 4);
+        let mut old = serde_json::to_value(fresh.lesson.as_ref().unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("corner_radius");
+        let old: brainbend_doc::lesson::WebLesson = serde_json::from_value(old).unwrap();
+        assert_eq!(old.corner_radius, 18);
+        assert!(page(18).contains("--rs:1.000;--r-pill:27px"), "buttons reach a pill by 18");
+        assert!(page(4).contains("--rs:0.222;--r-pill:6px"));
+        assert!(page(0).contains("--rs:0.000;--r-pill:0px"));
+        assert!(page(500).contains("--rs:1.333;--r-pill:36px"), "a radius past the limit is held to it");
+        // Every rounded corner in the page's styles follows the setting; only circles and zero corners are fixed.
+        for css in [include_str!("web.css"), include_str!("question.css")] {
+            for part in css.split("border-radius:").skip(1) {
+                let v = part.split([';', '}']).next().unwrap();
+                assert!(v == "0" || v == "50%" || v.contains("var(--rs,1)") || v.contains("var(--r-pill,"), "a corner that ignores the setting: border-radius:{v}");
+            }
+        }
+    }
+
+    #[test]
     fn a_published_lesson_carries_readable_text_colors() {
         let mut p = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
         p.sanitize();
@@ -220,5 +253,46 @@ mod tests {
         for var in ["--accent-text", "--eyebrow", "--muted", "--on-dark"] {
             assert!(html.contains(&format!("{var}:#")), "{var} missing");
         }
+    }
+
+    #[test]
+    fn a_published_lesson_carries_the_words_and_their_formatting() {
+        use brainbend_doc::lesson::BlockKind;
+        use brainbend_doc::{Attr, Rgba, Rich};
+        let mut p = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
+        let mut text = Rich::plain("Make this red please");
+        text.format_range(5, 9, &Attr::Color(Rgba(200, 30, 30, 255)));
+        p.lesson.as_mut().unwrap().sections[0].blocks[1].kind = BlockKind::Text { text };
+        p.sanitize();
+        let files = crate::build(&p, Lms::None).unwrap();
+        let html = String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap();
+        assert!(html.contains("Make this red please"), "the words are there");
+        assert!(html.contains("\"color\":[200,30,30,255]"), "and the color of the chosen word, for the page to draw");
+    }
+
+    #[test]
+    fn headings_statements_quotes_and_captions_publish_their_formatting_and_old_plain_strings_stay_plain() {
+        use brainbend_doc::lesson::BlockKind;
+        use brainbend_doc::{Attr, Rgba, Rich};
+        let mut p = Project::new_web_lesson("t", brainbend_doc::ProjectKind::WebLesson);
+        let mut words = Rich::plain("Make this red please");
+        words.format_range(5, 9, &Attr::Color(Rgba(200, 30, 30, 255)));
+        let blocks = &mut p.lesson.as_mut().unwrap().sections[0].blocks;
+        blocks[0].kind = BlockKind::Heading { text: words.clone(), level: 1 };
+        blocks[1].kind = BlockKind::Statement { text: words.clone() };
+        let mut more = vec![
+            BlockKind::Quote { text: words.clone(), by: "Someone".into() },
+            BlockKind::Image { asset: None, alt: String::new(), caption: words, width: brainbend_doc::lesson::ImageWidth::Full, decorative: false, crop: None },
+        ];
+        for (i, k) in more.drain(..).enumerate() { blocks.push(brainbend_doc::lesson::Block { id: format!("m{i}"), kind: k }); }
+        p.sanitize();
+        let files = crate::build(&p, Lms::None).unwrap();
+        let html = String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap();
+        assert_eq!(html.matches("\"color\":[200,30,30,255]").count(), 4, "each of the four carries its colored word");
+        // A lesson saved before holds these as plain strings, which are the words as they are (no Markdown).
+        let old: BlockKind = serde_json::from_str(r#"{"Heading":{"text":"2*3*4 and **x**","level":1}}"#).unwrap();
+        match old { BlockKind::Heading { text, .. } => assert_eq!((text.text.as_str(), text.runs.is_none()), ("2*3*4 and **x**", true)), _ => unreachable!() }
+        let old: BlockKind = serde_json::from_str(r#"{"Image":{"asset":null,"alt":"","caption":"A *star*","width":"Full","decorative":false}}"#).unwrap();
+        match old { BlockKind::Image { caption, .. } => assert_eq!(caption.text, "A *star*"), _ => unreachable!() }
     }
 }

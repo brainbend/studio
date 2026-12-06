@@ -95,7 +95,7 @@ impl NativeMenu {
 
         // The app's own menu: About, Settings, the system's lines, Quit.
         let app = Submenu::new("BrainBend Studio", true);
-        let mut add = |parent: &Submenu, action: Action, label: String, accel: Option<Accelerator>, entries: &mut Vec<Entry>, ids: &mut HashMap<MenuId, Action>| {
+        let add = |parent: &Submenu, action: Action, label: String, accel: Option<Accelerator>, entries: &mut Vec<Entry>, ids: &mut HashMap<MenuId, Action>| {
             let (item, id) = match action {
                 Action::Cmd(c) if is_switch(c) => { let it = CheckMenuItem::new(label, true, false, accel); let id = it.id().clone(); let _ = parent.append(&it); (Native::Switch(it), id) }
                 _ => { let it = MenuItem::new(label, true, accel); let id = it.id().clone(); let _ = parent.append(&it); (Native::Plain(it), id) }
@@ -157,7 +157,7 @@ impl NativeMenu {
         for e in self.entries.iter_mut() {
             let (enabled, checked) = match e.action {
                 Action::Cmd(c) => (app.cmd_enabled(c), app.cmd_checked(c)),
-                Action::Insert(_) => (app.project.is_some() && !app.try_mode, None),
+                Action::Insert(_) => (app.project.is_some(), None),
             };
             if enabled != e.enabled {
                 match &e.item { Native::Plain(i) => i.set_enabled(enabled), Native::Switch(i) => i.set_enabled(enabled) }
@@ -179,7 +179,7 @@ mod tests {
     fn the_native_menus_are_the_commands_menus_with_the_insert_menu_listing_what_one_click_adds() {
         let l = lines();
         let names: Vec<&str> = l.iter().map(|m| m.0).collect();
-        assert_eq!(names, ["File", "Edit", "View", "Insert", "Tools", "Window", "Help"]);
+        assert_eq!(names, ["File", "Edit", "View", "Insert", "Arrange", "Tools", "Window", "Help"]);
         let insert = &l.iter().find(|m| m.0 == "Insert").unwrap().1;
         assert!(insert.iter().all(|x| matches!(x, Line::Insert(..))) && insert.len() >= 6, "the objects that are added by one click");
         let edit = &l.iter().find(|m| m.0 == "Edit").unwrap().1;

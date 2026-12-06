@@ -63,7 +63,19 @@ impl ItemsStyle {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Item {
     pub title: String,
-    pub body: String,
+    pub body: Rich,
+}
+
+/// One piece of text of a block, plain or with formatting, to be read and replaced alike.
+pub enum TextMut<'a> {
+    Plain(&'a mut String),
+    Rich(&'a mut Rich),
+}
+
+impl TextMut<'_> {
+    pub fn get(&self) -> &str { match self { TextMut::Plain(s) => s, TextMut::Rich(r) => &r.text } }
+    /// Replace the words; formatted text keeps the formatting of the characters that stay.
+    pub fn set(&mut self, new: &str) { match self { TextMut::Plain(s) => **s = new.to_string(), TextMut::Rich(r) => r.edit_text(new) } }
 }
 
 /// How wide an image block is drawn.
@@ -79,21 +91,22 @@ pub enum ImageWidth {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BlockKind {
-    Heading { text: String, level: u8 },
+    /// 1, 2 or 3: published as H2, H3 or H4 under the section's title, which is the H1.
+    Heading { #[serde(deserialize_with = "crate::rich::plain_or_rich")] text: Rich, level: u8 },
     /// Paragraphs, bullets and numbers in the Markdown subset.
-    Text { text: String },
-    Image { asset: Option<String>, alt: String, caption: String, width: ImageWidth, decorative: bool, #[serde(default)] crop: Option<[f32; 4]> },
+    Text { text: Rich },
+    Image { asset: Option<String>, alt: String, #[serde(deserialize_with = "crate::rich::plain_or_rich")] caption: Rich, width: ImageWidth, decorative: bool, #[serde(default)] crop: Option<[f32; 4]> },
     /// A picture beside text; on narrow screens they stack.
-    ImageText { asset: Option<String>, alt: String, text: String, image_right: bool, #[serde(default)] crop: Option<[f32; 4]> },
-    Video { asset: Option<String>, captions: Option<String>, caption: String },
-    Audio { asset: Option<String>, caption: String },
+    ImageText { asset: Option<String>, alt: String, text: Rich, image_right: bool, #[serde(default)] crop: Option<[f32; 4]> },
+    Video { asset: Option<String>, captions: Option<String>, #[serde(deserialize_with = "crate::rich::plain_or_rich")] caption: Rich },
+    Audio { asset: Option<String>, #[serde(deserialize_with = "crate::rich::plain_or_rich")] caption: Rich },
     /// A button that opens a web or mail address.
     Button { label: String, url: String },
     Divider,
     Spacer,
-    Quote { text: String, by: String },
+    Quote { #[serde(deserialize_with = "crate::rich::plain_or_rich")] text: Rich, #[serde(deserialize_with = "crate::rich::plain_or_rich")] by: Rich },
     /// A large callout sentence.
-    Statement { text: String },
+    Statement { #[serde(deserialize_with = "crate::rich::plain_or_rich")] text: Rich },
     Items { style: ItemsStyle, items: Vec<Item> },
     /// A graded or survey question (any style the slide player supports).
     KnowledgeCheck(Question),
@@ -107,7 +120,7 @@ impl BlockKind {
             BlockKind::Heading { .. } => "Heading",
             BlockKind::Text { .. } => "Text",
             BlockKind::Image { .. } => "Image",
-            BlockKind::ImageText { .. } => "Image and text",
+            BlockKind::ImageText { .. } => "Image and Text",
             BlockKind::Video { .. } => "Video",
             BlockKind::Audio { .. } => "Audio",
             BlockKind::Button { .. } => "Button",
@@ -116,8 +129,17 @@ impl BlockKind {
             BlockKind::Quote { .. } => "Quote",
             BlockKind::Statement { .. } => "Statement",
             BlockKind::Items { style, .. } => style.label(),
-            BlockKind::KnowledgeCheck(_) => "Knowledge check",
+            BlockKind::KnowledgeCheck(_) => "Knowledge Check",
             BlockKind::Continue { .. } => "Continue",
+        }
+    }
+
+    /// The layout a block was given, when it has more than one to choose from (an items block's style is already in its label).
+    pub fn variant(&self) -> Option<&'static str> {
+        match self {
+            BlockKind::Image { width, .. } => Some(match width { ImageWidth::Full => "Full width", ImageWidth::Medium => "Medium", ImageWidth::Small => "Small" }),
+            BlockKind::ImageText { image_right, .. } => Some(if *image_right { "Picture right" } else { "Picture left" }),
+            _ => None,
         }
     }
 
@@ -126,16 +148,16 @@ impl BlockKind {
         let items = |style, a: &str, b: &str| BlockKind::Items { style, items: vec![Item { title: a.into(), body: "Add the details here.".into() }, Item { title: b.into(), body: "Add the details here.".into() }] };
         vec![
             ("Text", vec![
-                BlockKind::Heading { text: "Heading".into(), level: 2 },
-                BlockKind::Text { text: "Write your text here. Use **bold**, *italic*, [links](https://example.com), and lines starting with - for bullets.".into() },
+                BlockKind::Heading { text: "Heading".into(), level: 1 },
+                BlockKind::Text { text: Rich::from_markdown("Write your text here. Use **bold**, *italic*, [links](https://example.com), and lines starting with - for bullets.") },
                 BlockKind::Quote { text: "A quotation worth remembering.".into(), by: "Someone".into() },
                 BlockKind::Statement { text: "The one thing to remember.".into() },
             ]),
             ("Media", vec![
-                BlockKind::Image { asset: None, alt: String::new(), caption: String::new(), width: ImageWidth::Full, decorative: false, crop: None },
+                BlockKind::Image { asset: None, alt: String::new(), caption: Rich::default(), width: ImageWidth::Full, decorative: false, crop: None },
                 BlockKind::ImageText { asset: None, alt: String::new(), text: "Describe the picture here.".into(), image_right: false, crop: None },
-                BlockKind::Video { asset: None, captions: None, caption: String::new() },
-                BlockKind::Audio { asset: None, caption: String::new() },
+                BlockKind::Video { asset: None, captions: None, caption: Rich::default() },
+                BlockKind::Audio { asset: None, caption: Rich::default() },
             ]),
             ("Interactive", vec![
                 items(ItemsStyle::Accordion, "First topic", "Second topic"),
@@ -155,18 +177,20 @@ impl BlockKind {
     }
 
     /// Every piece of author-written text in the block (for find, replace and spelling).
-    pub fn texts_mut(&mut self) -> Vec<&mut String> {
+    pub fn texts_mut(&mut self) -> Vec<TextMut<'_>> {
+        use TextMut::{Plain as P, Rich as R};
         match self {
-            BlockKind::Heading { text, .. } | BlockKind::Text { text } | BlockKind::Statement { text } => vec![text],
-            BlockKind::Image { alt, caption, .. } => vec![alt, caption],
-            BlockKind::ImageText { alt, text, .. } => vec![alt, text],
-            BlockKind::Video { caption, .. } | BlockKind::Audio { caption, .. } => vec![caption],
-            BlockKind::Button { label, .. } | BlockKind::Continue { label } => vec![label],
-            BlockKind::Quote { text, by } => vec![text, by],
-            BlockKind::Items { items, .. } => items.iter_mut().flat_map(|i| [&mut i.title, &mut i.body]).collect(),
+            BlockKind::Heading { text, .. } | BlockKind::Statement { text } => vec![R(text)],
+            BlockKind::Text { text } => vec![R(text)],
+            BlockKind::Image { alt, caption, .. } => vec![P(alt), R(caption)],
+            BlockKind::ImageText { alt, text, .. } => vec![P(alt), R(text)],
+            BlockKind::Video { caption, .. } | BlockKind::Audio { caption, .. } => vec![R(caption)],
+            BlockKind::Button { label, .. } | BlockKind::Continue { label } => vec![P(label)],
+            BlockKind::Quote { text, by } => vec![R(text), R(by)],
+            BlockKind::Items { items, .. } => items.iter_mut().flat_map(|i| [P(&mut i.title), R(&mut i.body)]).collect(),
             BlockKind::KnowledgeCheck(q) => {
-                let mut v: Vec<&mut String> = vec![&mut q.prompt, &mut q.feedback_correct, &mut q.feedback_incorrect];
-                v.extend(q.choices.iter_mut().map(|c| &mut c.text));
+                let mut v: Vec<TextMut<'_>> = vec![P(&mut q.prompt), P(&mut q.feedback_correct), P(&mut q.feedback_incorrect)];
+                v.extend(q.choices.iter_mut().map(|c| P(&mut c.text)));
                 v
             }
             BlockKind::Divider | BlockKind::Spacer => vec![],
@@ -174,7 +198,7 @@ impl BlockKind {
     }
 
     pub fn texts(&self) -> Vec<String> {
-        self.clone().texts_mut().into_iter().map(|t| t.clone()).collect()
+        self.clone().texts_mut().into_iter().map(|t| t.get().to_string()).collect()
     }
 
     /// The media this block uses.
@@ -204,17 +228,108 @@ pub struct Section {
     #[serde(default)]
     pub summary: String,
     pub blocks: Vec<Block>,
+    /// A picture for the section's header, used by the Picture header style.
+    #[serde(default)]
+    pub image: Option<String>,
+    /// The look of this section's header. None: the lesson's `header_style`, which is what a file from before each section had its own holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header_style: Option<HeaderStyle>,
+}
+
+impl Section {
+    /// How this section's header looks, given the lesson it is in.
+    pub fn header(&self, lesson: &WebLesson) -> HeaderStyle { self.header_style.unwrap_or(lesson.header_style) }
+}
+
+/// How each section's header (its title, summary and progress) looks.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeaderStyle {
+    /// Left-aligned on a soft band.
+    #[default]
+    Band,
+    /// Centered on a soft band.
+    Centered,
+    /// White text on the lesson's dark color.
+    Bold,
+    /// White text over the section's picture (the dark color when it has none).
+    Picture,
+    /// Just the title, with a rule under it, on the page itself.
+    Minimal,
+}
+
+impl HeaderStyle {
+    pub const ALL: [HeaderStyle; 5] = [Self::Band, Self::Centered, Self::Bold, Self::Picture, Self::Minimal];
+    pub fn label(self) -> &'static str { match self { Self::Band => "Band", Self::Centered => "Centered Band", Self::Bold => "Bold (Dark)", Self::Picture => "Picture", Self::Minimal => "Minimal" } }
+    pub fn key(self) -> &'static str { match self { Self::Band => "band", Self::Centered => "centered", Self::Bold => "bold", Self::Picture => "picture", Self::Minimal => "minimal" } }
+    pub fn from_key(k: &str) -> Option<HeaderStyle> { Self::ALL.into_iter().find(|s| s.key() == k || s.label().eq_ignore_ascii_case(k)) }
 }
 
 /// The title banner at the top of the lesson.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cover {
     pub subtitle: String,
     /// A short paragraph under the title on the title page.
     #[serde(default)]
     pub description: String,
     pub image: Option<String>,
+    /// How the title page is laid out.
+    #[serde(default)]
+    pub style: CoverStyle,
+    /// Where the logo was kept before it became the lesson's own (`WebLesson::logo`). Read from old files, never written.
+    #[serde(default, skip_serializing)]
+    pub logo: Option<String>,
+    /// A Start / Continue button on the title page. Off, learners choose the section they want from its card.
+    #[serde(default = "default_true")]
+    pub start_button: bool,
+}
+
+impl Default for Cover {
+    fn default() -> Self { Cover { subtitle: String::new(), description: String::new(), image: None, style: CoverStyle::default(), logo: None, start_button: true } }
+}
+
+/// The layouts of the title page. The side in a split names where the picture goes; in the overlay styles the picture fills the page behind the text.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoverStyle {
+    /// Text in the middle, the picture under it.
+    Centered,
+    /// The picture fills the page, the text in the middle over it.
+    CenteredOverlay,
+    /// Text at the left, the picture under it.
+    Left,
+    /// The picture fills the page, the text at the left over it.
+    LeftOverlay,
+    /// The picture, inset, at the left; the text beside it.
+    SplitLeft,
+    /// The picture, inset, at the right; the text beside it.
+    #[default]
+    SplitRight,
+    /// The picture fills the left half, edge to edge.
+    SplitImageLeft,
+    /// The picture fills the right half, edge to edge.
+    SplitImageRight,
+}
+
+impl CoverStyle {
+    pub const ALL: [CoverStyle; 8] = [Self::Centered, Self::CenteredOverlay, Self::Left, Self::LeftOverlay, Self::SplitLeft, Self::SplitRight, Self::SplitImageLeft, Self::SplitImageRight];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Centered => "Centered", Self::CenteredOverlay => "Centered Overlay", Self::Left => "Left", Self::LeftOverlay => "Left Overlay",
+            Self::SplitLeft => "Split Left", Self::SplitRight => "Split Right", Self::SplitImageLeft => "Split Image Left", Self::SplitImageRight => "Split Image Right",
+        }
+    }
+    /// The name the published page uses.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Centered => "centered", Self::CenteredOverlay => "centered_overlay", Self::Left => "left", Self::LeftOverlay => "left_overlay",
+            Self::SplitLeft => "split_left", Self::SplitRight => "split_right", Self::SplitImageLeft => "split_image_left", Self::SplitImageRight => "split_image_right",
+        }
+    }
+    pub fn from_key(k: &str) -> Option<CoverStyle> { Self::ALL.into_iter().find(|s| s.key() == k || s.label().eq_ignore_ascii_case(k)) }
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -226,6 +341,9 @@ pub struct WebLesson {
     /// Show the section menu (a sidebar on wide screens, a drawer on phones).
     #[serde(default = "default_true")]
     pub show_menu: bool,
+    /// Open on the table of contents (the title page with a card for each section). Off, learners start in the first section.
+    #[serde(default = "default_true")]
+    pub show_toc: bool,
     #[serde(default)]
     pub cover: Option<Cover>,
     /// Overrides the theme's primary (buttons, progress, highlights) and secondary colors.
@@ -233,9 +351,110 @@ pub struct WebLesson {
     pub primary: Option<Rgba>,
     #[serde(default)]
     pub secondary: Option<Rgba>,
+    /// How learners move between sections and how their progress shows.
+    #[serde(default)]
+    pub nav: Navigation,
+    /// The look of the header of a section that has none of its own (see `Section::header_style`).
+    #[serde(default)]
+    pub header_style: HeaderStyle,
+    /// Blocks fade in as they scroll into view. Off for a learner who prefers reduced motion, whatever this says.
+    #[serde(default)]
+    pub animate_blocks: bool,
+    /// The lesson's logo: on the title page and in the bar at the top of each section.
+    #[serde(default)]
+    pub logo: Option<String>,
+    /// How round corners are, in pixels (0 to `CORNER_MAX`): cards, images, fields and menus take it as it is, and buttons, chips and
+    /// badges take one and a half times as much, so the top of the range makes them pills. A new lesson has the 4 px corner of Studio's own screens;
+    /// a lesson saved before this setting existed reads as 18, the look it was published with.
+    #[serde(default = "old_corner_radius")]
+    pub corner_radius: u32,
+}
+
+fn old_corner_radius() -> u32 { 18 }
+
+/// The largest corner radius a lesson can have.
+pub const CORNER_MAX: u32 = 24;
+
+/// Ready-made corner radii: (key, label, pixels).
+pub const CORNER_PRESETS: [(&str, &str, u32); 4] = [("square", "Square", 0), ("subtle", "Subtle", 4), ("rounded", "Rounded", 12), ("pill", "Pill", CORNER_MAX)];
+
+/// The radius of the preset with this key or label.
+pub fn corner_preset(k: &str) -> Option<u32> {
+    CORNER_PRESETS.iter().find(|p| p.0 == k.trim() || p.1.eq_ignore_ascii_case(k.trim())).map(|p| p.2)
+}
+
+/// The navigation of a published web lesson. (Whether it shows at all is `WebLesson::show_menu`.)
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Navigation {
+    #[serde(default)]
+    pub style: NavStyle,
+    /// A search box in the navigation that finds sections by their words.
+    #[serde(default)]
+    pub search: bool,
+    /// A section opens only when the ones before it are complete.
+    #[serde(default)]
+    pub sequential: bool,
+    /// Learners can mark a section complete themselves.
+    #[serde(default)]
+    pub mark_complete: bool,
+    #[serde(default)]
+    pub progress: ProgressStyle,
+}
+
+/// Where the list of sections is.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NavStyle {
+    /// A column at the left (a drawer on a phone).
+    #[default]
+    Sidebar,
+    /// A bubble at the bottom left that opens the list.
+    Compact,
+    /// A list that slides down from the top bar.
+    Overlay,
+}
+
+impl NavStyle {
+    pub const ALL: [NavStyle; 3] = [Self::Sidebar, Self::Compact, Self::Overlay];
+    pub fn label(self) -> &'static str { match self { Self::Sidebar => "Sidebar", Self::Compact => "Compact (bubble)", Self::Overlay => "Overlay (slides down)" } }
+    pub fn key(self) -> &'static str { match self { Self::Sidebar => "sidebar", Self::Compact => "compact", Self::Overlay => "overlay" } }
+    pub fn from_key(k: &str) -> Option<NavStyle> { Self::ALL.into_iter().find(|s| s.key() == k || s.label().eq_ignore_ascii_case(k)) }
+}
+
+/// How progress shows.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressStyle {
+    #[default]
+    Bar,
+    Circle,
+    /// Only whether it is complete.
+    Status,
+}
+
+impl ProgressStyle {
+    pub const ALL: [ProgressStyle; 3] = [Self::Bar, Self::Circle, Self::Status];
+    pub fn label(self) -> &'static str { match self { Self::Bar => "Horizontal bar", Self::Circle => "Circle", Self::Status => "Complete / incomplete" } }
+    pub fn key(self) -> &'static str { match self { Self::Bar => "bar", Self::Circle => "circle", Self::Status => "status" } }
+    pub fn from_key(k: &str) -> Option<ProgressStyle> { Self::ALL.into_iter().find(|s| s.key() == k || s.label().eq_ignore_ascii_case(k)) }
 }
 
 impl WebLesson {
+    /// How much of the usual rounding is kept: every corner size in the published page is multiplied by this.
+    pub fn corner_scale(&self) -> f32 { self.corner_radius.min(CORNER_MAX) as f32 / 18.0 }
+    /// The corner of a button, chip or badge as CSS: one and a half times the radius, which is a pill from about 18 up.
+    pub fn button_corner_css(&self) -> String { format!("{}px", self.corner_radius.min(CORNER_MAX) as f32 * 1.5) }
+
+    /// Bring an older file up to date: a logo kept on the cover becomes the lesson's.
+    pub fn migrate(&mut self) {
+        if let Some(c) = self.cover.as_mut() {
+            if let Some(l) = c.logo.take() { if self.logo.is_none() { self.logo = Some(l); } }
+        }
+    }
+
     /// A starter lesson: one section with a heading and a paragraph.
     pub fn starter() -> Self {
         WebLesson {
@@ -244,15 +463,23 @@ impl WebLesson {
                 title: "Welcome".into(),
                 summary: String::new(),
                 blocks: vec![
-                    Block { id: "block-1".into(), kind: BlockKind::Heading { text: "Why this matters".into(), level: 2 } },
+                    Block { id: "block-1".into(), kind: BlockKind::Heading { text: "Why this matters".into(), level: 1 } },
                     Block { id: "block-2".into(), kind: BlockKind::Text { text: "Tell learners what this lesson covers and why it matters.".into() } },
                 ],
+                image: None,
+                header_style: None,
             }],
             completion: Completion::default(),
             show_menu: true,
+            show_toc: true,
             cover: Some(Cover::default()),
             primary: None,
             secondary: None,
+            nav: Navigation::default(),
+            header_style: HeaderStyle::default(),
+            animate_blocks: false,
+            logo: None,
+            corner_radius: 4,
         }
     }
 
@@ -288,13 +515,23 @@ impl Project {
         if l.sections.is_empty() {
             out.push(issue(Severity::Error, at(0, None), "The lesson has no sections.".into()));
         }
+        let has_questions = l.sections.iter().any(|s| s.blocks.iter().any(|b| matches!(b.kind, BlockKind::KnowledgeCheck(_))));
+        out.extend(self.completion_issues(has_questions, l.sections.len(), "sections"));
         for (si, s) in l.sections.iter().enumerate() {
             if s.title.trim().is_empty() { out.push(issue(Severity::Warning, at(si, None), format!("Section {} has no title, so the menu shows it blank.", si + 1))); }
             if s.blocks.is_empty() { out.push(issue(Severity::Warning, at(si, None), format!("Section {} has no blocks.", si + 1))); }
+            // The section's title is the H1, and a heading goes down one level at a time (the page publishes the one that fits when it does not).
+            let mut last = 1u8;
             for (bi, b) in s.blocks.iter().enumerate() {
                 let here = |sev, m: &str| issue(sev, at(si, Some(bi)), format!("Section {}, block {} ({}): {m}", si + 1, bi + 1, b.kind.label()));
+                if let BlockKind::Heading { level, .. } = &b.kind {
+                    let want = (*level).clamp(1, 3) + 1;
+                    if want > last + 1 { out.push(here(Severity::Warning, &format!("is an H{want} with no H{} above it, so it is published as an H{}.", want - 1, last + 1))); }
+                    last = want.min(last + 1);
+                }
                 match &b.kind {
-                    BlockKind::Heading { text, .. } | BlockKind::Text { text } | BlockKind::Statement { text } | BlockKind::Quote { text, .. } if text.trim().is_empty() => out.push(here(Severity::Warning, "has no text.")),
+                    BlockKind::Heading { text, .. } | BlockKind::Statement { text } | BlockKind::Quote { text, .. } if text.trim().is_empty() => out.push(here(Severity::Warning, "has no text.")),
+                    BlockKind::Text { text } if text.trim().is_empty() => out.push(here(Severity::Warning, "has no text.")),
                     BlockKind::Image { asset, alt, decorative, .. } => {
                         if !asset.as_ref().is_some_and(|a| self.assets.contains_key(a)) { out.push(here(Severity::Error, "has no picture.")); }
                         else if alt.trim().is_empty() && !decorative { out.push(here(Severity::Warning, "has no alt text (describe it, or mark it decorative).")); }
@@ -428,6 +665,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_lesson_saved_before_header_styles_keeps_its_band() {
+        let l = WebLesson::starter();
+        let mut v = serde_json::to_value(&l).unwrap();
+        v.as_object_mut().unwrap().remove("header_style");
+        v.as_object_mut().unwrap().remove("animate_blocks");
+        v["sections"][0].as_object_mut().unwrap().remove("image");
+        let back: WebLesson = serde_json::from_value(v).unwrap();
+        assert_eq!((back.header_style, back.sections[0].image.clone(), back.animate_blocks), (HeaderStyle::Band, None, false));
+        // A section with no style of its own takes the lesson's, which is how a file from before each section had its own looks.
+        let mut old = WebLesson::starter();
+        old.header_style = HeaderStyle::Bold;
+        assert_eq!(old.sections[0].header(&old), HeaderStyle::Bold);
+        old.sections[0].header_style = Some(HeaderStyle::Minimal);
+        assert_eq!(old.sections[0].header(&old), HeaderStyle::Minimal);
+        let json = serde_json::to_string(&WebLesson::starter()).unwrap();
+        assert!(!json.contains("\"header_style\":null"), "an unset style is not written");
+        for st in HeaderStyle::ALL { assert_eq!(HeaderStyle::from_key(st.key()), Some(st)); assert_eq!(HeaderStyle::from_key(st.label()), Some(st)); }
+    }
+
+    #[test]
+    fn a_lesson_saved_before_navigation_options_keeps_its_sidebar_and_bar() {
+        let l = WebLesson::starter();
+        let mut v = serde_json::to_value(&l).unwrap();
+        v.as_object_mut().unwrap().remove("nav");
+        let back: WebLesson = serde_json::from_value(v).unwrap();
+        assert_eq!(back.nav, Navigation::default());
+        assert_eq!((back.nav.style, back.nav.progress, back.nav.sequential), (NavStyle::Sidebar, ProgressStyle::Bar, false));
+        for st in NavStyle::ALL { assert_eq!(NavStyle::from_key(st.key()), Some(st)); }
+        for st in ProgressStyle::ALL { assert_eq!(ProgressStyle::from_key(st.label()), Some(st)); }
+    }
+
+    #[test]
+    fn a_cover_saved_before_styles_looks_as_it_did_and_every_style_has_a_name() {
+        let c: Cover = serde_json::from_str(r#"{"subtitle":"a","description":"b","image":null}"#).unwrap();
+        assert_eq!((c.style, c.start_button, c.logo.is_none()), (CoverStyle::SplitRight, true, true));
+        let mut l = WebLesson::starter();
+        l.cover = Some(Cover { logo: Some("mark".into()), ..Default::default() });
+        l.migrate();
+        assert_eq!((l.logo.as_deref(), l.cover.unwrap().logo), (Some("mark"), None), "a logo kept on the cover becomes the lesson's");
+        for st in CoverStyle::ALL {
+            assert_eq!(CoverStyle::from_key(st.key()), Some(st));
+            assert_eq!(CoverStyle::from_key(st.label()), Some(st));
+            let back: Cover = serde_json::from_str(&serde_json::to_string(&Cover { style: st, ..Default::default() }).unwrap()).unwrap();
+            assert_eq!(back.style, st);
+        }
+    }
+
+    #[test]
     fn a_new_web_lesson_has_a_section_and_survives_json() {
         let p = Project::new_web_lesson("L", ProjectKind::WebLesson);
         assert!(p.is_web());
@@ -451,6 +736,43 @@ mod tests {
     }
 
     #[test]
+    fn the_check_flags_completion_rules_that_cannot_be_met() {
+        use crate::CompletionRules;
+        let mut p = Project::new_web_lesson("L", ProjectKind::WebLesson);
+        assert!(!p.check_lesson().iter().any(|i| i.message.contains("Completion")), "no rules, nothing to flag");
+        p.completion = Some(CompletionRules { quiz_passed: true, viewed_count: Some(9), ..Default::default() });
+        let msgs: Vec<String> = p.check_lesson().into_iter().map(|i| i.message).collect();
+        assert!(msgs.iter().any(|m| m.contains("no questions")), "{msgs:?}");
+        assert!(msgs.iter().any(|m| m.contains("9 sections viewed")), "{msgs:?}");
+        let r = CompletionRules::from_web(crate::lesson::Completion::Both);
+        assert!(r.all_viewed && r.quiz_passed && !r.any && r.count() == 2);
+        assert_eq!(CompletionRules::default_for(true), CompletionRules { quiz_completed: true, ..Default::default() });
+    }
+
+    #[test]
+    fn only_blocks_with_a_choice_of_layout_name_one() {
+        let all: Vec<BlockKind> = BlockKind::catalog().into_iter().flat_map(|(_, v)| v).collect();
+        let named: Vec<&str> = all.iter().filter_map(|k| k.variant()).collect();
+        assert!(named.contains(&"Full width") && named.contains(&"Picture left"), "{named:?}");
+        assert!(all.iter().filter(|k| matches!(k, BlockKind::Heading { .. } | BlockKind::Text { .. } | BlockKind::Items { .. })).all(|k| k.variant().is_none()));
+    }
+
+    #[test]
+    fn the_check_flags_a_heading_that_skips_a_level() {
+        let mut p = Project::new_web_lesson("L", ProjectKind::WebLesson);
+        let h = |i: usize, level: u8| Block { id: format!("h{i}"), kind: BlockKind::Heading { text: "T".into(), level } };
+        // H2, H3, H4 in order, and a step back up, are fine.
+        p.lesson.as_mut().unwrap().sections[0].blocks = vec![h(0, 1), h(1, 2), h(2, 3), h(3, 1)];
+        assert!(!p.check_lesson().iter().any(|i| i.message.contains("published as an")), "{:?}", p.check_lesson());
+        // An H4 straight under the section's H1 skips two levels.
+        p.lesson.as_mut().unwrap().sections[0].blocks = vec![h(0, 3)];
+        assert!(p.check_lesson().iter().any(|i| i.message.contains("is an H4 with no H3 above it, so it is published as an H2")), "{:?}", p.check_lesson());
+        // An H3 right after an H2 is fine; an H4 right after an H2 is not.
+        p.lesson.as_mut().unwrap().sections[0].blocks = vec![h(0, 1), h(1, 3)];
+        assert!(p.check_lesson().iter().any(|i| i.message.contains("is an H4 with no H3 above it, so it is published as an H3")), "{:?}", p.check_lesson());
+    }
+
+    #[test]
     fn markdown_parses_paragraphs_lists_and_inline_styles() {
         let md = parse_markdown("Read **this** and *that* [here](https://x.com) [bad](javascript:alert(1))\n\n- one\n- two\n\n1. first\n2. second");
         assert_eq!(md.len(), 3);
@@ -466,7 +788,19 @@ mod tests {
     #[test]
     fn block_text_is_reachable_for_search() {
         let mut k = BlockKind::Items { style: ItemsStyle::Tabs, items: vec![Item { title: "A".into(), body: "b".into() }] };
-        for t in k.texts_mut() { t.push('!'); }
+        for mut t in k.texts_mut() { let n = format!("{}!", t.get()); t.set(&n); }
         assert_eq!(k.texts(), vec!["A!".to_string(), "b!".to_string()]);
+    }
+
+    #[test]
+    fn the_completion_rules_read_as_a_sentence() {
+        use crate::CompletionRules;
+        assert_eq!(CompletionRules { quiz_passed: true, ..Default::default() }.summary("Slides"), "Quiz Passed");
+        assert_eq!(CompletionRules { all_viewed: true, quiz_passed: true, ..Default::default() }.summary("Sections"), "All Sections Viewed and Quiz Passed");
+        assert_eq!(CompletionRules { viewed_count: Some(3), quiz_completed: true, any: true, ..Default::default() }.summary("Slides"), "At Least 3 Slides Viewed or Quiz Completed");
+        assert!(CompletionRules::default().summary("Slides").starts_with("No conditions"));
+        let q = CompletionRules { quiz_passed: true, ..Default::default() };
+        assert_eq!(q.summary_with_trigger("Slides", true), "Quiz Passed, or at once when a trigger completes it");
+        assert_eq!(CompletionRules { ignore_trigger: true, ..q }.summary_with_trigger("Slides", true), "Quiz Passed");
     }
 }

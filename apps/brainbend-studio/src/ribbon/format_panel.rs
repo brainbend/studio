@@ -1,6 +1,7 @@
 //! The formatting accordion of the Properties tab, laid out like a game-engine inspector: a bar for each group that opens to
 //! rows, each with its name on the left and its control on the right. The controls edit the same data as the ribbon's.
 use super::*;
+use crate::panel;
 
 const BAR_H: f32 = 24.0;
 const ROW_H: f32 = 22.0;
@@ -104,8 +105,8 @@ fn triangle_button(ui: &mut egui::Ui, down: bool, tip: &str) -> egui::Response {
 pub(crate) fn expand_buttons(ui: &mut egui::Ui) {
     let mut ask = None;
     // Right-to-left, so Collapse all is added first and ends up on the right.
-    if triangle_button(ui, false, "Collapse all").clicked() { ask = Some(false); }
-    if triangle_button(ui, true, "Expand all").clicked() { ask = Some(true); }
+    if triangle_button(ui, false, "Collapse All").clicked() { ask = Some(false); }
+    if triangle_button(ui, true, "Expand All").clicked() { ask = Some(true); }
     if let Some(expand) = ask {
         let pass = ui.ctx().cumulative_pass_nr();
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-all"), (pass, expand)));
@@ -113,18 +114,15 @@ pub(crate) fn expand_buttons(ui: &mut egui::Ui) {
     }
 }
 
-/// One setting: its name on the left, its control filling the rest of the row.
+/// One setting: its name on the left (or above, in a narrow panel), its control filling the rest of the row. The same row as every other panel's
+/// (`crate::panel::row`), so the Properties panels of slides, layers and objects line up with Project Settings and a web lesson's panels.
 pub(crate) fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, f32)) {
-    let total = ui.available_width();
-    let label_w = (total * 0.36).clamp(60.0, 104.0);
-    let ctrl_w = (total - label_w - ui.spacing().item_spacing.x).max(40.0);
-    ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(egui::vec2(label_w, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.set_min_size(egui::vec2(label_w, ROW_H));
-            ui.add(egui::Label::new(egui::RichText::new(label).color(ui.visuals().text_color().gamma_multiply(0.85))).truncate());
-        });
-        ui.allocate_ui_with_layout(egui::vec2(ctrl_w, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| { ui.set_min_size(egui::vec2(ctrl_w, ROW_H)); add(ui, ctrl_w) });
-    });
+    crate::panel::row(ui, label, "", |ui, w| add(ui, w));
+}
+
+/// A row whose control returns whether it changed, for callers that need the answer back.
+pub(crate) fn row_value(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui, f32) -> bool) -> bool {
+    crate::panel::row(ui, label, "", |ui, w| add(ui, w))
 }
 
 /// A bar of the color, as wide as the row; it opens the same color choices as the ribbon.
@@ -152,10 +150,41 @@ pub(crate) fn color_field(ui: &mut egui::Ui, w: f32, cur: &mut Option<Rgba>, non
     changed
 }
 
-/// A drop-down as wide as the row: returns the choice made, if any.
+/// A drop-down exactly as wide as the row, its list filled by `content`. It is drawn here, not by egui's ComboBox (whose width varies by a few
+/// pixels with the layout it is in), so every drop-down of every panel starts and ends exactly where the fields beside it do. A long choice is
+/// cut short at the box.
+pub(crate) fn fit_combo(ui: &mut egui::Ui, id: &str, w: f32, shown: &str, content: impl FnOnce(&mut egui::Ui)) {
+    fit_combo_closing(ui, id, w, shown, egui::PopupCloseBehavior::CloseOnClick, content);
+}
+
+/// `fit_combo` with a choice of when its list closes (a list with a search box stays open until the click is outside it).
+pub(crate) fn fit_combo_closing(ui: &mut egui::Ui, id: &str, w: f32, shown: &str, close: egui::PopupCloseBehavior, content: impl FnOnce(&mut egui::Ui)) {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, ROW_H), egui::Sense::click());
+    resp.widget_info(|| {
+        let mut info = egui::WidgetInfo::new(egui::WidgetType::ComboBox);
+        info.enabled = true;
+        info.current_text_value = Some(shown.to_string());
+        info
+    });
+    if ui.is_rect_visible(rect) {
+        let v = *ui.style().interact(&resp);
+        ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, egui::StrokeKind::Inside);
+        let text_rect = egui::Rect::from_min_max(rect.min + egui::vec2(8.0, 0.0), egui::pos2(rect.right() - 22.0, rect.bottom()));
+        let galley = ui.painter().layout_no_wrap(shown.to_string(), egui::TextStyle::Button.resolve(ui.style()), v.fg_stroke.color);
+        let at = egui::pos2(text_rect.left(), rect.center().y - galley.size().y / 2.0);
+        ui.painter().with_clip_rect(text_rect).galley(at, galley, v.fg_stroke.color);
+        chevron(ui.painter(), egui::pos2(rect.right() - 12.0, rect.center().y), 3.5, v.fg_stroke.color);
+    }
+    egui::Popup::from_toggle_button_response(&resp).id(egui::Id::new(("fit-combo", id))).close_behavior(close).show(|ui| {
+        ui.set_min_width((w - 8.0).max(60.0));
+        content(ui);
+    });
+}
+
+/// A drop-down of plain choices: returns the choice made, if any.
 pub(crate) fn pick<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, w: f32, shown: &str, options: &[(T, &str)], cur: Option<T>) -> Option<T> {
     let mut picked = None;
-    egui::ComboBox::from_id_salt(id).width(w - 8.0).selected_text(shown).show_ui(ui, |ui| {
+    fit_combo(ui, id, w, shown, |ui| {
         for (v, l) in options {
             if ui.selectable_label(cur == Some(*v), *l).clicked() { picked = Some(*v); }
         }
@@ -193,7 +222,6 @@ impl App {
         if draws { panel_fill_and_line(ui, obj, &mut changed); }
         if draws && !is_line { panel_effects(ui, obj, &mut changed); }
         if !matches!(obj.kind, Kind::Hotspot) { panel_animation(ui, obj, &mut changed); }
-        self.panel_arrange(ui);
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("panel-compact"), false));
         if let (true, Some(before), Some(after)) = (changed, primary.as_ref(), edited.as_ref()) {
             self.apply_object_edit(ctx, before, after);
@@ -203,37 +231,25 @@ impl App {
     fn panel_text(&mut self, ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
         let open = matches!(obj.kind, Kind::Text);
         section(ui, "text", "Text Formatting", open, |ui| {
-            row(ui, "Style", |ui, _| self.text_styles_menu(ui));
-            row(ui, "Font", |ui, w| { *changed |= crate::font_store::font_menu(ui, "pf-font", &mut obj.style.font_family, w - 8.0); });
+            row(ui, "Style", |ui, w| self.text_styles_menu(ui, w));
+            row(ui, "Font", |ui, w| { *changed |= crate::font_store::font_menu(ui, "pf-font", &mut obj.style.font_family, w); });
             row(ui, "Size", |ui, w| {
-                *changed |= number(ui, (w - 104.0).max(44.0), &mut obj.style.size, 4.0..=400.0, " pt");
-                let sizes = ui.add_sized([22.0, ROW_H], egui::Button::new("▾")).on_hover_text("Common sizes");
-                egui::Popup::from_toggle_button_response(&sizes).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
-                    for z in [18.0, 24.0, 28.0, 32.0, 36.0, 40.0, 48.0, 60.0, 72.0, 96.0, 120.0] {
-                        if ui.selectable_label(obj.style.size == z, format!("{z:.0}")).clicked() { obj.style.size = z; *changed = true; }
-                    }
-                });
-                let cur = self.view.text_sel.and_then(|(a, _)| obj.char_fmts().get(a).and_then(|(_, f)| f.size)).unwrap_or(obj.style.size);
-                for (up, tip) in [(true, "Grow font"), (false, "Shrink font")] {
-                    if compact_text_button(ui, grow_job(ui, up), tip).clicked() {
-                        let next = step_size(cur, up);
-                        self.edit_text_range(move |o, a, b, whole| { if whole { o.style.size = next; } o.format_range(a, b, &Attr::Size(next)); });
-                    }
-                }
-            });
-            row(ui, "Color", |ui, w| {
-                let mut c = Some(obj.style.color);
-                if color_field(ui, w, &mut c, None) { if let Some(c) = c { obj.style.color = c; *changed = true; } }
+                *changed |= number(ui, w, &mut obj.style.size, 4.0..=400.0, " pt");
             });
             // While text is selected on the slide these format just the selection.
             let part = self.view.text_sel;
             let (ra, rb) = part.unwrap_or((0, usize::MAX));
             let span: Vec<Fmt> = obj.char_fmts().into_iter().enumerate().filter(|(i, _)| *i >= ra && *i < rb).map(|(_, (_, f))| f).collect();
             let all_strike = !span.is_empty() && span.iter().all(|f| f.strike.unwrap_or(false));
-            row(ui, "Highlight", |ui, w| {
-                let mut hl = span.first().and_then(|f| f.highlight);
-                if color_field(ui, w, &mut hl, Some("No highlight")) { self.edit_text_range(move |o, a, b, _| o.format_range(a, b, &Attr::Highlight(hl))); }
+            let mut hl = span.first().and_then(|f| f.highlight);
+            let mut hl_changed = false;
+            panel::pair(ui, ("Color", ""), ("Highlight", ""), |ui, w, i| {
+                if i == 0 {
+                    let mut c = Some(obj.style.color);
+                    if color_field(ui, w, &mut c, None) { if let Some(c) = c { obj.style.color = c; *changed = true; } }
+                } else { hl_changed = color_field(ui, w, &mut hl, Some("None")); }
             });
+            if hl_changed { self.edit_text_range(move |o, a, b, _| o.format_range(a, b, &Attr::Highlight(hl))); }
             row(ui, "Emphasis", |ui, _| {
                 if icon_button(ui, BOLD, obj.style.bold, "Bold (⌘B)").clicked() {
                     if part.is_some() { self.format_selection(Attr::ToggleBold); } else { obj.style.bold = !obj.style.bold; *changed = true; }
@@ -256,9 +272,9 @@ impl App {
                 let mut apply = false;
                 ui.add_enabled_ui(can, |ui| {
                     let clear_w = if cur.is_empty() { 0.0 } else { 26.0 };
-                    let r = ui.add_sized([(w - 8.0 - clear_w).max(40.0), ROW_H], egui::TextEdit::singleline(&mut text).hint_text("https://example.com")).on_hover_text("Where the chosen words (or all the text) link to. Press Enter to apply.");
+                    let r = ui.add_sized([(w - clear_w - if cur.is_empty() { 0.0 } else { 4.0 }).max(40.0), ROW_H], egui::TextEdit::singleline(&mut text).hint_text("https://example.com")).on_hover_text("Where the chosen words (or all the text) link to. Press Enter to apply.");
                     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { apply = true; }
-                    if !cur.is_empty() && icon_button(ui, '\u{e4f6}', false, "Remove link").clicked() { text.clear(); apply = true; }
+                    if !cur.is_empty() && icon_button(ui, '\u{e4f6}', false, "Remove Link").clicked() { text.clear(); apply = true; }
                 }).response.on_disabled_hover_text("This object has no text to link");
                 if apply {
                     let t = text.trim().to_string();
@@ -268,20 +284,22 @@ impl App {
                 }
                 ui.ctx().data_mut(|d| d.insert_temp(key, (cur, text)));
             });
-            row(ui, "Spacing", |ui, w| {
-                let cur = span.first().and_then(|f| f.spacing).unwrap_or(0.0);
-                let opts = [(-2.0f32, "Very tight"), (-1.0, "Tight"), (0.0, "Normal"), (2.0, "Loose"), (4.0, "Very loose")];
-                let shown = opts.iter().find(|(v, _)| (cur - v).abs() < 0.01).map(|o| o.1).unwrap_or("Custom");
-                if let Some(v) = pick(ui, "pf-spacing", w, shown, &opts, opts.iter().find(|(v, _)| (cur - v).abs() < 0.01).map(|o| o.0)) { self.edit_text_range(move |o, a, b, _| o.format_range(a, b, &Attr::Spacing(v))); }
+            let cur_sp = span.first().and_then(|f| f.spacing).unwrap_or(0.0);
+            let sp_opts = [(-2.0f32, "Very tight"), (-1.0, "Tight"), (0.0, "Normal"), (2.0, "Loose"), (4.0, "Very loose")];
+            let sp_shown = sp_opts.iter().find(|(v, _)| (cur_sp - v).abs() < 0.01).map(|o| o.1).unwrap_or("Custom");
+            let sp_hit = sp_opts.iter().find(|(v, _)| (cur_sp - v).abs() < 0.01).map(|o| o.0);
+            let case_opts = [(0u8, "Sentence case."), (1, "lowercase"), (2, "UPPERCASE"), (3, "Capitalize Each Word"), (4, "tOGGLE cASE")];
+            let (mut sp_pick, mut case_pick) = (None, None);
+            panel::pair(ui, ("Letter Spacing", ""), ("Case", ""), |ui, w, i| {
+                if i == 0 { sp_pick = pick(ui, "pf-spacing", w, sp_shown, &sp_opts, sp_hit); }
+                else { case_pick = pick(ui, "pf-case", w, "Change", &case_opts, None); }
             });
-            row(ui, "Case", |ui, w| {
+            if let Some(v) = sp_pick { self.edit_text_range(move |o, a, b, _| o.format_range(a, b, &Attr::Spacing(v))); }
+            if let Some(v) = case_pick {
                 use brainbend_doc::richtext::Case;
-                let opts = [(0u8, "Sentence case."), (1, "lowercase"), (2, "UPPERCASE"), (3, "Capitalize Each Word"), (4, "tOGGLE cASE")];
-                if let Some(v) = pick(ui, "pf-case", w, "Change case", &opts, None) {
-                    let c = [Case::Sentence, Case::Lower, Case::Upper, Case::Capitalize, Case::Toggle][v as usize];
-                    self.edit_text_range(move |o, a, b, _| o.change_case(a, b, c));
-                }
-            });
+                let c = [Case::Sentence, Case::Lower, Case::Upper, Case::Capitalize, Case::Toggle][v as usize];
+                self.edit_text_range(move |o, a, b, _| o.change_case(a, b, c));
+            }
             if ui.add_sized([ui.available_width(), ROW_H], egui::Button::new("Clear Formatting")).on_hover_text("Back to the object's plain text style").clicked() {
                 self.edit_text_range(|o, a, b, whole| {
                     o.format_range(a, b, &Attr::Clear);
@@ -294,69 +312,40 @@ impl App {
     fn panel_paragraph(&mut self, ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
         let mut list_click: Option<ListStyle> = None;
         section(ui, "paragraph", "Paragraph", false, |ui| {
-            row(ui, "Align", |ui, _| {
-                for (a, icon, tip) in [(Align::Left, ALIGN_L, "Align left"), (Align::Center, ALIGN_C, "Center"), (Align::Right, ALIGN_R, "Align right"), (Align::Justify, JUSTIFY, "Justify")] {
-                    if icon_button(ui, icon, obj.style.align == a, tip).clicked() { obj.style.align = a; *changed = true; }
-                }
+            panel::pair(ui, ("Align", ""), ("List", ""), |ui, _, i| {
+                ui.horizontal(|ui| {
+                    if i == 0 {
+                        for (a, icon, tip) in [(Align::Left, ALIGN_L, "Align left"), (Align::Center, ALIGN_C, "Center"), (Align::Right, ALIGN_R, "Align right"), (Align::Justify, JUSTIFY, "Justify")] {
+                            if icon_button(ui, icon, obj.style.align == a, tip).clicked() { obj.style.align = a; *changed = true; }
+                        }
+                    } else {
+                        let ls = obj.list_style();
+                        if icon_button(ui, LIST_BULLETS, ls == ListStyle::Bullet, "Bullets").clicked() { list_click = Some(if ls == ListStyle::Bullet { ListStyle::None } else { ListStyle::Bullet }); }
+                        if icon_button(ui, LIST_NUM, ls == ListStyle::Number, "Numbering").clicked() { list_click = Some(if ls == ListStyle::Number { ListStyle::None } else { ListStyle::Number }); }
+                        if icon_button(ui, INDENT_OUT, false, "Decrease indent").clicked() { self.edit_text_range(|o, a, b, _| o.format_range(a, b, &Attr::Indent(-1))); }
+                        if icon_button(ui, INDENT_IN, false, "Increase indent").clicked() { self.edit_text_range(|o, a, b, _| o.format_range(a, b, &Attr::Indent(1))); }
+                    }
+                });
             });
-            row(ui, "List", |ui, _| {
-                let ls = obj.list_style();
-                if icon_button(ui, LIST_BULLETS, ls == ListStyle::Bullet, "Bullets").clicked() { list_click = Some(if ls == ListStyle::Bullet { ListStyle::None } else { ListStyle::Bullet }); }
-                if icon_button(ui, LIST_NUM, ls == ListStyle::Number, "Numbering").clicked() { list_click = Some(if ls == ListStyle::Number { ListStyle::None } else { ListStyle::Number }); }
-                if icon_button(ui, INDENT_OUT, false, "Decrease indent").clicked() { self.edit_text_range(|o, a, b, _| o.format_range(a, b, &Attr::Indent(-1))); }
-                if icon_button(ui, INDENT_IN, false, "Increase indent").clicked() { self.edit_text_range(|o, a, b, _| o.format_range(a, b, &Attr::Indent(1))); }
+            let ls_opts = [(0.0f32, "Default"), (1.2, "1.0"), (1.38, "1.15"), (1.8, "1.5"), (2.4, "2.0"), (3.0, "2.5")];
+            let ls_hit = ls_opts.iter().find(|(v, _)| (obj.line_spacing - v).abs() < 0.01);
+            let va_opts = [(VAlign::Top, "Top"), (VAlign::Middle, "Middle"), (VAlign::Bottom, "Bottom")];
+            let va_shown = va_opts.iter().find(|o| o.0 == obj.style.valign).map(|o| o.1).unwrap_or("Top");
+            let (mut ls_pick, mut va_pick) = (None, None);
+            let va_cur = obj.style.valign;
+            panel::pair(ui, ("Line Spacing", ""), ("Vertical", "Where the text sits in its box"), |ui, w, i| {
+                if i == 0 { ls_pick = pick(ui, "pf-linespace", w, ls_hit.map(|o| o.1).unwrap_or("Custom"), &ls_opts, ls_hit.map(|o| o.0)); }
+                else { va_pick = pick(ui, "pf-valign", w, va_shown, &va_opts, Some(va_cur)); }
             });
-            row(ui, "Line spacing", |ui, w| {
-                let opts = [(0.0f32, "Default"), (1.2, "1.0"), (1.38, "1.15"), (1.8, "1.5"), (2.4, "2.0"), (3.0, "2.5")];
-                let hit = opts.iter().find(|(v, _)| (obj.line_spacing - v).abs() < 0.01);
-                if let Some(v) = pick(ui, "pf-linespace", w, hit.map(|o| o.1).unwrap_or("Custom"), &opts, hit.map(|o| o.0)) { obj.line_spacing = v; *changed = true; }
-            });
-            row(ui, "Vertical", |ui, w| {
-                let opts = [(VAlign::Top, "Top"), (VAlign::Middle, "Middle"), (VAlign::Bottom, "Bottom")];
-                let shown = opts.iter().find(|o| o.0 == obj.style.valign).map(|o| o.1).unwrap_or("Top");
-                if let Some(v) = pick(ui, "pf-valign", w, shown, &opts, Some(obj.style.valign)) { obj.style.valign = v; *changed = true; }
-            });
-            row(ui, "Direction", |ui, w| {
-                let opts = [(0i16, "Horizontal"), (90, "Rotate all text 90°"), (270, "Rotate all text 270°")];
+            if let Some(v) = ls_pick { obj.line_spacing = v; *changed = true; }
+            if let Some(v) = va_pick { obj.style.valign = v; *changed = true; }
+            panel::pair(ui, ("Direction", ""), ("", ""), |ui, w, _| {
+                let opts = [(0i16, "Horizontal"), (90, "Rotated 90°"), (270, "Rotated 270°")];
                 let shown = opts.iter().find(|o| o.0 == obj.text_rotation).map(|o| o.1).unwrap_or("Horizontal");
                 if let Some(v) = pick(ui, "pf-direction", w, shown, &opts, Some(obj.text_rotation)) { obj.text_rotation = v; *changed = true; }
             });
         });
         if let Some(st) = list_click { self.set_list_selected(st); }
-    }
-
-    fn panel_arrange(&mut self, ui: &mut egui::Ui) {
-        let has_sel = self.view.selected.is_some();
-        let n_sel = self.selection().len();
-        section(ui, "arrange", "Arrange", false, |ui| {
-            ui.add_enabled_ui(has_sel, |ui| {
-                row(ui, "Order", |ui, _| {
-                    if icon_button(ui, FRONT, false, "Bring to front").clicked() { self.reorder_selected(true); }
-                    if icon_button(ui, BACK, false, "Send to back").clicked() { self.reorder_selected(false); }
-                });
-                row(ui, "Group", |ui, _| {
-                    ui.add_enabled_ui(n_sel > 1, |ui| { if icon_button(ui, STACK, false, "Group").clicked() { self.group_selected(); } });
-                    if ui.button("Ungroup").clicked() { self.ungroup_selected(); }
-                });
-                let to_slide = n_sel < 2;
-                row(ui, if to_slide { "Align to slide" } else { "Align to each other" }, |ui, _| {
-                    for (icon, axis, mode, label) in [(AL_LEFT, 0u8, 0u8, "Left"), (AL_CENTER_H, 0, 1, "Center"), (AL_RIGHT, 0, 2, "Right")] {
-                        if icon_button(ui, icon, false, label).clicked() { self.align_selected_or_slide(axis, mode); }
-                    }
-                });
-                row(ui, "", |ui, _| {
-                    for (icon, axis, mode, label) in [(AL_TOP, 1u8, 0u8, "Top"), (AL_CENTER_V, 1, 1, "Middle"), (AL_BOTTOM, 1, 2, "Bottom")] {
-                        if icon_button(ui, icon, false, label).clicked() { self.align_selected_or_slide(axis, mode); }
-                    }
-                });
-                ui.add_enabled_ui(n_sel > 2, |ui| {
-                    row(ui, "Distribute", |ui, _| {
-                        if icon_button(ui, DIST_H, false, "Distribute horizontally").clicked() { self.align_selected(0, 3); }
-                        if icon_button(ui, DIST_V, false, "Distribute vertically").clicked() { self.align_selected(1, 3); }
-                    });
-                });
-            });
-        });
     }
 }
 
@@ -364,8 +353,36 @@ fn panel_fill_and_line(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) 
     let is_pic = matches!(obj.kind, Kind::Image);
     let is_line = matches!(obj.kind, Kind::Line | Kind::LineUp);
     section(ui, "fill-line", "Fill and Line", true, |ui| {
+        // The width the rows have; the gradient's controls are as wide as this and no wider.
+        let body_w = ui.available_width();
         if !is_line && !is_pic { row(ui, "Style", |ui, _| quick_styles(ui, obj, changed)); }
-        if !is_line && !is_pic { row(ui, "Fill", |ui, w| { *changed |= color_field(ui, w, &mut obj.fill, Some("No fill")); }); }
+        if !is_line && !is_pic {
+            // A solid color or a gradient: the same two choices as a slide's background.
+            let has_gradient = obj.gradient.as_ref().is_some_and(|g| !g.stops.is_empty());
+            row(ui, "Fill Type", |ui, _| {
+                if let Some(k) = panel::choice(ui, &["Solid", "Gradient"], has_gradient as usize) {
+                    if k == 1 && !has_gradient {
+                        let from = obj.fill.unwrap_or(Rgba(79, 129, 189, 255));
+                        let to = Rgba((from.0 as f32 * 0.55) as u8, (from.1 as f32 * 0.55) as u8, (from.2 as f32 * 0.55) as u8, from.3);
+                        obj.gradient = Some(brainbend_doc::Gradient { angle: 180.0, stops: vec![(0.0, from), (1.0, to)] });
+                        obj.fill = Some(from);
+                        *changed = true;
+                    } else if k == 0 && has_gradient {
+                        obj.fill = obj.gradient.as_ref().and_then(|g| g.stops.first().map(|s| s.1)).or(obj.fill);
+                        obj.gradient = None;
+                        *changed = true;
+                    }
+                }
+            });
+            if has_gradient {
+                if let Some(g) = obj.gradient.as_mut() {
+                    // In a scope of its own, so the width it pins for its picker does not narrow or widen the rows below.
+                    if ui.scope(|ui| shape_gradient_editor(ui, g, body_w)).inner { obj.fill = g.stops.first().map(|s| s.1); *changed = true; }
+                }
+            } else {
+                row(ui, "Fill", |ui, w| { *changed |= color_field(ui, w, &mut obj.fill, Some("No fill")); });
+            }
+        }
         row(ui, if is_line { "Line" } else { "Outline" }, |ui, w| {
             let mut c = obj.stroke.map(|s| s.color);
             if color_field(ui, w, &mut c, Some("No outline")) {
@@ -375,11 +392,10 @@ fn panel_fill_and_line(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) 
         });
         if let Some(st) = obj.stroke.as_mut() {
             row(ui, "Thickness", |ui, w| { *changed |= number(ui, w, &mut st.width, 0.5..=40.0, " px"); });
-            row(ui, "Pattern", |ui, w| {
-                let opts = [(LineDash::Solid, "Solid"), (LineDash::Dotted, "Dotted"), (LineDash::Dashed, "Dashed")];
-                let shown = opts.iter().find(|o| o.0 == obj.dash).map(|o| o.1).unwrap_or("Solid");
-                if let Some(d) = pick(ui, "pf-dash", w, shown, &opts, Some(obj.dash)) { obj.dash = d; *changed = true; }
-            });
+            let opts = [(LineDash::Solid, "Solid", "An unbroken line", &panel::art::line_solid as panel::Art), (LineDash::Dotted, "Dotted", "A line of dots", &panel::art::line_dotted), (LineDash::Dashed, "Dashed", "A line of dashes", &panel::art::line_dashed)];
+            let tiles: Vec<panel::Tile> = opts.iter().map(|(_, l, tip, art)| panel::Tile { label: l, tip, art: *art }).collect();
+            let cur = opts.iter().position(|o| o.0 == obj.dash).unwrap_or(0);
+            panel::stack(ui, "Pattern", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { obj.dash = opts[i].0; *changed = true; } });
         }
     });
 }
@@ -407,7 +423,7 @@ fn starts_row(ui: &mut egui::Ui, id: &str, step: &mut u32) -> bool {
             if !on_click && *step > 0 { *step = 0; changed = true; }
         }
     });
-    if *step > 0 { row(ui, "Click number", |ui, w| { changed |= ui.add_sized([w, ROW_H], egui::DragValue::new(step).range(1..=99)).changed(); }); }
+    if *step > 0 { row(ui, "Click Number", |ui, w| { changed |= ui.add_sized([w, ROW_H], egui::DragValue::new(step).range(1..=99)).changed(); }); }
     changed
 }
 
@@ -447,7 +463,7 @@ fn panel_animation(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
         let had_exit = obj.exit.is_some();
         let exit_changed = effect_rows(ui, "pa-exit", "Exit", &mut obj.exit, &mut obj.click_steps.exit, false);
         // An exit plays when the object leaves, so an object that stays to the end of the timeline is given an end to leave at.
-        if exit_changed && !had_exit && obj.exit.is_some() && obj.click_steps.exit == 0 && obj.timing.map_or(true, |t| t.dur_ms.is_none()) {
+        if exit_changed && !had_exit && obj.exit.is_some() && obj.click_steps.exit == 0 && obj.timing.is_none_or(|t| t.dur_ms.is_none()) {
             let start = obj.timing.map_or(0, |t| t.start_ms);
             obj.timing = Some(Timing { start_ms: start, dur_ms: Some(2000) });
         }
@@ -495,7 +511,7 @@ fn panel_animation(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
         if let Some(m) = obj.motion.as_mut() {
             *changed |= starts_row(ui, "pa-motion-starts", &mut obj.click_steps.motion);
             row(ui, "Takes", |ui, w| { *changed |= number_u32(ui, w, &mut m.duration_ms, 100..=120_000, " ms"); });
-            row(ui, "Curve", |ui, _| { *changed |= ui.checkbox(&mut m.smooth, "Smooth").on_hover_text("Smooth curve through the points").changed(); });
+            *changed |= crate::panel::toggle(ui, &mut m.smooth, "Smooth Curve", "Smooth curve through the points");
             row(ui, "Points", |ui, _| {
                 if ui.small_button("+ Point").on_hover_text("Add a point after the last one. Drag the points on the slide to shape the path").clicked() {
                     let (lx, ly) = m.points.last().copied().unwrap_or((0.0, 0.0));
@@ -507,6 +523,6 @@ fn panel_animation(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
             *changed |= delay_leftover(ui, &mut m.delay_ms);
         }
         ui.separator();
-        row(ui, "Visibility", |ui, _| { *changed |= ui.checkbox(&mut obj.hidden, "Hidden when the slide starts").changed(); });
+        *changed |= crate::panel::toggle(ui, &mut obj.hidden, "Hidden When the Slide Starts", "");
     });
 }

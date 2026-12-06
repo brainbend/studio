@@ -425,8 +425,8 @@ impl App {
         let drawing = matches!(e.tool, Tool::Draw(_));
         egui::Panel::top("pano-bar").frame(egui::Frame::new().fill(band).inner_margin(egui::Margin::symmetric(8, 4))).show_separator_line(false).show(root, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Add marker").on_hover_text("A round button on the picture").clicked() { cmd = Some(Cmd::AddMarker); }
-                if ui.add(egui::Button::new("Draw hotspot").selected(drawing)).on_hover_text("Draw a shaded area on the picture, corner by corner").clicked() { cmd = Some(Cmd::StartHotspot); }
+                if ui.button("Add Marker").on_hover_text("A round button on the picture").clicked() { cmd = Some(Cmd::AddMarker); }
+                if ui.add(egui::Button::new("Draw Hotspot").selected(drawing)).on_hover_text("Draw a shaded area on the picture, corner by corner").clicked() { cmd = Some(Cmd::StartHotspot); }
             });
         });
 
@@ -438,12 +438,12 @@ impl App {
             ui.add_space(8.0);
             ui.strong("Markers & Hotspots");
             ui.add_space(6.0);
-            if ui.radio(!pano.tour, "Free navigation").on_hover_text("The learner looks around and presses what they find").clicked() { pano.tour = false; }
-            if ui.radio(pano.tour, "Guided tour").on_hover_text("The learner is taken from one item to the next, in the order of this list, and is shown how many they have seen").clicked() { pano.tour = true; }
-            ui.checkbox(&mut pano.progress, "Show progress indicator");
+            if let Some(i) = crate::panel::choice(ui, &["Free Navigation", "Guided Tour"], pano.tour as usize) { pano.tour = i == 1; }
+            crate::panel::note(ui, if pano.tour { "The learner is taken from one item to the next, in the order of this list, and is shown how many they have seen." } else { "The learner looks around and presses what they find." });
+            crate::panel::toggle(ui, &mut pano.progress, "Show Progress Indicator", "");
             ui.separator();
-            ui.checkbox(&mut pano.auto_rotate, "Turn slowly on its own").on_hover_text("Stops as soon as the learner drags it, and they can pause it with a button");
-            ui.checkbox(&mut pano.zoom, "Learner can zoom");
+            crate::panel::toggle(ui, &mut pano.auto_rotate, "Turn Slowly on Its Own", "Stops as soon as the learner drags it, and they can pause it with a button");
+            crate::panel::toggle(ui, &mut pano.zoom, "Learner Can Zoom", "");
             ui.separator();
             egui::ScrollArea::vertical().id_salt("pano-list").show(ui, |ui| {
                 for i in 0..pano.pins.len() {
@@ -459,12 +459,12 @@ impl App {
                     let _ = label;
                     if resp.clicked() { select = Some(i); e.view = (it.yaw, it.pitch, e.view.2); }
                 }
-                if pano.pins.is_empty() { ui.weak("Add a marker or a hotspot from the ribbon."); }
+                if pano.pins.is_empty() { ui.weak("Use Add marker or Draw hotspot above the picture."); }
             });
             if let Some(i) = select.filter(|i| *i < pano.pins.len()) {
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(i > 0, egui::Button::new("Move up")).on_hover_text("Earlier in a guided tour").clicked() { swap = Some((i, i - 1)); }
-                    if ui.add_enabled(i + 1 < pano.pins.len(), egui::Button::new("Move down")).clicked() { swap = Some((i, i + 1)); }
+                    if ui.add_enabled(i > 0, egui::Button::new("Move Up")).on_hover_text("Earlier in a guided tour").clicked() { swap = Some((i, i - 1)); }
+                    if ui.add_enabled(i + 1 < pano.pins.len(), egui::Button::new("Move Down")).clicked() { swap = Some((i, i + 1)); }
                     if ui.button("Delete").clicked() { remove = Some(i); }
                 });
             }
@@ -486,7 +486,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.strong("360° IMAGE");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| expand_buttons(ui));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), expand_buttons);
             });
             ui.add_space(2.0);
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 3u8));
@@ -517,7 +517,7 @@ impl App {
                                     }
                                 });
                                 ui.separator();
-                                if ui.button("No icon").clicked() { cmd = Some(Cmd::SetIcon(None)); ui.close(); }
+                                if ui.button("No Icon").clicked() { cmd = Some(Cmd::SetIcon(None)); ui.close(); }
                             });
                         });
                     }
@@ -541,14 +541,14 @@ impl App {
                         ui.selectable_value(&mut pano.rounded, true, "Rounded");
                     });
                     let mut hide = !pano.connector;
-                    if ui.checkbox(&mut hide, "Hide connector").changed() { pano.connector = !hide; }
+                    if crate::panel::toggle(ui, &mut hide, "Hide Connector", "") { pano.connector = !hide; }
                 });
                 section(ui, "pano-effects", "Effects", false, |ui| {
-                    ui.checkbox(&mut pano.pulse, "Pulse items if unvisited");
-                    ui.checkbox(&mut pano.reveal, "Reveal hotspots").on_hover_text("Hotspots are shaded all the time. Off: they show only under the pointer, and a guided tour gives a hint");
+                    crate::panel::toggle(ui, &mut pano.pulse, "Pulse Items If Unvisited", "");
+                    crate::panel::toggle(ui, &mut pano.reveal, "Reveal Hotspots", "Hotspots are shaded all the time. Off: they show only under the pointer, and a guided tour gives a hint");
                 });
                 section(ui, "pano-view", "View", false, |ui| {
-                    if ui.button("Set initial view").on_hover_text("The learner starts by looking at what is on the canvas now").clicked() { cmd = Some(Cmd::SetInitialView); }
+                    if ui.button("Set Initial View").on_hover_text("The learner starts by looking at what is on the canvas now").clicked() { cmd = Some(Cmd::SetInitialView); }
                 });
                 section(ui, "pano-triggers", "Triggers", false, |ui| {
                     ui.weak("Pressing a marker or a hotspot can run these.");
@@ -576,7 +576,7 @@ impl App {
 
         // The picture.
         let mut finish: Option<Vec<(f32, f32)>> = None;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_rgb(176, 184, 192))).show_inside(root, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(egui::Color32::from_rgb(176, 184, 192))).show(root, |ui| {
             let avail = ui.available_rect_before_wrap().shrink(24.0);
             let size = if avail.width() / avail.height().max(1.0) > aspect { egui::vec2(avail.height() * aspect, avail.height()) } else { egui::vec2(avail.width(), avail.width() / aspect) };
             let cv = egui::Rect::from_center_size(avail.center(), size.max(egui::vec2(64.0, 36.0)));

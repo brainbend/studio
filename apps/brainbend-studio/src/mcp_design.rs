@@ -52,7 +52,7 @@ fn find_layout(p: &Project, which: &str) -> Result<String, String> {
     Err(format!("There is no layout {which:?}. The layouts are: {}. create_layout makes a new one.", if names.is_empty() { "none yet".to_string() } else { names.join(", ") }))
 }
 
-fn font_arg(a: &Value, key: &str) -> Result<Option<String>, String> {
+pub(super) fn font_arg(a: &Value, key: &str) -> Result<Option<String>, String> {
     let Some(name) = text_arg(a, key)? else { return Ok(None) };
     if brainbend_fonts::available(&name) { return Ok(Some(name)); }
     let some: Vec<String> = brainbend_fonts::families().into_iter().map(|(n, _)| n).take(25).collect();

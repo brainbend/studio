@@ -73,6 +73,41 @@ fn register(defs: &mut egui::FontDefinitions, loaded: &mut BTreeMap<String, (Str
 /// The font the editor's own interface (ribbon, panels, dialogs) is drawn in.
 pub(super) const UI_FONT: &str = "Inter";
 
+/// The families the interface can be drawn in: plain, even sans fonts that read well at the small sizes of the ribbon and panels.
+pub(super) const UI_FONTS: [&str; 8] = ["Inter", "Open Sans", "Roboto", "Lato", "Nunito", "Source Sans 3", "DM Sans", "Work Sans"];
+
+/// The interface font saved in the settings, or Inter when none is saved (or it is not one of the choices).
+pub(super) fn ui_font_choice() -> String {
+    crate::prefs::get_str("ui_font").and_then(|n| UI_FONTS.iter().find(|f| f.eq_ignore_ascii_case(&n)).map(|f| f.to_string())).unwrap_or_else(|| UI_FONT.to_string())
+}
+
+/// The theme saved in the settings: "system" (the default), "light" or "dark".
+pub(super) fn theme_choice() -> String {
+    match crate::prefs::get_str("ui_theme").as_deref() { Some("light") => "light", Some("dark") => "dark", _ => "system" }.to_string()
+}
+
+pub(super) fn theme_preference(choice: &str) -> egui::ThemePreference {
+    match choice { "light" => egui::ThemePreference::Light, "dark" => egui::ThemePreference::Dark, _ => egui::ThemePreference::System }
+}
+
+/// The font data for an interface font, if it is available.
+fn ui_font_data(name: &str) -> Option<egui::FontData> {
+    brainbend_fonts::lookup(name).and_then(|f| f.face_for(false, false).and_then(data_for))
+}
+
+/// Draws the interface in another family, now. (The fonts egui comes with stay behind it for the symbols it lacks.)
+pub(super) fn set_ui_font(ctx: &egui::Context, name: &str) {
+    let Some(data) = ui_font_data(name) else { return };
+    let defs = with(|st| {
+        let defs = st.defs.as_mut()?;
+        defs.font_data.insert("ui".into(), std::sync::Arc::new(data));
+        let chain = defs.families.entry(egui::FontFamily::Proportional).or_default();
+        if !chain.iter().any(|k| k == "ui") { chain.insert(0, "ui".into()); }
+        Some(defs.clone())
+    });
+    if let Some(defs) = defs { ctx.set_fonts(defs); ctx.request_repaint(); }
+}
+
 /// Starts the editor's fonts: the icon font, the interface fonts and the two families every project can use.
 pub(super) fn install(ctx: &egui::Context) {
     let mut defs = egui::FontDefinitions::default();
@@ -86,8 +121,8 @@ pub(super) fn install(ctx: &egui::Context) {
         }
         // The interface's own font: Inter, drawn evenly at the small sizes of the ribbon and panels. It goes first, so the
         // fonts egui comes with remain for the symbols Inter lacks. Slide text uses the fonts authors choose, not this.
-        if let Some(bytes) = brainbend_fonts::lookup(UI_FONT).and_then(|f| f.face_for(false, false).and_then(|face| face.static_bytes())) {
-            defs.font_data.insert("ui".into(), std::sync::Arc::new(egui::FontData::from_static(bytes)));
+        if let Some(data) = ui_font_data(&ui_font_choice()).or_else(|| ui_font_data(UI_FONT)) {
+            defs.font_data.insert("ui".into(), std::sync::Arc::new(data));
             defs.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "ui".into());
         }
         st.defs = Some(defs.clone());
@@ -169,7 +204,7 @@ pub(super) fn font_menu(ui: &mut egui::Ui, id: &str, current: &mut String, width
     let known = brainbend_fonts::available(current);
     want(current);
     let label = if known || current.is_empty() { current.clone() } else { format!("{current} (not installed)") };
-    egui::ComboBox::from_id_salt(id).width(width).selected_text(label).height(460.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+    crate::ribbon::format_panel::fit_combo_closing(ui, id, width, &label, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
         ui.set_min_width(280.0);
         changed = font_list(ui, id, current, 300.0, true);
     });
@@ -226,7 +261,7 @@ pub(super) fn font_list(ui: &mut egui::Ui, id: &str, current: &mut String, list_
           });
         });
         ui.separator();
-        if ui.button("More fonts from Google Fonts…").clicked() {
+        if ui.button("More Fonts From Google Fonts…").clicked() {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(MORE_FLAG), true));
             if in_popup { ui.close(); }
         }

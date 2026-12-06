@@ -30,7 +30,6 @@ pub(crate) enum Cmd {
     Settings,
     /// The File pages: the project's name and facts, its settings, and the About page.
     ProjectInfo,
-    ProjectSettings,
     About,
     Quit,
     ZoomIn,
@@ -40,6 +39,8 @@ pub(crate) enum Cmd {
     DarkMode,
     ShowMenuBar,
     ShowInsertBar,
+    /// The command search box (⌘K).
+    CommandSearch,
     Docs,
     SubmitIssue,
     Community,
@@ -47,9 +48,19 @@ pub(crate) enum Cmd {
     /// Open one of the working tools (Variables, Focus Order, Spelling, the accessibility check, Brand Colors).
     Tool(crate::Tool),
     LayoutBuilder,
+    UpdateIcons,
     PlayerSettings,
     /// Make every slide this size, in points.
     SlideSize(u32, u32),
+    /// Arrange the chosen objects: order, group, align (axis 0 across, 1 down; mode 0 start, 1 center, 2 end) and distribute (axis).
+    BringToFront,
+    BringForward,
+    SendBackward,
+    SendToBack,
+    Group,
+    Ungroup,
+    Align(u8, u8),
+    Distribute(u8),
 }
 
 /// The slide sizes the Tools menu offers.
@@ -64,23 +75,28 @@ pub(crate) enum Item { Do(Cmd), Gap, Sub(&'static str, Vec<Cmd>), /// The galler
 pub(crate) fn menus() -> Vec<(&'static str, Vec<Item>)> {
     use Item::{Do, Gap, Sub};
     vec![
-        ("File", vec![Do(Cmd::New), Do(Cmd::Open), Gap, Do(Cmd::Save), Do(Cmd::SaveAs), Gap, Do(Cmd::ProjectInfo), Do(Cmd::ProjectSettings), Do(Cmd::PlayerSettings), Do(Cmd::Publish), Gap, Do(Cmd::Settings), Gap, Do(Cmd::Quit)]),
+        ("File", vec![Do(Cmd::New), Do(Cmd::Open), Gap, Do(Cmd::Save), Do(Cmd::SaveAs), Gap, Do(Cmd::ProjectInfo), Do(Cmd::PlayerSettings), Do(Cmd::Publish), Gap, Do(Cmd::Settings), Gap, Do(Cmd::Quit)]),
         ("Edit", vec![Do(Cmd::Undo), Do(Cmd::Redo), Gap, Do(Cmd::Cut), Do(Cmd::Copy), Do(Cmd::Paste), Do(Cmd::Delete), Gap, Do(Cmd::Duplicate), Do(Cmd::SelectAll), Gap, Do(Cmd::Find)]),
         ("View", vec![Do(Cmd::ZoomIn), Do(Cmd::ZoomOut), Do(Cmd::ZoomFit), Do(Cmd::ZoomActual), Gap, Do(Cmd::ShowMenuBar), Do(Cmd::ShowInsertBar), Do(Cmd::DarkMode)]),
         ("Insert", vec![Item::Gallery]),
-        ("Tools", vec![Do(Cmd::LayoutBuilder), Sub("Slide Size", SLIDE_SIZES.iter().map(|&(w, h)| Cmd::SlideSize(w, h)).collect()), Do(Cmd::Tool(crate::Tool::Colors)), Do(Cmd::PlayerSettings), Gap, Do(Cmd::Tool(crate::Tool::Variables)), Do(Cmd::Tool(crate::Tool::FocusOrder)), Gap, Do(Cmd::Tool(crate::Tool::Spelling)), Do(Cmd::Tool(crate::Tool::Check))]),
+        ("Arrange", vec![Do(Cmd::BringToFront), Do(Cmd::BringForward), Do(Cmd::SendBackward), Do(Cmd::SendToBack), Gap, Do(Cmd::Group), Do(Cmd::Ungroup), Gap,
+            Sub("Align", vec![Cmd::Align(0, 0), Cmd::Align(0, 1), Cmd::Align(0, 2), Cmd::Align(1, 0), Cmd::Align(1, 1), Cmd::Align(1, 2)]),
+            Sub("Distribute", vec![Cmd::Distribute(0), Cmd::Distribute(1)])]),
+        ("Tools", vec![Do(Cmd::LayoutBuilder), Do(Cmd::UpdateIcons), Sub("Slide Size", SLIDE_SIZES.iter().map(|&(w, h)| Cmd::SlideSize(w, h)).collect()), Do(Cmd::Tool(crate::Tool::Colors)), Do(Cmd::PlayerSettings), Gap, Do(Cmd::Tool(crate::Tool::Variables)), Do(Cmd::Tool(crate::Tool::FocusOrder)), Gap, Do(Cmd::Tool(crate::Tool::Check))]),
         ("Window", PANELS.iter().map(|&g| Do(Cmd::TogglePanel(g))).chain([Gap]).chain(dock::Preset::ALL.iter().map(|&p| Do(Cmd::Preset(p)))).collect()),
-        ("Help", vec![Do(Cmd::Docs), Do(Cmd::SubmitIssue), Do(Cmd::Community), Gap, Do(Cmd::CheckForUpdates), Do(Cmd::About)]),
+        ("Help", vec![Do(Cmd::CommandSearch), Gap, Do(Cmd::Docs), Do(Cmd::SubmitIssue), Do(Cmd::Community), Gap, Do(Cmd::CheckForUpdates), Do(Cmd::About)]),
     ]
 }
 
 /// The Edit menu, in order (a gap between the groups goes after Redo, Delete and SelectAll).
+#[cfg(test)]
 pub(crate) const EDIT: [Cmd; 9] = [Cmd::Undo, Cmd::Redo, Cmd::Cut, Cmd::Copy, Cmd::Paste, Cmd::Delete, Cmd::Duplicate, Cmd::SelectAll, Cmd::Find];
 
 /// The panels the Window menu switches on and off, in the order they sit on screen.
 pub(crate) const PANELS: [usize; 8] = [crate::P_SLIDES, 0, crate::P_TRIGGERS, 2, crate::P_TIMELINE, crate::P_NOTES, crate::P_STATES, dock::LAYERS];
 
 /// The Window menu: a switch for each panel, then the layouts.
+#[cfg(test)]
 pub(crate) fn window() -> Vec<Cmd> {
     PANELS.iter().map(|&g| Cmd::TogglePanel(g)).chain(dock::Preset::ALL.iter().map(|&p| Cmd::Preset(p))).collect()
 }
@@ -106,7 +122,6 @@ impl Cmd {
             Cmd::Publish => "Publish…".into(),
             Cmd::Settings => "Studio Settings…".into(),
             Cmd::ProjectInfo => "Project Info…".into(),
-            Cmd::ProjectSettings => "Project Settings…".into(),
             Cmd::About => "About BrainBend Studio".into(),
             Cmd::Quit => if cfg!(target_os = "macos") { "Quit BrainBend Studio".into() } else { "Exit".into() },
             Cmd::ZoomIn => "Zoom In".into(),
@@ -116,14 +131,24 @@ impl Cmd {
             Cmd::DarkMode => "Dark Mode".into(),
             Cmd::ShowMenuBar => "Show Menu Bar".into(),
             Cmd::ShowInsertBar => "Show Insert Bar".into(),
+            Cmd::CommandSearch => "Search Commands…".into(),
             Cmd::Docs => "Documentation".into(),
             Cmd::SubmitIssue => "Submit an Issue…".into(),
             Cmd::Community => "BrainBend Community…".into(),
             Cmd::CheckForUpdates => "Check for Updates".into(),
-            Cmd::Tool(t) => match t { crate::Tool::Check => "Accessibility Check", t => t.title() }.into(),
+            Cmd::Tool(t) => t.title().into(),
             Cmd::LayoutBuilder => "Layout Builder".into(),
+            Cmd::UpdateIcons => "Update Old Icons".into(),
             Cmd::PlayerSettings => "Player Settings…".into(),
             Cmd::SlideSize(w, h) => format!("{w} × {h} ({})", if w * 9 == h * 16 { "16:9" } else { "4:3" }),
+            Cmd::BringToFront => "Bring to Front".into(),
+            Cmd::BringForward => "Bring Forward".into(),
+            Cmd::SendBackward => "Send Backward".into(),
+            Cmd::SendToBack => "Send to Back".into(),
+            Cmd::Group => "Group".into(),
+            Cmd::Ungroup => "Ungroup".into(),
+            Cmd::Align(axis, mode) => ["Align Left", "Align Center", "Align Right", "Align Top", "Align Middle", "Align Bottom"][(axis as usize * 3 + mode as usize).min(5)].into(),
+            Cmd::Distribute(axis) => if axis == 0 { "Distribute Horizontally".into() } else { "Distribute Vertically".into() },
         }
     }
 
@@ -138,6 +163,7 @@ impl Cmd {
             Cmd::Duplicate => "D",
             Cmd::SelectAll => "A",
             Cmd::Find => "F",
+            Cmd::CommandSearch => "K",
             Cmd::Delete => return Some(if cfg!(target_os = "macos") { "⌫".into() } else { "Del".into() }),
             Cmd::New => "N",
             Cmd::Open => "O",
@@ -145,10 +171,10 @@ impl Cmd {
             Cmd::SaveAs => "⇧S",
             Cmd::Quit => return Some(if cfg!(target_os = "macos") { "⌘Q".into() } else { "Alt+F4".into() }),
             Cmd::Settings => return Some(if cfg!(target_os = "macos") { "⌘,".into() } else { "Ctrl+,".into() }),
-            Cmd::Tool(crate::Tool::Spelling) => return Some("F7".into()),
+            Cmd::Tool(crate::Tool::Check) => return Some("F7".into()),
             _ => return None,
         };
-        Some(if cfg!(target_os = "macos") { format!("⌘{}", key.replace("⇧", "⇧")) } else { format!("Ctrl+{}", key.replace('⇧', "Shift+")) })
+        Some(if cfg!(target_os = "macos") { format!("⌘{key}") } else { format!("Ctrl+{}", key.replace('⇧', "Shift+")) })
     }
 }
 
@@ -183,10 +209,12 @@ impl App {
         let has = self.project.is_some();
         let slides = self.editing_slides();
         match c {
-            Cmd::New | Cmd::Open | Cmd::Settings | Cmd::About | Cmd::Quit | Cmd::DarkMode | Cmd::ShowMenuBar | Cmd::ShowInsertBar | Cmd::SubmitIssue | Cmd::Community | Cmd::TogglePanel(_) | Cmd::Preset(_) => true,
+            Cmd::Tool(t) if self.tool_hidden(t) => false,
+            Cmd::CommandSearch | Cmd::New | Cmd::Open | Cmd::Settings | Cmd::About | Cmd::Quit | Cmd::DarkMode | Cmd::ShowMenuBar | Cmd::ShowInsertBar | Cmd::SubmitIssue | Cmd::Community | Cmd::TogglePanel(_) | Cmd::Preset(_) => true,
             Cmd::Docs => false,
             Cmd::Tool(crate::Tool::Find) => true,
-            Cmd::PlayerSettings | Cmd::Tool(_) | Cmd::LayoutBuilder | Cmd::SlideSize(..) if !has => false,
+            Cmd::PlayerSettings | Cmd::Tool(_) | Cmd::LayoutBuilder | Cmd::UpdateIcons | Cmd::SlideSize(..) if !has => false,
+            Cmd::UpdateIcons => !self.project.as_ref().is_some_and(|p| p.is_web()),
             Cmd::LayoutBuilder => !self.in_master_view() && !self.project.as_ref().is_some_and(|p| p.is_web()),
             Cmd::PlayerSettings | Cmd::Tool(_) => true,
             Cmd::SlideSize(..) => true,
@@ -197,8 +225,14 @@ impl App {
             Cmd::Cut | Cmd::Delete => if slides { self.project.as_ref().is_some_and(|p| p.slides.len() > self.slide_selection().len()) } else { self.view.selected.is_some() },
             Cmd::Copy | Cmd::Duplicate => slides || self.view.selected.is_some(),
             Cmd::Paste => if slides { !self.slide_clip.is_empty() } else { self.clipboard.is_some() },
-            Cmd::SelectAll | Cmd::Find | Cmd::Save | Cmd::SaveAs | Cmd::Publish | Cmd::ProjectInfo | Cmd::ProjectSettings => true,
+            Cmd::SelectAll | Cmd::Find | Cmd::Save | Cmd::SaveAs | Cmd::Publish | Cmd::ProjectInfo => true,
             Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomFit | Cmd::ZoomActual => !self.scene_view && !self.file_view,
+            // Arranging is for the objects on a slide: it needs a slide being edited, and how many are chosen decides which commands apply.
+            Cmd::BringToFront | Cmd::BringForward | Cmd::SendBackward | Cmd::SendToBack | Cmd::Ungroup | Cmd::Align(..) | Cmd::Group | Cmd::Distribute(_) => {
+                if slides || self.scene_view || self.file_view || self.project.as_ref().is_some_and(|p| p.is_web()) { return false; }
+                let n = self.selection().len();
+                match c { Cmd::Group => n > 1, Cmd::Distribute(_) => n > 2, _ => n > 0 }
+            }
         }
     }
 
@@ -217,6 +251,11 @@ impl App {
     /// Do it.
     pub(crate) fn run_cmd(&mut self, c: Cmd) {
         let slides = self.editing_slides();
+        // With the States panel in front, Delete and Duplicate (the menu's, or the native menu's keys) are about its states.
+        if !slides && self.states_focus && self.states_showing() {
+            let key = match c { Cmd::Delete => Some(crate::states_panel::Cmd::Delete), Cmd::Duplicate => Some(crate::states_panel::Cmd::Duplicate), _ => None };
+            if key.is_some() { self.state_cmd = key; return; }
+        }
         match c {
             Cmd::Undo => self.undo(),
             Cmd::Redo => self.redo(),
@@ -237,7 +276,6 @@ impl App {
             Cmd::Publish => self.open_file_page(crate::backstage::FilePage::Publish),
             Cmd::Settings => self.open_file_page(crate::backstage::FilePage::Settings),
             Cmd::ProjectInfo => self.open_file_page(crate::backstage::FilePage::Info),
-            Cmd::ProjectSettings => self.open_file_page(crate::backstage::FilePage::Project),
             Cmd::About => self.open_file_page(crate::backstage::FilePage::About),
             Cmd::Quit => if let Some(ctx) = &self.ctx_copy { ctx.send_viewport_cmd(egui::ViewportCommand::Close); },
             Cmd::ZoomIn => self.view.zoom = (self.view.zoom * 1.25).clamp(0.1, 8.0),
@@ -252,19 +290,30 @@ impl App {
             Cmd::ShowInsertBar => { self.show_insert_bar = !self.show_insert_bar; crate::prefs::set_bool("show_insert_bar", self.show_insert_bar); }
             Cmd::DarkMode => if let Some(ctx) = &self.ctx_copy {
                 let dark = ctx.theme() == egui::Theme::Dark;
-                ctx.set_theme(if dark { egui::ThemePreference::Light } else { egui::ThemePreference::Dark });
+                self.ui_theme = if dark { "light" } else { "dark" }.into();
+                ctx.set_theme(crate::font_store::theme_preference(&self.ui_theme));
+                crate::prefs::set_str("ui_theme", &self.ui_theme);
             },
+            Cmd::CommandSearch => self.palette = Some(crate::palette::State::open()),
             Cmd::Docs => {}
             Cmd::Tool(t) => match t {
                 crate::Tool::Variables => self.variables_open = true,
                 crate::Tool::FocusOrder => self.focus_open = !self.focus_open,
-                crate::Tool::Spelling => self.open_spelling(),
+                crate::Tool::Spelling | crate::Tool::Check => self.open_spelling(),
                 crate::Tool::Find => { self.find.get_or_insert_with(Default::default).focus = true; }
-                crate::Tool::Check => self.check_results = self.project.as_ref().map(|p| p.check()),
                 crate::Tool::Colors => self.theme_colors_open = true,
             },
             Cmd::LayoutBuilder => self.enter_master_view(),
+            Cmd::UpdateIcons => self.update_old_icons(),
             Cmd::PlayerSettings => self.open_file_page(crate::backstage::FilePage::Player),
+            Cmd::BringToFront => self.reorder_selected(true),
+            Cmd::SendToBack => self.reorder_selected(false),
+            Cmd::BringForward => self.reorder_step(true),
+            Cmd::SendBackward => self.reorder_step(false),
+            Cmd::Group => self.group_selected(),
+            Cmd::Ungroup => self.ungroup_selected(),
+            Cmd::Align(axis, mode) => self.align_selected_or_slide(axis, mode),
+            Cmd::Distribute(axis) => self.align_selected(axis, 3),
             Cmd::SlideSize(w, h) => {
                 let Some(ctx) = self.ctx_copy.clone() else { return };
                 let Some(proj) = self.project.as_mut() else { return };
@@ -293,7 +342,7 @@ impl App {
     }
 
     /// The one bar of Windows and Linux, below the system's own title bar: the menus, then Save, Undo, Redo and Find, and at the right the theme
-    /// toggle, Try It, Preview and Publish as ordinary buttons. (On a Mac the title bar and the menus of the system take these places.)
+    /// toggle, Preview and Publish as ordinary buttons. (On a Mac the title bar and the menus of the system take these places.)
     pub(crate) fn window_bar(&mut self, root: &mut egui::Ui, ctx: &egui::Context) {
         let bg = root.visuals().panel_fill;
         egui::Panel::top("menubar").frame(egui::Frame::new().fill(bg).inner_margin(egui::Margin::symmetric(8, 4))).show_separator_line(false).show(root, |ui| {
@@ -326,7 +375,7 @@ impl App {
                 for item in items {
                     match item {
                         Item::Gap => { ui.separator(); }
-                        Item::Gallery => { if self.project.is_some() && !self.try_mode { self.insert_menu(ui); } else { ui.weak("Open a project to add objects"); } }
+                        Item::Gallery => { if self.project.is_some() { self.insert_menu(ui); } else { ui.weak("Open a project to add objects"); } }
                         Item::Sub(name, cmds) => {
                             ui.menu_button(name, |ui| {
                                 for c in cmds {
@@ -336,6 +385,7 @@ impl App {
                                 }
                             });
                         }
+                        Item::Do(Cmd::Tool(t)) if self.tool_hidden(t) => {}
                         Item::Do(c) => {
                             let mut button = egui::Button::new(c.label());
                             if let Some(sc) = c.shortcut() { button = button.shortcut_text(sc); }
@@ -372,7 +422,7 @@ impl App {
         let (key, flag) = match g {
             0 => ("show_properties", &mut self.panels.properties), 1 => ("show_triggers", &mut self.panels.triggers), 2 => ("show_ai", &mut self.panels.ai),
             crate::P_TIMELINE => ("show_timeline", &mut self.panels.timeline), crate::P_NOTES => ("show_notes", &mut self.panels.notes), crate::P_STATES => ("show_states", &mut self.panels.states),
-            dock::LAYERS => ("show_layers", &mut self.panels.layers), crate::P_SLIDES => ("show_slides", &mut self.panels.slides),
+            dock::LAYERS => ("show_layers", &mut self.panels.layers), crate::P_SLIDES => ("show_slides", &mut self.panels.slides), crate::P_PROJECT => ("show_project", &mut self.panels.project),
             _ => return,
         };
         *flag = on;

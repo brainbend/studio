@@ -13,6 +13,7 @@ const QUESTION_CSS: &str = include_str!("question.css");
 const RUNTIME_SRC: &str = include_str!("runtime.js");
 const LMS_JS: &str = include_str!("shared_lms.js");
 const QUESTIONS_JS: &str = include_str!("shared_questions.js");
+const COMPLETION_JS: &str = include_str!("shared_completion.js");
 /// Which LMS packaging the player should expect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lms {
@@ -124,6 +125,13 @@ fn package_panos(project: &Project, files: &mut Vec<(String, Vec<u8>)>, urls: &m
     tags
 }
 
+/// A picture cropped to a shape gets its clip-path ready made, so the player needs no geometry.
+fn add_mask_clip(js: &mut serde_json::Value, o: &brainbend_doc::Object) {
+    if let (Some(shape), Some(map)) = (o.mask, js.as_object_mut()) {
+        map.insert("mask_clip".into(), serde_json::Value::String(shape.css_polygon(o.w, o.h)));
+    }
+}
+
 pub fn build(project: &Project, lms: Lms) -> Result<Vec<(String, Vec<u8>)>, String> {
     if project.is_web() {
         return web::build_web(project, lms);
@@ -145,8 +153,10 @@ pub fn build(project: &Project, lms: Lms) -> Result<Vec<(String, Vec<u8>)>, Stri
             for (jl, layer) in layers.into_iter().flatten().zip(&slide.layers) {
                 let objs = jl.get_mut("objects").and_then(|o| o.as_array_mut());
                 for (jo, o) in objs.into_iter().flatten().zip(&layer.objects) {
-                    if let (Some(shape), Some(map)) = (o.mask, jo.as_object_mut()) {
-                        map.insert("mask_clip".into(), serde_json::Value::String(shape.css_polygon(o.w, o.h)));
+                    add_mask_clip(jo, o);
+                    // The shapes that belong to a state are cropped the same way.
+                    for (js, st) in jo.get_mut("states").and_then(|s| s.as_array_mut()).into_iter().flatten().zip(&o.states) {
+                        for (jx, x) in js.get_mut("extras").and_then(|e| e.as_array_mut()).into_iter().flatten().zip(&st.extras) { add_mask_clip(jx, x); }
                     }
                 }
             }
@@ -369,11 +379,18 @@ fn manifest(project: &Project, lms: Lms, files: &[(String, Vec<u8>)]) -> String 
 
 /// Fill the shared fragments (LMS layer, question styles) into a player script.
 fn shared(src: &str) -> String {
-    src.replace("/*@LMS@*/", LMS_JS).replace("/*@QUESTIONS@*/", QUESTIONS_JS)
+    src.replace("/*@LMS@*/", LMS_JS).replace("/*@COMPLETION@*/", COMPLETION_JS).replace("/*@QUESTIONS@*/", QUESTIONS_JS)
 }
 
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// `:root` custom properties for the player's colors, font and text size.
+fn player_vars(p: &brainbend_doc::PlayerSettings) -> String {
+    // The two bundled faces come first in the stack so a font that is not installed falls back to them.
+    let font = format!("\"{}\",\"Open Sans\",Montserrat,Arial,sans-serif", p.font.replace(['"', '\\', '<', '>', ';', '{', '}'], ""));
+    format!("{};--p-font:{};--p-scale:{}", p.palette().css_vars(), font, p.font_scale.clamp(70, 160) as f32 / 100.0)
 }
 
 #[cfg(test)]
@@ -521,6 +538,58 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_beside_text_moves_to_the_right_even_when_it_has_no_picture_yet() {
+        // The picture's place is the first child of the block, whatever it holds (a picture, a cropped frame or an empty box), so a block
+        // with no picture yet keeps its blank on the side that was chosen.
+        let css = include_str!("web.css");
+        assert!(css.contains(".wl-imagetext.right>:first-child{order:2}"));
+        assert!(css.contains(".wl-imagetext{grid-template-columns:1fr}.wl-imagetext.right>:first-child{order:0}"), "stacked, the picture comes first");
+    }
+
+    #[test]
+    fn the_completion_rules_decide_by_what_has_been_viewed_and_answered() {
+        // The rules are plain JavaScript shared by both players; run them with node when it is installed.
+        let Ok(out) = std::process::Command::new("node").arg("-e").arg(format!("{}\n{}", include_str!("shared_completion.js"), r#"
+            const st = (o) => Object.assign({ units: 5, viewed: 0, quizzes: 2, answered: 0, passed: false }, o);
+            const cases = [
+              [{}, st({}), null],
+              [{ all_viewed: true }, st({ viewed: 4 }), false], [{ all_viewed: true }, st({ viewed: 5 }), true],
+              [{ viewed_count: 3 }, st({ viewed: 3 }), true], [{ viewed_count: 9 }, st({ viewed: 5 }), true],
+              [{ quiz_completed: true }, st({ answered: 2 }), true], [{ quiz_completed: true }, st({ answered: 1 }), false],
+              [{ quiz_passed: true }, st({ answered: 2, passed: false }), false], [{ quiz_passed: true }, st({ answered: 2, passed: true }), true],
+              [{ quiz_passed: true }, st({ quizzes: 0 }), null],
+              [{ all_viewed: true, quiz_passed: true }, st({ viewed: 5, answered: 2, passed: false }), false],
+              [{ all_viewed: true, quiz_passed: true, any: true }, st({ viewed: 5 }), true],
+              [{ all_viewed: true, quiz_passed: true, any: true }, st({ viewed: 1 }), false],
+            ];
+            const bad = cases.filter(([r, s, want]) => bbCompletion(r, s) !== want).length;
+            console.log(bad === 0 ? 'ok' : 'bad ' + bad);
+        "#)).output() else { return };   // no node here: the cases are also in the JavaScript file's own comment
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok", "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    fn a_project_with_completion_rules_sends_them_to_both_players() {
+        let rules = brainbend_doc::CompletionRules { viewed_count: Some(3), quiz_passed: true, any: true, ..Default::default() };
+        // A media lesson.
+        let mut p = tiny();
+        p.completion = Some(rules.clone());
+        let files = build(&p, Lms::None).unwrap();
+        let html = String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap();
+        assert!(html.contains("bbCompletion") && html.contains("\"viewed_count\":3"), "the media player has the rules and the check");
+        // A web lesson.
+        let mut w = brainbend_doc::Project::new_web_lesson("W", brainbend_doc::ProjectKind::WebLesson);
+        w.completion = Some(rules);
+        let files = build(&w, Lms::Scorm2004).unwrap();
+        let html = String::from_utf8(files.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap();
+        assert!(html.contains("bbCompletion") && html.contains("\"viewed_count\":3"), "the web player has the rules and the check");
+        // Without rules the data holds none.
+        let plain = build(&tiny(), Lms::None).unwrap();
+        let html = String::from_utf8(plain.iter().find(|(n, _)| n == "index.html").unwrap().1.clone()).unwrap();
+        assert!(!html.contains("\"viewed_count\""));
+    }
+
+    #[test]
     fn title_is_escaped_and_data_cannot_close_script() {
         let mut p = Project::new("<b>x</b>");
         p.slides.push(brainbend_doc::Slide {
@@ -545,11 +614,4 @@ mod tests {
         assert_eq!(html.matches("</script>").count(), 2);
         let _ = std::fs::remove_dir_all(dir);
     }
-}
-
-/// `:root` custom properties for the player's colors, font and text size.
-fn player_vars(p: &brainbend_doc::PlayerSettings) -> String {
-    // The two bundled faces come first in the stack so a font that is not installed falls back to them.
-    let font = format!("\"{}\",\"Open Sans\",Montserrat,Arial,sans-serif", p.font.replace(['"', '\\', '<', '>', ';', '{', '}'], ""));
-    format!("{};--p-font:{};--p-scale:{}", p.palette().css_vars(), font, p.font_scale.clamp(70, 160) as f32 / 100.0)
 }

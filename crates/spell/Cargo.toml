@@ -9,3 +9,6 @@ authors.workspace = true
 [dependencies]
 brainbend-doc = { path = "../doc" }
 spellbook = "0.4"
+
+[lints]
+workspace = true

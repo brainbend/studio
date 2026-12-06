@@ -21,7 +21,6 @@ pub enum FilePage {
     Open,
     Info,
     /// Slide size, pass mark, fonts and colors of the whole project.
-    Project,
     Player,
     Publish,
     /// The app's own settings.
@@ -84,8 +83,7 @@ enum OpenAction {
     Forget(std::path::PathBuf),
 }
 
-/// What the New page offers. Only the media lesson can be created today; web lessons are marked Coming soon until their
-/// editor is finished.
+/// What the New page offers. A tile that is not `available` is marked Coming soon.
 struct Template {
     kind: ProjectKind,
     icon: char,
@@ -94,7 +92,7 @@ struct Template {
 }
 
 const TEMPLATES: [Template; 2] = [
-    Template { kind: ProjectKind::WebLesson, icon: WEB, blurb: "A scrolling, mobile-friendly lesson built from content blocks: text, images, lists and knowledge checks.", available: false },
+    Template { kind: ProjectKind::WebLesson, icon: WEB, blurb: "A scrolling, mobile-friendly lesson built from content blocks: text, images, lists and knowledge checks.", available: true },
     Template { kind: ProjectKind::MediaLesson, icon: MEDIA, blurb: "A deck-style lesson: slides with layers, triggers, variables, animation, video and graded quizzes. Publishes to the web and SCORM.", available: true },
 ];
 
@@ -126,7 +124,7 @@ impl App {
             .show_separator_line(false)
             .show(root, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
-                let items: [(char, &str, Choice, bool); 9] = [
+                let items: [(char, &str, Choice, bool); 8] = [
                     (BACK, "Back to Project", Choice::Back, has_project),
                     (INFO, "Project Info", Choice::Page(FilePage::Info), has_project),
                     (NEW, "New", Choice::Page(FilePage::New), true),
@@ -134,7 +132,6 @@ impl App {
                     (SAVE, "Save", Choice::Save, has_project),
                     (SAVE_AS, "Save As", Choice::SaveAs, has_project),
                     (ribbon::EXPORT, "Publish", Choice::Page(FilePage::Publish), has_project),
-                    (ribbon::GEAR, "Project Settings", Choice::Page(FilePage::Project), has_project),
                     (ribbon::PLAY, "Player Settings", Choice::Page(FilePage::Player), has_project),
                 ];
                 for (n, (icon, label, ch, enabled)) in items.into_iter().enumerate() {
@@ -157,7 +154,6 @@ impl App {
             let used = ui.allocate_ui_with_layout(egui::vec2(w, ui.available_height()), egui::Layout::top_down(egui::Align::Min), |ui| {
                 match self.file_page {
                     FilePage::Info if has_project => self.info_page(ui),
-                    FilePage::Project if has_project => self.project_page(ui, ctx),
                     FilePage::Player if has_project => self.player_page(ui, ctx),
                     FilePage::Publish if has_project => self.publish_page_ui(ui, ctx),
                     FilePage::Settings => self.settings_page(ui),
@@ -299,52 +295,98 @@ impl App {
             row("Media files", format!("{} ({:.1} MB)", p.assets.len(), media_bytes as f64 / 1_048_576.0));
             row("Slide size", format!("{w} x {h}"));
             row("Variables", p.variables.len().to_string());
-            row("Pass mark", format!("{}%", p.pass_mark));
+            row("Pass Mark", format!("{}%", p.pass_mark));
         });
     }
 
-    /// The Project Settings page: how the whole project looks and behaves, which used to be groups of the ribbon's Project tab.
-    fn project_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.heading("Project Settings");
-        ui.add_space(6.0);
+    /// The project's settings, in groups: the Project panel beside the Scene View and the Overview.
+    pub(super) fn project_settings_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        crate::panel::heading(ui, "Project");
+        if self.is_web_lesson() { self.lesson_settings_ui(ui, ctx); return; }
         ui.weak("These apply to every slide of the project.");
-        ui.add_space(14.0);
-        ui.label(egui::RichText::new("Slide size").strong());
-        let current = self.project.as_ref().and_then(|p| p.slides.first()).map(|s| (s.width as u32, s.height as u32)).unwrap_or((0, 0));
-        let mut size: Option<(u32, u32)> = None;
-        ui.horizontal_wrapped(|ui| {
-            for (w, h) in crate::commands::SLIDE_SIZES {
-                if ui.selectable_label(current == (w, h), crate::commands::Cmd::SlideSize(w, h).label()).clicked() { size = Some((w, h)); }
+        ui.add_space(8.0);
+        let Some(first) = self.project.as_ref() else { return };
+        let before = Snap::of(first);
+        let current = first.slides.first().map(|s| (s.width as u32, s.height as u32)).unwrap_or((0, 0));
+        let (mut size, mut changed, mut colors, mut builder, mut want_logo) = (None::<(u32, u32)>, false, false, false, false);
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 10u8));
+        // The groups both lesson types have come first, in the same order (docs/settings-map.md): Brand, Scoring, Navigation; then what is for slides alone.
+        ribbon::format_panel::section(ui, "brand", "Brand", true, |ui| {
+            let proj = self.project.as_mut().unwrap();
+            let mut next = proj.theme.clone();
+            let mut moved = false;
+            for (label, tip, id) in [("Headings", "The font of headings, in the master, layouts and slides that follow them", "theme-heading-font"), ("Body", "The font of body text, in the master, layouts and slides that follow them", "theme-body-font")] {
+                crate::panel::row(ui, label, tip, |ui, cw| {
+                    let font = if id == "theme-heading-font" { &mut next.heading_font } else { &mut next.body_font };
+                    moved |= crate::font_store::font_menu(ui, id, font, cw);
+                });
             }
+            if moved { proj.set_theme(next.named()); changed = true; }
+            let has = proj.player.logo.is_some();
+            crate::panel::row(ui, "Logo", "", |ui, _| { if crate::panel::button(ui, if has { "Change Logo…" } else { "Choose Logo…" }, "").clicked() { want_logo = true; } });
+            if has { crate::panel::row(ui, "", "", |ui, _| { if crate::panel::button(ui, "Remove Logo", "").clicked() { proj.player.logo = None; changed = true; } }); }
+            crate::panel::note(ui, "The logo appears small in the top bar of the player, next to the title.");
+            // The theme's ten colors, the same grid as in a web lesson.
+            crate::panel::subhead(ui, "Colors");
+            let mut items: Vec<(String, String, Rgba)> = brainbend_doc::master::THEME_COLOR_NAMES.iter().enumerate().map(|(i, n)| (n.to_string(), String::new(), proj.theme.color(i))).collect();
+            if let Some(i) = crate::panel::swatches(ui, &mut items) {
+                let mut next = proj.theme.clone();
+                while next.colors.len() < 10 { next.colors.push(Rgba(0, 0, 0, 255)); }
+                next.colors[i] = items[i].2;
+                proj.set_theme(next.named());
+                changed = true;
+            }
+            crate::panel::note(ui, "New content starts from these colors. A color on a slide that is one of these follows when you change it; colors you picked by hand stay.");
+            ui.add_space(crate::panel::GAP);
+            if crate::panel::button(ui, "Brand Colors…", "Your project's colors, offered first in every color menu").clicked() { colors = true; }
+            ui.add_space(crate::panel::GAP);
+            if crate::panel::button(ui, "Layout Builder…", "Build your own slide layouts").clicked() { builder = true; }
+        });
+        ribbon::format_panel::section(ui, "scoring", "Scoring", false, |ui| {
+            let proj = self.project.as_mut().unwrap();
+            changed |= crate::panel::number(ui, "Pass Mark", "", &mut proj.pass_mark, 0..=100, " %");
+            crate::panel::note(ui, "The score a learner needs to pass the lesson.");
+        });
+        ribbon::format_panel::section(ui, "completion", "Completion", false, |ui| {
+            let proj = self.project.as_mut().unwrap();
+            completion_group(ui, proj, &mut changed);
+        });
+        ribbon::format_panel::section(ui, "navigation", "Navigation", false, |ui| {
+            let proj = self.project.as_mut().unwrap();
+            changed |= crate::panel::toggle(ui, &mut proj.show_menu, "Show Menu", "Scenes and slides, in the sidebar");
+            ui.add_space(crate::panel::GAP);
+            let tiles = [
+                crate::panel::Tile { label: "Off", tip: "No sidebar", art: &crate::panel::art::nav_none },
+                crate::panel::Tile { label: "Left", tip: "The sidebar is on the left", art: &crate::panel::art::nav_sidebar },
+                crate::panel::Tile { label: "Right", tip: "The sidebar is on the right", art: &crate::panel::art::nav_sidebar_right },
+            ];
+            let sides = [brainbend_doc::SidebarSide::Off, brainbend_doc::SidebarSide::Left, brainbend_doc::SidebarSide::Right];
+            let cur = sides.iter().position(|s| *s == proj.player.sidebar).unwrap_or(0);
+            crate::panel::stack(ui, "Sidebar", "", |ui| { if let Some(i) = crate::panel::picker(ui, &tiles, cur) { proj.player.sidebar = sides[i]; changed = true; } });
+            changed |= crate::panel::toggle(ui, &mut proj.player.search, "Search", "Filter the slide list by name");
+            changed |= crate::panel::toggle(ui, &mut proj.show_progress, "Progress", "The thin bar along the top of the player that fills as learners go");
+            changed |= crate::panel::toggle(ui, &mut proj.show_nav, "Previous and Next Buttons", "");
+            changed |= crate::panel::toggle(ui, &mut proj.menu_free, "Learners Can Skip Questions From the Menu", "");
+            crate::panel::note(ui, "The player's other tabs, controls, title and banner are in Player Settings.");
+        });
+        ribbon::format_panel::section(ui, "size", "Slide Size", false, |ui| {
+            let sizes = crate::commands::SLIDE_SIZES;
+            let labels: Vec<(String, String)> = sizes.iter().map(|&(w, h)| (format!("{w}×{h}"), format!("{w} × {h} ({})", if w * 9 == h * 16 { "16:9" } else { "4:3" }))).collect();
+            let arts: Vec<Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>> = sizes.iter().map(|&(w, h)| { let a = w as f32 / h as f32; Box::new(move |p: &egui::Painter, r: egui::Rect, ink: egui::Color32| crate::panel::art::page(p, r, ink, a)) as Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)> }).collect();
+            let tiles: Vec<crate::panel::Tile> = labels.iter().zip(&arts).map(|((l, tip), art)| crate::panel::Tile { label: l, tip, art: art.as_ref() }).collect();
+            let cur = sizes.iter().position(|&s| s == current).unwrap_or(usize::MAX);
+            if let Some(i) = crate::panel::picker(ui, &tiles, cur) { size = Some(sizes[i]); }
         });
         if let Some((w, h)) = size { self.run_cmd(crate::commands::Cmd::SlideSize(w, h)); }
-        ui.add_space(16.0);
-        ui.label(egui::RichText::new("Pass mark").strong());
-        let Some(proj) = self.project.as_mut() else { return };
-        let before = Snap::of(proj);
-        let mut changed = ui.horizontal(|ui| {
-            let c = ui.add(egui::DragValue::new(&mut proj.pass_mark).range(0..=100).suffix(" %")).changed();
-            ui.weak("The score a learner needs to pass the lesson.");
-            c
-        }).inner;
-        ui.add_space(16.0);
-        ui.label(egui::RichText::new("Brand").strong());
-        let mut next = proj.theme.clone();
-        let mut moved = false;
-        for (label, tip, id) in [("Headings", "The font of headings, in the master, layouts and slides that follow them", "theme-heading-font"), ("Body", "The font of body text, in the master, layouts and slides that follow them", "theme-body-font")] {
-            ui.horizontal(|ui| {
-                ui.add_sized([70.0, 24.0], egui::Label::new(label)).on_hover_text(tip);
-                let font = if id == "theme-heading-font" { &mut next.heading_font } else { &mut next.body_font };
-                moved |= crate::font_store::font_menu(ui, id, font, 220.0);
-            });
-        }
-        if moved { proj.set_theme(next.named()); changed = true; }
         if changed { self.commit_project_edit(ctx, before); }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button("Brand colors…").on_hover_text("Your project's colors, offered first in every color menu").clicked() { self.theme_colors_open = true; self.file_view = false; }
-            if ui.button("Layout Builder…").on_hover_text("Build your own slide layouts").clicked() { self.file_view = false; self.enter_master_view(); }
-        });
+        if colors { self.theme_colors_open = true; self.file_view = false; }
+        if builder { self.file_view = false; self.enter_master_view(); }
+        if want_logo {
+            if let Some((key, _, _, _)) = self.load_image_asset() {
+                let before = self.project.as_ref().map(Snap::of);
+                if let (Some(p), Some(before)) = (self.project.as_mut(), before) { p.player.logo = Some(key); self.commit_project_edit(ctx, before); }
+            }
+        }
     }
 
     /// The Studio Settings page: the same settings as the window.
@@ -354,7 +396,7 @@ impl App {
         ui.weak("How Studio looks and behaves for you. They follow you, not the project.");
         ui.add_space(10.0);
         let mut d = self.settings_draft();
-        ribbon::settings_controls(ui, &mut d);
+        ui.scope(|ui| { ui.set_max_width(560.0); ribbon::settings_controls(ui, &mut d); });
         self.apply_settings(d);
     }
 
@@ -364,13 +406,13 @@ impl App {
         ui.add_space(10.0);
         ui.add_enabled(false, egui::Button::new("Documentation")).on_disabled_hover_text("Documentation is coming soon");
         ui.add_space(4.0);
-        if ui.button("Submit an issue or an idea").on_hover_text("Report a problem or suggest a feature on GitHub").clicked() { update::open_in_browser(ribbon::ISSUES_URL); }
+        if ui.button("Submit an Issue or an Idea").on_hover_text("Report a problem or suggest a feature on GitHub").clicked() { update::open_in_browser(ribbon::ISSUES_URL); }
         ui.add_space(4.0);
         if ui.button("BrainBend Community").on_hover_text("Join the BrainBend community on Discord").clicked() { update::open_in_browser(ribbon::COMMUNITY_URL); }
         ui.add_space(14.0);
         ui.label(egui::RichText::new("AI").strong());
         ui.weak("Choose how to use AI to build your lesson: your own API key, or a tool that uses your subscription.");
-        if ui.button("Set up AI").clicked() { self.set_panel_shown(2, true); self.show_panel_tab(2); if self.project.is_some() { self.file_view = false; } }
+        if ui.button("Set Up AI").clicked() { self.set_panel_shown(2, true); self.show_panel_tab(2); if self.project.is_some() { self.file_view = false; } }
         ui.add_space(14.0);
         ui.label(egui::RichText::new("Updates").strong());
         self.update_controls(ui);
@@ -408,8 +450,8 @@ impl App {
         });
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            if ui.add_enabled(!checking, egui::Button::new("Check for updates")).clicked() { self.updater.start(ui.ctx()); }
-            if ui.checkbox(&mut self.updater.on_launch, "Check when BrainBend Studio starts").changed() { self.updater.save(); }
+            if ui.add_enabled(!checking, egui::Button::new("Check for Updates")).clicked() { self.updater.start(ui.ctx()); }
+            if crate::panel::toggle(ui, &mut self.updater.on_launch, "Check When BrainBend Studio Starts", "") { self.updater.save(); }
         });
         ui.add_space(6.0);
         if open.is_some() { self.updater.dialog_open = true; }
@@ -474,14 +516,75 @@ fn draw_watermark(ui: &egui::Ui, area: egui::Rect, content: egui::Rect) {
     ui.painter().image(tex.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::from_white_alpha(60));
 }
 
+/// What the lesson completes on, as a sentence: the author's rules, or the ones it uses when none were chosen.
+pub(crate) fn completion_summary(p: &Project) -> String {
+    use brainbend_doc::CompletionRules;
+    let web = p.is_web();
+    let has_questions = if web {
+        p.lesson.as_ref().is_some_and(|l| l.sections.iter().any(|s| s.blocks.iter().any(|b| matches!(b.kind, brainbend_doc::lesson::BlockKind::KnowledgeCheck(_)))))
+    } else {
+        p.slides.iter().any(|s| matches!(s.kind, SlideKind::Question(_)))
+    };
+    let rules = p.completion.clone().unwrap_or_else(|| {
+        if web { p.lesson.as_ref().map(|l| CompletionRules::from_web(l.completion)).unwrap_or_default() } else { CompletionRules::default_for(has_questions) }
+    });
+    rules.summary_with_trigger(if web { "Sections" } else { "Slides" }, !web && p.slides.iter().any(|s| s.triggers.iter().any(|t| matches!(t.action, brainbend_doc::Action::CompleteCourse))))
+}
+
+/// The Completion group of Project Settings, the same in a media lesson and a web lesson: what has to happen for the lesson to count as complete.
+pub(crate) fn completion_group(ui: &mut egui::Ui, p: &mut Project, changed: &mut bool) {
+    use brainbend_doc::CompletionRules;
+    use crate::panel;
+    let web = p.is_web();
+    let (units, units_lower) = if web { ("Sections", "sections") } else { ("Slides", "slides") };
+    let (has_questions, unit_count) = if web {
+        let l = p.lesson.as_ref();
+        (l.is_some_and(|l| l.sections.iter().any(|s| s.blocks.iter().any(|b| matches!(b.kind, brainbend_doc::lesson::BlockKind::KnowledgeCheck(_))))), l.map_or(1, |l| l.sections.len()))
+    } else {
+        (p.slides.iter().any(|s| matches!(s.kind, SlideKind::Question(_))), p.slides.len())
+    };
+    let custom = p.completion.is_some();
+    let mut rules = p.completion.clone().unwrap_or_else(|| {
+        if web { p.lesson.as_ref().map(|l| CompletionRules::from_web(l.completion)).unwrap_or_default() } else { CompletionRules::default_for(has_questions) }
+    });
+    let before = rules.clone();
+    panel::toggle(ui, &mut rules.all_viewed, &format!("All {units} Viewed"), "");
+    let mut at_least = rules.viewed_count.is_some();
+    if panel::toggle(ui, &mut at_least, &format!("At Least Some {units} Viewed"), "") {
+        rules.viewed_count = at_least.then(|| 3.min(unit_count.max(1)) as u32);
+    }
+    if let Some(n) = rules.viewed_count.as_mut() { panel::number(ui, &format!("{units} Viewed"), &format!("How many {units_lower} must have been viewed"), n, 1..=999, ""); }
+    panel::toggle(ui, &mut rules.quiz_completed, "Quiz Completed", "Every question has been answered");
+    panel::toggle(ui, &mut rules.quiz_passed, "Quiz Passed", "Every question has been answered and the score reaches the pass mark");
+    if rules.count() >= 2 {
+        panel::stack(ui, "Complete When", "", |ui| {
+            if let Some(i) = panel::choice(ui, &["All of These", "Any of These"], rules.any as usize) { rules.any = i == 1; }
+        });
+    }
+    panel::note(ui, if web { "Viewed means it has appeared on the learner's screen: a section is viewed when all of its blocks have." } else { "Viewed means the slide has appeared on the learner's screen." });
+    if !web {
+        let mut on = !rules.ignore_trigger;
+        let used = p.slides.iter().any(|s| s.triggers.iter().any(|t| matches!(t.action, brainbend_doc::Action::CompleteCourse)));
+        if panel::toggle(ui, &mut on, "A Trigger Completes It", "A Complete Course trigger completes the lesson at once, whatever the other conditions say. Turn it off to leave triggers out.") { rules.ignore_trigger = !on; }
+        if !used { panel::note(ui, "No trigger uses the Complete Course action yet."); }
+    }
+    if (rules.quiz_completed || rules.quiz_passed) && !has_questions { panel::note(ui, "There are no questions yet, so the quiz conditions are left out."); }
+    if rules.count() == 0 { panel::note(ui, "Nothing is ticked, so the lesson completes as it did before."); }
+    if rules != before { p.completion = Some(rules); *changed = true; }
+    if custom {
+        ui.add_space(panel::GAP);
+        if panel::button(ui, "Reset to Default", "Go back to the way the lesson completed before this was set").clicked() { p.completion = None; *changed = true; }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn only_the_media_lesson_can_be_created_until_web_lessons_are_finished() {
+    fn both_kinds_of_lesson_can_be_created() {
         for t in &TEMPLATES {
-            assert_eq!(t.available, matches!(t.kind, ProjectKind::MediaLesson), "{} availability", t.kind.label());
+            assert!(t.available, "{} is on offer", t.kind.label());
         }
     }
 }

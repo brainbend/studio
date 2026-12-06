@@ -1,6 +1,6 @@
 //! Windows: the app draws its own caption bar, as Office and Storyline do. The window has no frame of the system's, so the top row holds the
 //! app's icon with Save, Undo, Redo and Find beside it, the name of the app and the file centered, and the minimize, maximize and close
-//! buttons at the right, with the theme toggle, Try It, Preview and Publish hanging from the top edge to their left, as on a Mac. The menus are
+//! buttons at the right, with the theme toggle, Preview and Publish hanging from the top edge to their left, as on a Mac. The menus are
 //! the row below (see `window_bar`).
 //!
 //! Without a frame the window is dragged by this row (a double-click maximizes it) and resized from a thin border all round, which is done here
@@ -45,7 +45,7 @@ impl App {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                     }
                     if caption_button(ui, Glyph::Minimize, "Minimize").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)); }
-                    // The theme toggle, Try It, Preview and Publish hang from the top edge, to the left of the window's buttons.
+                    // The theme toggle, Preview and Publish hang from the top edge, to the left of the window's buttons.
                     right_start = self.bar_actions(ui, ctx, true, 8.0).left();
                 });
             });

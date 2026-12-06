@@ -102,7 +102,7 @@ fn chemistry(src: &str) -> String {
             '<' if chars[i..].starts_with(&['<', '-', '>']) => { out.push_str("}\\leftrightarrow\\mathrm{"); i += 3; prev_alpha = false; continue; }
             '<' if chars[i..].starts_with(&['<', '=', '>']) => { out.push_str("}\\rightleftharpoons\\mathrm{"); i += 3; prev_alpha = false; continue; }
             '<' if chars[i..].starts_with(&['<', '-']) => { out.push_str("}\\leftarrow\\mathrm{"); i += 2; prev_alpha = false; continue; }
-            '+' => { out.push_str("}+\\mathrm{"); prev_alpha = false; }
+            '+' => { out.push_str("}+\\mathrm{"); }
             '^' => {
                 // A charge: ^+, ^-, ^2+, ^{2-}
                 let mut j = i + 1;
@@ -301,7 +301,7 @@ impl App {
             .default_pos(ctx.content_rect().center() - egui::vec2(290.0, 250.0)).show(ctx, |ui| {
             ui.set_width(560.0);
             ui.add(egui::TextEdit::multiline(&mut dlg.latex).id(id).font(egui::TextStyle::Monospace).desired_rows(4).desired_width(f32::INFINITY).hint_text(r"LaTeX, for example  \frac{a}{b}  or  \int_0^1 x^2\,dx"));
-            ui.checkbox(&mut dlg.display, "Display style").on_hover_text("Large operators and limits above and below, as in a displayed equation; off gives the compact in-line style");
+            crate::panel::toggle(ui, &mut dlg.display, "Display Style", "Large operators and limits above and below, as in a displayed equation; off gives the compact in-line style");
             let fam = font_family("Open Sans");
             for (name, items) in [("Structures", STRUCTURES), ("Greek", GREEK), ("Symbols", SYMBOLS)] {
                 ui.label(egui::RichText::new(name).weak().size(12.0));

@@ -163,6 +163,7 @@ impl Project {
         let slide_ids: HashSet<&str> = self.slides.iter().map(|s| s.id.as_str()).collect();
         let has_questions = self.slides.iter().any(|s| matches!(s.kind, SlideKind::Question(_)));
         let has_results = self.slides.iter().any(|s| matches!(s.kind, SlideKind::Results));
+        out.extend(self.completion_issues(has_questions, self.slides.len(), "slides"));
         if has_questions && !has_results {
             out.push(Issue {
                 severity: Severity::Warning,
@@ -177,6 +178,26 @@ impl Project {
             }
             let layer_ids: HashSet<&str> = slide.layers.iter().map(|l| l.id.as_str()).collect();
             let object_ids: HashSet<&str> = slide.layers.iter().flat_map(|l| l.objects.iter()).map(|o| o.id.as_str()).collect();
+            let own_ids = object_ids.clone();
+            // A trigger can belong to, or act on, a shape that belongs to a state.
+            let object_ids: HashSet<&str> = object_ids.into_iter().chain(slide.layers.iter().flat_map(|l| l.objects.iter()).flat_map(|o| o.states.iter()).flat_map(|s| s.extras.iter()).map(|e| e.id.as_str())).collect();
+            // The shapes that belong to a state: no states of their own, and ids that are theirs alone (a trigger finds an object by its id).
+            {
+                let mut seen: HashSet<&str> = own_ids.clone();
+                for (li, layer) in slide.layers.iter().enumerate() {
+                    for (oi, o) in layer.objects.iter().enumerate() {
+                        for e in o.states.iter().flat_map(|s| s.extras.iter()) {
+                            let at = Location { slide: si, object: Some((li, oi)) };
+                            if !e.states.is_empty() {
+                                out.push(Issue { severity: Severity::Error, at: at.clone(), message: format!("\"{}\" is inside a state of \"{}\", so it cannot have states of its own.", e.name, o.name) });
+                            }
+                            if !seen.insert(e.id.as_str()) {
+                                out.push(Issue { severity: Severity::Error, at, message: format!("\"{}\" inside a state of \"{}\" has the same id as another object on the slide.", e.name, o.name) });
+                            }
+                        }
+                    }
+                }
+            }
             let clickable: HashSet<&str> = slide
                 .triggers
                 .iter()
@@ -375,6 +396,22 @@ impl Project {
     }
 }
 
+impl Project {
+    /// What is wrong with the completion rules, if they are set: a quiz condition with no questions, or more slides (sections) to view than there are.
+    pub(crate) fn completion_issues(&self, has_questions: bool, units: usize, noun: &str) -> Vec<Issue> {
+        let mut out = vec![];
+        let Some(r) = &self.completion else { return out };
+        let at = || Location { slide: 0, object: None };
+        if (r.quiz_completed || r.quiz_passed) && !has_questions {
+            out.push(Issue { severity: Severity::Warning, at: at(), message: "Completion needs the quiz, but the lesson has no questions, so that condition is left out.".into() });
+        }
+        if let Some(n) = r.viewed_count {
+            if n as usize > units { out.push(Issue { severity: Severity::Warning, at: at(), message: format!("Completion needs {n} {noun} viewed, but there are only {units}.") }); }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,7 +495,7 @@ mod tests {
     #[test]
     fn web_objects_need_a_safe_address_and_a_title() {
         let mut p = project();
-        let mut web = |url: &str, alt: &str| { let mut o = Object::new("w", "Page", Kind::Web(WebObject { url: url.into(), scroll: true }), 0.0, 0.0, 100.0, 100.0); o.alt = alt.into(); o };
+        let web = |url: &str, alt: &str| { let mut o = Object::new("w", "Page", Kind::Web(WebObject { url: url.into(), scroll: true }), 0.0, 0.0, 100.0, 100.0); o.alt = alt.into(); o };
         p.slides[0].layers[0].objects = vec![web("", "A page")];
         assert!(msgs(&p).iter().any(|m| m.contains("has no web address")));
         p.slides[0].layers[0].objects = vec![web("javascript:alert(1)", "A page")];
@@ -520,7 +557,7 @@ mod tests {
         let mut car = Object::new("car", "Car", Kind::Image, 0.0, 0.0, 100.0, 50.0);
         car.asset = Some("a".into());
         car.alt = "A car".into();
-        let st = |n: &str| ObjectState { shine: None, gradient: None, name: n.into(), rich: None, fill: None, stroke: None, shadow: None, text: String::new(), style: car.style.clone(), asset: Some("a".into()), size: None };
+        let st = |n: &str| ObjectState { extras: vec![], shine: None, gradient: None, name: n.into(), rich: None, fill: None, stroke: None, shadow: None, text: String::new(), style: car.style.clone(), asset: Some("a".into()), size: None };
         car.states = vec![st("Car-01"), st("Car-02")];
         p.slides[0].layers[0].objects = vec![car.clone()];
         let m = msgs(&p).join("\n");
@@ -528,6 +565,29 @@ mod tests {
         car.alt.clear();
         p.slides[0].layers[0].objects = vec![car];
         assert!(msgs(&p).join("\n").contains("has no alt text"), "a picture with picture states still needs alt text");
+    }
+
+    #[test]
+    fn shapes_inside_a_state_need_their_own_ids_and_no_states() {
+        let mut p = project();
+        let mut b = Object::new("b", "Button", Kind::Rect, 0.0, 0.0, 100.0, 40.0);
+        let mut tick = Object::new("tick", "Checkmark", Kind::Rect, 4.0, 4.0, 12.0, 12.0);
+        let mut st = ObjectState { extras: vec![], shine: None, gradient: None, name: "Visited".into(), rich: None, fill: None, stroke: None, shadow: None, text: String::new(), style: b.style.clone(), asset: None, size: None };
+        st.extras = vec![tick.clone()];
+        b.states = vec![st.clone()];
+        p.slides[0].layers[0].objects = vec![b.clone()];
+        assert!(!msgs(&p).iter().any(|m| m.contains("Checkmark")), "a shape of its own in a state is fine: {:?}", msgs(&p));
+        // The same id as a shape on the slide.
+        let other = Object::new("tick", "Other", Kind::Rect, 0.0, 0.0, 5.0, 5.0);
+        p.slides[0].layers[0].objects = vec![b.clone(), other];
+        assert!(msgs(&p).iter().any(|m| m.contains("\"Checkmark\" inside a state of \"Button\" has the same id")), "{:?}", msgs(&p));
+        // States inside a state.
+        tick.states = vec![st.clone()];
+        let mut st2 = st;
+        st2.extras = vec![tick];
+        b.states = vec![st2];
+        p.slides[0].layers[0].objects = vec![b];
+        assert!(msgs(&p).iter().any(|m| m.contains("cannot have states of its own")), "{:?}", msgs(&p));
     }
 
     #[test]

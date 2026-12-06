@@ -259,8 +259,6 @@ fn fetch(url: &str, max: u64, progress: Option<&Progress>, allow_any: bool) -> R
 
 fn home_dir() -> Option<PathBuf> { std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from) }
 
-fn settings_path() -> Option<PathBuf> { Some(home_dir()?.join(".brainbend-studio").join("settings.json")) }
-
 /// Where downloads are unpacked: inside the user's own folder, so no other account can plant files there.
 fn update_dir() -> Option<PathBuf> { Some(home_dir()?.join(".brainbend-studio").join("update")) }
 
@@ -647,7 +645,7 @@ impl super::App {
                     if let Some(note) = kind().note() { ui.weak(note); }
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Restart now").clicked() { act = Some(Act::Restart); }
+                        if ui.button("Restart Now").clicked() { act = Some(Act::Restart); }
                         if ui.button("Later").clicked() { act = Some(Act::Later); }
                     });
                 }
@@ -655,7 +653,7 @@ impl super::App {
                     if let State::UpdateFailed { error, .. } = state { ui.colored_label(egui::Color32::from_rgb(220, 70, 70), format!("The update did not install: {error}.")); ui.add_space(4.0); }
                     ui.horizontal(|ui| {
                         if can_install && ui.button(if matches!(state, State::UpdateFailed { .. }) { "Try again" } else { "Update now" }).clicked() { act = Some(Act::Download); }
-                        if ui.button("Release page").clicked() { act = Some(Act::Page); }
+                        if ui.button("Release Page").clicked() { act = Some(Act::Page); }
                         if ui.button("Later").clicked() { act = Some(Act::Later); }
                     });
                     if let (true, Some(note)) = (can_install, kind().note()) { ui.add_space(2.0); ui.weak(note); }

@@ -6,11 +6,10 @@ use brainbend_doc::{Check, Dial, InputField, Object, Rgba, Slider};
 /// Pick which number variable a control sets. Returns whether the choice changed.
 fn variable_picker(ui: &mut egui::Ui, id: &str, current: &mut String, vars: &[(String, String)]) -> bool {
     let mut changed = false;
-    let shown = vars.iter().find(|(k, _)| k == current).map(|(_, n)| n.as_str()).unwrap_or(if current.is_empty() { "none" } else { "(missing variable)" });
-    ui.horizontal(|ui| {
-        ui.label("Variable");
-        combo(id).selected_text(shown).show_ui(ui, |ui| {
-            if ui.selectable_label(current.is_empty(), "none").clicked() { current.clear(); changed = true; }
+    let shown = vars.iter().find(|(k, _)| k == current).map(|(_, n)| n.as_str()).unwrap_or(if current.is_empty() { "None" } else { "(Missing variable)" });
+    crate::panel::row(ui, "Variable", "", |ui, cw| {
+        combo(id).width(cw + 8.0).truncate().selected_text(shown).show_ui(ui, |ui| {
+            if ui.selectable_label(current.is_empty(), "None").clicked() { current.clear(); changed = true; }
             for (key, name) in vars {
                 if ui.selectable_label(key == current, name).clicked() { *current = key.clone(); changed = true; }
             }
@@ -24,42 +23,36 @@ fn variable_picker(ui: &mut egui::Ui, id: &str, current: &mut String, vars: &[(S
 
 fn range_fields(ui: &mut egui::Ui, min: &mut f32, max: &mut f32, step: &mut f32) -> bool {
     let mut changed = false;
-    egui::Grid::new("control-range").show(ui, |ui| {
-        ui.label("From");
-        changed |= ui.add(egui::DragValue::new(min).speed(0.1)).changed();
-        ui.end_row();
-        ui.label("To");
-        changed |= ui.add(egui::DragValue::new(max).speed(0.1)).changed();
-        ui.end_row();
-        ui.label("Step");
-        changed |= ui.add(egui::DragValue::new(step).speed(0.05).range(0.0..=f32::MAX)).on_hover_text("The smallest change in value. 0 allows any value.").changed();
-        ui.end_row();
-    });
+    changed |= crate::panel::number(ui, "From", "", min, f32::MIN..=f32::MAX, "");
+    changed |= crate::panel::number(ui, "To", "", max, f32::MIN..=f32::MAX, "");
+    changed |= crate::panel::number(ui, "Step", "The smallest change in value. 0 allows any value.", step, 0.0..=f32::MAX, "");
     if *max <= *min { ui.colored_label(egui::Color32::from_rgb(200, 120, 0), "\"To\" should be larger than \"From\"."); }
     changed
 }
 
 fn color_row(ui: &mut egui::Ui, label: &str, c: &mut Rgba) -> bool {
-    ui.horizontal(|ui| { ui.label(label); crate::ribbon::color_swatch(ui, c) }).inner
+    crate::ribbon::format_panel::row_value(ui, label, |ui, w| {
+        let mut cur = Some(*c);
+        let changed = crate::ribbon::format_panel::color_field(ui, w, &mut cur, None);
+        if let (true, Some(n)) = (changed, cur) { *c = n; }
+        changed
+    })
 }
 
 /// The slider's variable, range, thumb and track. `pick_thumb` is set when the thumb picture should be chosen.
 pub fn slider_editor(ui: &mut egui::Ui, sl: &mut Slider, vars: &[(String, String)], pick_thumb: &mut bool) -> bool {
     let mut changed = variable_picker(ui, "slider-var", &mut sl.variable, vars);
     changed |= range_fields(ui, &mut sl.min, &mut sl.max, &mut sl.step);
-    ui.horizontal(|ui| {
-        ui.label(if sl.thumb.is_some() { "Thumb: picture" } else { "Thumb: circle" });
-        if ui.button("Choose picture…").clicked() { *pick_thumb = true; }
-        if sl.thumb.is_some() && ui.small_button("Remove").clicked() { sl.thumb = None; changed = true; }
-    });
-    if sl.thumb.is_none() { changed |= color_row(ui, "Thumb color", &mut sl.thumb_color); }
-    ui.horizontal(|ui| {
-        ui.label("Thumb size");
-        changed |= ui.add(egui::Slider::new(&mut sl.thumb_height, 0.1..=1.0).show_value(true)).on_hover_text("The thumb's height as a share of the slider's height").changed();
+    crate::panel::row(ui, "Thumb", "", |ui, _| { if crate::panel::button(ui, if sl.thumb.is_some() { "Change Picture…" } else { "Choose Picture…" }, "A picture for the thumb; without one it is a circle").clicked() { *pick_thumb = true; } });
+    if sl.thumb.is_some() { crate::panel::row(ui, "", "", |ui, _| { if crate::panel::button(ui, "Remove Picture", "").clicked() { sl.thumb = None; changed = true; } }); }
+    if sl.thumb.is_none() { changed |= color_row(ui, "Thumb Color", &mut sl.thumb_color); }
+    crate::panel::row(ui, "Thumb Size", "The thumb's height as a share of the slider's height", |ui, cw| {
+        ui.spacing_mut().slider_width = (cw - 64.0).max(40.0);
+        changed |= ui.add(egui::Slider::new(&mut sl.thumb_height, 0.1..=1.0).show_value(true)).changed();
     });
     let mut visible = sl.track.is_some();
-    if ui.checkbox(&mut visible, "Show the track").changed() { sl.track = visible.then_some(Rgba(150, 160, 175, 255)); changed = true; }
-    if let Some(t) = sl.track.as_mut() { changed |= color_row(ui, "Track color", t); }
+    if crate::panel::toggle(ui, &mut visible, "Show the Track", "") { sl.track = visible.then_some(Rgba(150, 160, 175, 255)); changed = true; }
+    if let Some(t) = sl.track.as_mut() { changed |= color_row(ui, "Track Color", t); }
     changed
 }
 
@@ -69,10 +62,7 @@ fn dial_editor(ui: &mut egui::Ui, dial: &mut Option<Dial>, vars: &[(String, Stri
     if let Some(d) = dial.as_mut() {
         changed |= variable_picker(ui, "dial-var", &mut d.variable, vars);
         changed |= range_fields(ui, &mut d.min, &mut d.max, &mut d.step);
-        ui.horizontal(|ui| {
-            ui.label("Turn through");
-            changed |= ui.add(egui::DragValue::new(&mut d.sweep).speed(1.0).range(10.0..=360.0).suffix("°")).on_hover_text("How far it turns from the lowest value to the highest. The middle of the range is how it is drawn.").changed();
-        });
+        changed |= crate::panel::number(ui, "Turn Through", "How far it turns from the lowest value to the highest. The middle of the range is how it is drawn.", &mut d.sweep, 10.0..=360.0, "°");
     }
     changed
 }
@@ -86,9 +76,9 @@ pub fn interactive_editor(ui: &mut egui::Ui, o: &mut Object, vars: &[(String, St
     let mut changed = false;
     let now = if o.check.is_some() { Acts::Check } else if o.dial.is_some() { Acts::Dial } else { Acts::Plain };
     let mut next = now;
-    crate::ribbon::format_panel::row(ui, "Acts as", |ui, w| {
+    crate::ribbon::format_panel::row(ui, "Acts As", |ui, w| {
         let shown = match now { Acts::Plain => "Nothing special", Acts::Check => "Check box", Acts::Dial => "Dial" };
-        combo("acts-as").width(w - 8.0).selected_text(shown).show_ui(ui, |ui| {
+        combo("acts-as").width(w + 8.0).truncate().selected_text(shown).show_ui(ui, |ui| {
             if ui.selectable_label(now == Acts::Plain, "Nothing special").clicked() { next = Acts::Plain; }
             if can_check && ui.selectable_label(now == Acts::Check, "Check box").on_hover_text("Clicking toggles the object between its Normal and Selected states. Triggers can watch the state.").clicked() { next = Acts::Check; }
             if can_dial && ui.selectable_label(now == Acts::Dial, "Dial").on_hover_text("The learner turns the object by dragging it; the turn sets a number variable.").clicked() { next = Acts::Dial; }
@@ -122,27 +112,21 @@ fn check_editor(ui: &mut egui::Ui, o: &mut Object) -> bool {
     let mut changed = false;
     if let Some(ck) = o.check.as_mut() {
         let mut radio = ck.radio.is_some();
-        if ui.checkbox(&mut radio, "Radio button").on_hover_text("A round button: choosing it clears the others in its group on this slide, and it cannot be unticked by clicking it").changed() {
+        if crate::panel::toggle(ui, &mut radio, "Radio Button", "A round button: choosing it clears the others in its group on this slide, and it cannot be unticked by clicking it") {
             ck.radio = radio.then(|| "Choices".to_string());
             changed = true;
         }
         if let Some(g) = ck.radio.as_mut() {
-            ui.horizontal(|ui| {
-                ui.label("Group");
-                changed |= ui.add(egui::TextEdit::singleline(g).desired_width(f32::INFINITY).hint_text("buttons with the same group name go together")).changed();
-            });
+            crate::panel::row(ui, "Group", "", |ui, cw| { changed |= ui.add_sized([cw, crate::panel::ROW_H], egui::TextEdit::singleline(g).hint_text("Buttons with the same group name go together")).changed(); });
         }
-        ui.horizontal(|ui| {
-            ui.label("Box size");
-            changed |= ui.add(egui::DragValue::new(&mut ck.size).speed(0.5).range(8.0..=200.0)).changed();
-        });
-        changed |= color_row(ui, "Box color", &mut ck.box_fill);
+        changed |= crate::panel::number(ui, "Box Size", "", &mut ck.size, 8.0..=200.0, "");
+        changed |= color_row(ui, "Box Color", &mut ck.box_fill);
         let mut outline = ck.box_line.is_some();
-        if ui.checkbox(&mut outline, "Outline").changed() { ck.box_line = outline.then_some(Rgba(150, 150, 150, 255)); changed = true; }
-        if let Some(l) = ck.box_line.as_mut() { changed |= color_row(ui, "Outline color", l); }
-        changed |= color_row(ui, "Tick color", &mut ck.tick);
+        if crate::panel::toggle(ui, &mut outline, "Outline", "") { ck.box_line = outline.then_some(Rgba(150, 150, 150, 255)); changed = true; }
+        if let Some(l) = ck.box_line.as_mut() { changed |= color_row(ui, "Outline Color", l); }
+        changed |= color_row(ui, "Tick Color", &mut ck.tick);
         let mut ticked = o.initial_state == "Selected";
-        if ui.checkbox(&mut ticked, "Ticked at the start").changed() { o.initial_state = if ticked { "Selected".into() } else { "Normal".into() }; changed = true; }
+        if crate::panel::toggle(ui, &mut ticked, "Ticked at the Start", "") { o.initial_state = if ticked { "Selected".into() } else { "Normal".into() }; changed = true; }
     }
     changed
 }
@@ -154,10 +138,7 @@ pub fn input_editor(ui: &mut egui::Ui, f: &mut InputField, text_vars: &[(String,
     let vars = if f.numeric { num_vars } else { text_vars };
     changed |= variable_picker(ui, "input-var", &mut f.variable, vars);
     if !f.numeric {
-        ui.horizontal(|ui| {
-            ui.label("Prompt");
-            changed |= ui.add(egui::TextEdit::singleline(&mut f.placeholder).desired_width(f32::INFINITY).hint_text("faint text while empty")).changed();
-        });
+        crate::panel::row(ui, "Prompt", "", |ui, cw| { changed |= ui.add_sized([cw, crate::panel::ROW_H], egui::TextEdit::singleline(&mut f.placeholder).hint_text("Faint text while empty")).changed(); });
     } else {
         changed |= range_fields(ui, &mut f.min, &mut f.max, &mut f.step);
     }

@@ -214,7 +214,6 @@ impl Chain {
 pub(crate) struct Cx<'a> {
     pub pkg: &'a Pkg,
     pub rels: Rels,
-    pub part: String,
     /// Slide units per EMU, and per point.
     pub k: f32,
     pub fk: f32,
@@ -347,7 +346,7 @@ pub fn import<R: Read + Seek>(reader: R, name: &str) -> Result<Project, String> 
         let tree = mroot.descendants().find(|n| n.is_element() && n.tag_name().name() == "spTree");
         let master_phs = tree.map(|t| shapes::collect_placeholders(t, &theme)).unwrap_or_default();
         let ch = mk_chain(master_phs.clone());
-        let mut cx = Cx { pkg: &pkg, rels: mrels.clone(), part: mpart.clone(), k, fk: 12700.0 * k, ch: &ch, assets: &mut assets, report: &mut report, links: vec![], sp_ids: Default::default(), id_prefix: format!("m{mi}"), counter: 0, template: true };
+        let mut cx = Cx { pkg: &pkg, rels: mrels.clone(), k, fk: 12700.0 * k, ch: &ch, assets: &mut assets, report: &mut report, links: vec![], sp_ids: Default::default(), id_prefix: format!("m{mi}"), counter: 0, template: true };
         let background = read_background(mroot, &mut cx, &theme, &ch);
         let mut objects = vec![];
         if let Some(t) = tree { shapes::convert_children(&mut cx, t, shapes::Tf::base(k), &mut objects); }
@@ -365,7 +364,7 @@ pub fn import<R: Read + Seek>(reader: R, name: &str) -> Result<Project, String> 
             let ltree = lroot.descendants().find(|n| n.is_element() && n.tag_name().name() == "spTree");
             let layout_phs = ltree.map(|t| shapes::collect_placeholders(t, &theme)).unwrap_or_default();
             let lch = mk_chain(master_phs.clone());
-            let mut lcx = Cx { pkg: &pkg, rels: lrels, part: lpart.clone(), k, fk: 12700.0 * k, ch: &lch, assets: &mut assets, report: &mut report, links: vec![], sp_ids: Default::default(), id_prefix: format!("l{mi}-{}", layouts.len()), counter: 0, template: true };
+            let mut lcx = Cx { pkg: &pkg, rels: lrels, k, fk: 12700.0 * k, ch: &lch, assets: &mut assets, report: &mut report, links: vec![], sp_ids: Default::default(), id_prefix: format!("l{mi}-{}", layouts.len()), counter: 0, template: true };
             let background = read_background(lroot, &mut lcx, &theme, &lch);
             let mut lobjs = vec![];
             if let Some(t) = ltree { shapes::convert_children(&mut lcx, t, shapes::Tf::base(k), &mut lobjs); }
@@ -402,7 +401,7 @@ pub fn import<R: Read + Seek>(reader: R, name: &str) -> Result<Project, String> 
             if mi > 0 {
                 // Another master's look is copied into the layout, since a project has one master.
                 let mut objs: Vec<Object> = if l.show_master { m.objects.iter().filter(|o| o.placeholder.is_none()).cloned().collect() } else { vec![] };
-                objs.extend(l.objects.drain(..));
+                objs.append(&mut l.objects);
                 l.objects = objs;
                 if l.background.is_none() { l.background = m.background.clone(); }
                 l.show_master = false;
@@ -438,7 +437,7 @@ pub fn import<R: Read + Seek>(reader: R, name: &str) -> Result<Project, String> 
         let layout_phs = m.layouts.get(li).map(|l| l.2.clone()).unwrap_or_default();
         let ch = Chain { theme: m.chain_theme.clone(), clr_map: m.clr_map.clone(), master_phs: m.master_phs.clone(), layout_phs, tx_title: m.tx_title.clone(), tx_body: m.tx_body.clone(), default_text: default_text.clone() };
         let slide_id = format!("slide-{}", project.slides.len() + converted.len() + 1);
-        let mut cx = Cx { pkg: &pkg, rels, part: part.clone(), k, fk: 12700.0 * k, ch: &ch, assets: &mut assets, report: &mut report, links: vec![], sp_ids: Default::default(), id_prefix: slide_id.clone(), counter: 0, template: false };
+        let mut cx = Cx { pkg: &pkg, rels, k, fk: 12700.0 * k, ch: &ch, assets: &mut assets, report: &mut report, links: vec![], sp_ids: Default::default(), id_prefix: slide_id.clone(), counter: 0, template: false };
         let background = read_background(sroot, &mut cx, &m.chain_theme, &ch);
         let mut objects = vec![];
         if let Some(t) = sroot.descendants().find(|n| n.is_element() && n.tag_name().name() == "spTree") {

@@ -22,6 +22,41 @@ pub struct Fmt {
     pub indent: u8,
 }
 
+/// The parts of a text that character editing needs: the plain words, the runs, and the base style the runs differ from.
+/// An object's text and a web lesson's text both edit through this, so they behave the same.
+#[derive(Clone, Debug)]
+pub struct RichBuf {
+    pub text: String,
+    pub rich: Option<Vec<Paragraph>>,
+    pub style: TextStyle,
+}
+
+impl Object {
+    fn with_buf<R>(&mut self, f: impl FnOnce(&mut RichBuf) -> R) -> R {
+        let mut b = RichBuf { text: std::mem::take(&mut self.text), rich: self.rich.take(), style: self.style.clone() };
+        let r = f(&mut b);
+        self.text = b.text;
+        self.rich = b.rich;
+        r
+    }
+    fn buf(&self) -> RichBuf { RichBuf { text: self.text.clone(), rich: self.rich.clone(), style: self.style.clone() } }
+
+    /// One entry per character of `text` (paragraph breaks are `'\n'` characters).
+    pub fn char_fmts(&self) -> Vec<(char, Fmt)> { self.buf().char_fmts() }
+    pub(crate) fn set_chars(&mut self, chars: Vec<(char, Fmt)>) { self.with_buf(|b| b.set_chars(chars)) }
+    /// Apply `attr` to characters `start..end` (character indices). Toggles turn the attribute off
+    /// if every selected character already has it, otherwise on for all.
+    pub fn format_range(&mut self, start: usize, end: usize, attr: &Attr) { self.with_buf(|b| b.format_range(start, end, attr)) }
+    /// Rewrite the letters of characters `start..end` in the given case, keeping every character's formatting.
+    pub fn change_case(&mut self, start: usize, end: usize, case: Case) { self.with_buf(|b| b.change_case(start, end, case)) }
+    /// Replace the text with `new`, keeping the formatting of untouched characters.
+    pub fn edit_text(&mut self, new: &str) { self.with_buf(|b| b.edit_text(new)) }
+    /// The list style of the first paragraph that has text.
+    pub fn list_style(&self) -> ListStyle { self.buf().list_style() }
+    /// Give every paragraph with text the bullet or number (or remove it). Formatting of the words is kept.
+    pub fn set_list(&mut self, style: ListStyle) { self.with_buf(|b| b.set_list(style)) }
+}
+
 /// A text attribute a toolbar or shortcut can toggle or set.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Attr {
@@ -53,7 +88,7 @@ pub enum Case {
     Toggle,
 }
 
-impl Object {
+impl RichBuf {
     /// One entry per character of `text` (paragraph breaks are `'\n'` characters).
     pub fn char_fmts(&self) -> Vec<(char, Fmt)> {
         let Some(paras) = &self.rich else {
@@ -154,16 +189,14 @@ impl Object {
         }
         if let Attr::Indent(d) = attr {
             // Whole paragraphs: every paragraph the range touches.
-            let (mut first, mut last) = (0usize, 0usize);
             let mut para = 0usize;
             let mut marks = vec![];
-            for (i, (c, _)) in chars.iter().enumerate() {
+            for (c, _) in chars.iter() {
                 marks.push(para);
                 if *c == '\n' { para += 1; }
-                let _ = i;
             }
-            first = marks[start];
-            last = marks[end - 1];
+            let first = marks[start];
+            let last = marks[end - 1];
             for (i, (_, f)) in chars.iter_mut().enumerate() {
                 if marks[i] >= first && marks[i] <= last { f.indent = (f.indent as i16 + *d as i16).clamp(0, 8) as u8; }
             }
@@ -231,7 +264,7 @@ mod tests {
     fn obj(text: &str) -> Object {
         Object {
             id: "o".into(), name: "o".into(), kind: Kind::Text, x: 0.0, y: 0.0, w: 100.0, h: 50.0,
-            fill: None, gradient: None, rotation: 0.0, line_spacing: 0.0, group: None, table: None, table_span: None, table_borders: None, emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None, stroke: None, shadow: None, glow: None, soft_edge: 0.0, reflection: None, hidden: false, margins: [0.0; 4], radius: 0.0, alt: String::new(), text_rotation: 0, role: TextRole::Normal, marker: None, equation: None,
+            fill: None, gradient: None, rotation: 0.0, line_spacing: 0.0, group: None, table: None, table_span: None, table_borders: None, emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, icon_src: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None, stroke: None, shadow: None, glow: None, soft_edge: 0.0, reflection: None, hidden: false, margins: [0.0; 4], radius: 0.0, alt: String::new(), text_rotation: 0, role: TextRole::Normal, marker: None, equation: None,
             captions: None, rich: None, entrance: None, exit: None, timing: None, text: text.into(),
             style: TextStyle { font_family: "Open Sans".into(), size: 20.0, bold: false, italic: false, underline: false, color: Rgba(0, 0, 0, 255), align: Align::Left, valign: VAlign::Middle },
             asset: None, states: vec![], initial_state: String::new(), placeholder: None,
@@ -345,7 +378,7 @@ pub fn marker_len(s: &str) -> usize {
     0
 }
 
-impl Object {
+impl RichBuf {
     fn paragraph_texts(&self) -> Vec<String> {
         match &self.rich {
             Some(p) => p.iter().map(|p| p.runs.iter().map(|r| r.text.as_str()).collect()).collect(),

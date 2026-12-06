@@ -8,14 +8,14 @@ fn c32(c: Rgba) -> egui::Color32 {
 }
 
 fn color_row(ui: &mut egui::Ui, label: &str, c: &mut Rgba, enabled: bool) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.add_enabled_ui(enabled, |ui| {
-            changed |= crate::ribbon::color_swatch(ui, c);
-            ui.label(label);
-        });
-    });
-    changed
+    ui.add_enabled_ui(enabled, |ui| {
+        crate::ribbon::format_panel::row_value(ui, label, |ui, w| {
+            let mut cur = Some(*c);
+            let changed = crate::ribbon::format_panel::color_field(ui, w, &mut cur, None);
+            if let (true, Some(n)) = (changed, cur) { *c = n; }
+            changed
+        })
+    }).inner
 }
 
 impl App {
@@ -114,115 +114,95 @@ fn player_layout(ui: &mut egui::Ui, proj: &mut Project, pane: &mut usize, name: 
 }
 
 fn features_pane(ui: &mut egui::Ui, proj: &mut Project, project_name: &str, logo_name: &Option<String>, banner_name: &Option<String>, changed: &mut bool, pick_logo: &mut bool, pick_banner: &mut bool) {
-    ui.heading("Player tabs");
-    ui.horizontal(|ui| {
-        *changed |= ui.checkbox(&mut proj.show_menu, "Menu").on_hover_text("Scenes and slides").changed();
-        *changed |= ui.checkbox(&mut proj.player.tab_glossary, "Glossary").on_hover_text("The project's terms, in the sidebar").changed();
-        *changed |= ui.checkbox(&mut proj.player.tab_notes, "Notes").on_hover_text("The current slide's notes, in the sidebar").changed();
-        *changed |= ui.checkbox(&mut proj.player.tab_resources, "Resources").on_hover_text("Links and files, at the right of the top bar").changed();
-        *changed |= ui.checkbox(&mut proj.player.search, "Search").on_hover_text("Filter the slide list by name").changed();
+    use crate::panel;
+    use crate::ribbon::format_panel::section;
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 12u8));
+    panel::heading(ui, "Player");
+    section(ui, "player-tabs", "Player Tabs", true, |ui| {
+        *changed |= panel::toggle(ui, &mut proj.show_menu, "Show Menu", "Scenes and slides, in the sidebar");
+        *changed |= panel::toggle(ui, &mut proj.player.tab_glossary, "Glossary", "The project's terms, in the sidebar");
+        *changed |= panel::toggle(ui, &mut proj.player.tab_notes, "Notes", "The current slide's notes, in the sidebar");
+        *changed |= panel::toggle(ui, &mut proj.player.tab_resources, "Resources", "Links and files, at the right of the top bar");
+        *changed |= panel::toggle(ui, &mut proj.player.search, "Search", "Filter the slide list by name");
+        panel::note(ui, "Sidebar tabs always run Menu, Glossary, Notes. A tab with nothing in it is left out.");
     });
-    ui.weak("Sidebar tabs always run Menu, Glossary, Notes. A tab with nothing in it is left out.");
-    ui.add_space(8.0);
-    ui.heading("Player features");
-    ui.horizontal(|ui| {
-        *changed |= ui.checkbox(&mut proj.player.show_title, "Title").changed();
+    section(ui, "player-features", "Player Features", true, |ui| {
+        *changed |= panel::toggle(ui, &mut proj.player.show_title, "Show Title", "");
         ui.add_enabled_ui(proj.player.show_title, |ui| {
-            *changed |= ui.add(egui::TextEdit::singleline(&mut proj.player.title).hint_text(project_name).desired_width(220.0)).changed();
+            panel::row(ui, "Title", "", |ui, cw| { *changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut proj.player.title).hint_text(project_name)).changed(); });
         });
-    });
-    ui.horizontal(|ui| {
-        ui.label("Sidebar");
-        let label = |s: SidebarSide| match s { SidebarSide::Off => "Off", SidebarSide::Left => "On the left", SidebarSide::Right => "On the right" };
-        combo("sidebar-side").selected_text(label(proj.player.sidebar)).show_ui(ui, |ui| {
-            for s in [SidebarSide::Off, SidebarSide::Left, SidebarSide::Right] {
-                if ui.selectable_label(proj.player.sidebar == s, label(s)).clicked() && proj.player.sidebar != s { proj.player.sidebar = s; *changed = true; }
-            }
-        });
+        let tiles = [
+            panel::Tile { label: "Off", tip: "No sidebar", art: &panel::art::nav_none },
+            panel::Tile { label: "Left", tip: "The sidebar is on the left", art: &panel::art::nav_sidebar },
+            panel::Tile { label: "Right", tip: "The sidebar is on the right", art: &panel::art::nav_sidebar_right },
+        ];
+        let sides = [SidebarSide::Off, SidebarSide::Left, SidebarSide::Right];
+        let cur = sides.iter().position(|s| *s == proj.player.sidebar).unwrap_or(0);
+        panel::stack(ui, "Sidebar", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { proj.player.sidebar = sides[i]; *changed = true; } });
         ui.add_enabled_ui(proj.player.sidebar != SidebarSide::Off, |ui| {
-            *changed |= ui.checkbox(&mut proj.player.sidebar_collapsed, "Starts collapsed").changed();
+            *changed |= panel::toggle(ui, &mut proj.player.sidebar_collapsed, "Starts Collapsed", "");
         });
-    });
-    ui.horizontal(|ui| {
-        ui.label("Logo");
-        match logo_name {
-            Some(n) => {
-                ui.label(n);
-                if ui.small_button("Change").clicked() { *pick_logo = true; }
-                if ui.small_button("Remove").clicked() { proj.player.logo = None; *changed = true; }
-            }
-            None => { if ui.button("+ Logo").clicked() { *pick_logo = true; } }
+        // The logo, as in Project Settings.
+        panel::row(ui, "Logo", "", |ui, _| { if panel::button(ui, logo_name.as_deref().unwrap_or("Choose Logo…"), if logo_name.is_some() { "Choose another" } else { "" }).clicked() { *pick_logo = true; } });
+        if logo_name.is_some() { panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Remove Logo", "").clicked() { proj.player.logo = None; *changed = true; } }); }
+        panel::note(ui, "The logo appears small in the top bar, next to the title.");
+        panel::row(ui, "Banner Photo", "", |ui, _| { if panel::button(ui, banner_name.as_deref().unwrap_or("Choose Photo…"), if banner_name.is_some() { "Choose another" } else { "" }).clicked() { *pick_banner = true; } });
+        if banner_name.is_some() { panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Remove Banner Photo", "").clicked() { proj.player.banner = None; *changed = true; } }); }
+        panel::note(ui, "A picture across the top of the sidebar, above the navigation. It is cropped to fit (about 560 x 240 pixels works well). It shows only when there is a sidebar, and not while the sidebar is collapsed.");
+        if proj.player.banner.is_some() && proj.player.sidebar == SidebarSide::Off {
+            ui.colored_label(egui::Color32::from_rgb(230, 160, 60), "Choose a sidebar above to show the banner.");
         }
     });
-    ui.weak("The logo appears small in the top bar, next to the title.");
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.label("Banner photo");
-        match banner_name {
-            Some(n) => {
-                ui.label(n);
-                if ui.small_button("Change").clicked() { *pick_banner = true; }
-                if ui.small_button("Remove").clicked() { proj.player.banner = None; *changed = true; }
-            }
-            None => { if ui.button("+ Banner photo").clicked() { *pick_banner = true; } }
-        }
+    section(ui, "player-navigation", "Navigation", true, |ui| {
+        *changed |= panel::toggle(ui, &mut proj.show_nav, "Previous and Next Buttons", "");
+        *changed |= panel::toggle(ui, &mut proj.show_progress, "Progress", "The thin bar along the top of the player that fills as learners move through the slides. Turn it off for lessons that are not meant to be gone through in order");
+        *changed |= panel::toggle(ui, &mut proj.menu_free, "Learners Can Skip Questions From the Menu", "");
     });
-    ui.weak("A picture across the top of the sidebar, above the navigation. It is cropped to fit (about 560 x 240 pixels works well). It shows only when there is a sidebar, and not while the sidebar is collapsed.");
-    if proj.player.banner.is_some() && proj.player.sidebar == SidebarSide::Off {
-        ui.colored_label(egui::Color32::from_rgb(230, 160, 60), "Choose a sidebar above to show the banner.");
-    }
-    ui.add_space(8.0);
-    ui.heading("Navigation");
-    *changed |= ui.checkbox(&mut proj.show_nav, "Previous / Next buttons").changed();
-    *changed |= ui.checkbox(&mut proj.show_progress, "Progress bar").on_hover_text("The thin bar along the top of the player that fills as learners move through the slides. Turn it off for lessons that are not meant to be followed in order.").changed();
-    *changed |= ui.checkbox(&mut proj.menu_free, "Learners can skip questions from the menu").changed();
-    ui.add_space(8.0);
-    ui.heading("Player controls");
-    let c = &mut proj.player.controls;
-    *changed |= ui.checkbox(&mut c.play_pause, "Play / Pause").on_hover_text("Pause and resume the slide: its timeline, or its video or audio when it has no timeline").changed();
-    *changed |= ui.checkbox(&mut c.seekbar, "Seekbar").on_hover_text("Shows how far along the slide is, and lets learners move through it with the mouse or the arrow keys").changed();
-    *changed |= ui.checkbox(&mut c.replay, "Replay").on_hover_text("Start the slide again from the beginning").changed();
-    *changed |= ui.checkbox(&mut c.volume, "Volume").on_hover_text("Mute and unmute the slide's video and audio").changed();
-    *changed |= ui.checkbox(&mut c.captions, "Captions").on_hover_text("Turn captions on and off").changed();
-    *changed |= ui.checkbox(&mut c.speed, "Playback speed").on_hover_text("Step through speeds for video and audio").changed();
-    *changed |= ui.checkbox(&mut c.fullscreen, "Full-screen").changed();
+    section(ui, "player-controls", "Player Controls", true, |ui| {
+        let c = &mut proj.player.controls;
+        *changed |= panel::toggle(ui, &mut c.play_pause, "Play / Pause", "Pause and resume the slide: its timeline, or its video or audio when it has no timeline");
+        *changed |= panel::toggle(ui, &mut c.seekbar, "Seekbar", "Shows how far along the slide is, and lets learners move through it with the mouse or the arrow keys");
+        *changed |= panel::toggle(ui, &mut c.replay, "Replay", "Start the slide again from the beginning");
+        *changed |= panel::toggle(ui, &mut c.volume, "Volume", "Mute and unmute the slide's video and audio");
+        *changed |= panel::toggle(ui, &mut c.captions, "Captions", "Turn captions on and off");
+        *changed |= panel::toggle(ui, &mut c.speed, "Playback Speed", "Step through speeds for video and audio");
+        *changed |= panel::toggle(ui, &mut c.fullscreen, "Full-Screen", "");
+    });
 }
 
 fn colors_pane(ui: &mut egui::Ui, p: &mut PlayerSettings, changed: &mut bool) {
-    ui.heading("Player");
-    ui.horizontal(|ui| {
-        for (t, label) in [(PlayerTheme::Dark, "Dark"), (PlayerTheme::Light, "Light"), (PlayerTheme::Custom, "Custom")] {
+    use crate::panel;
+    use crate::ribbon::format_panel::section;
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 13u8));
+    panel::heading(ui, "Player");
+    section(ui, "player-theme", "Theme", true, |ui| {
+        let themes = [(PlayerTheme::Dark, "Dark"), (PlayerTheme::Light, "Light"), (PlayerTheme::Custom, "Custom")];
+        // Each tile is a small player in that theme's colors.
+        let arts: Vec<Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>> = themes.iter().map(|&(t, _)| {
             let pal = PlayerSettings { theme: t, background: p.background, accent: p.accent, ..Default::default() }.palette();
-            ui.vertical(|ui| {
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(104.0, 66.0), egui::Sense::click());
-                ui.painter().rect_filled(r, 4.0, c32(pal.body));
-                let bar = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 16.0), r.max);
-                ui.painter().rect_filled(egui::Rect::from_min_max(r.min + egui::vec2(8.0, 8.0), egui::pos2(r.right() - 8.0, r.bottom() - 20.0)), 2.0, c32(pal.panel));
-                ui.painter().rect_filled(bar, 0.0, c32(pal.panel));
-                ui.painter().rect_filled(egui::Rect::from_min_size(bar.left_top() + egui::vec2(8.0, 6.0), egui::vec2(24.0, 5.0)), 2.0, c32(pal.accent));
-                ui.painter().rect_stroke(r, 4.0, egui::Stroke::new(if p.theme == t { 2.0 } else { 1.0 }, if p.theme == t { c32(Rgba(0, 120, 255, 255)) } else { egui::Color32::GRAY }), egui::StrokeKind::Inside);
-                if resp.clicked() && p.theme != t { p.theme = t; *changed = true; }
-                if ui.radio(p.theme == t, label).clicked() && p.theme != t { p.theme = t; *changed = true; }
-            });
-        }
+            Box::new(move |painter: &egui::Painter, r: egui::Rect, _ink: egui::Color32| {
+                painter.rect_filled(r, 3.0, c32(pal.body));
+                painter.rect_filled(egui::Rect::from_min_max(r.min + egui::vec2(4.0, 4.0), egui::pos2(r.right() - 4.0, r.bottom() - 11.0)), 2.0, c32(pal.panel));
+                let bar = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - 9.0), r.max);
+                painter.rect_filled(bar, 0.0, c32(pal.panel));
+                painter.rect_filled(egui::Rect::from_min_size(bar.left_top() + egui::vec2(4.0, 3.0), egui::vec2(14.0, 3.0)), 1.0, c32(pal.accent));
+            }) as Box<dyn Fn(&egui::Painter, egui::Rect, egui::Color32)>
+        }).collect();
+        let tiles: Vec<panel::Tile> = themes.iter().enumerate().map(|(i, (_, l))| panel::Tile { label: l, tip: "", art: arts[i].as_ref() }).collect();
+        let cur = themes.iter().position(|(t, _)| *t == p.theme).unwrap_or(0);
+        panel::stack(ui, "Look", "", |ui| { if let Some(i) = panel::picker(ui, &tiles, cur) { p.theme = themes[i].0; *changed = true; } });
+        *changed |= color_row(ui, "Custom Background", &mut p.background, p.theme == PlayerTheme::Custom);
+        *changed |= color_row(ui, "Accent Color", &mut p.accent, true);
     });
-    ui.add_space(8.0);
-    *changed |= color_row(ui, "Custom background color", &mut p.background, p.theme == PlayerTheme::Custom);
-    *changed |= color_row(ui, "Accent color", &mut p.accent, true);
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.label("Font");
-        *changed |= crate::font_store::font_menu(ui, "player-font", &mut p.font, 150.0);
-        let mut pct = p.font_scale;
-        if ui.add(egui::DragValue::new(&mut pct).range(70..=160).suffix(" %")).changed() { p.font_scale = pct; *changed = true; }
+    section(ui, "player-font", "Font", true, |ui| {
+        panel::row(ui, "Font", "", |ui, cw| { *changed |= crate::font_store::font_menu(ui, "player-font", &mut p.font, cw); });
+        *changed |= panel::number(ui, "Font Size", "", &mut p.font_scale, 70..=160, " %");
     });
-    ui.horizontal(|ui| {
-        ui.label("Navigation buttons");
-        let label = |b: ButtonStyle| match b { ButtonStyle::Icon => "Icons", ButtonStyle::IconText => "Icons and text", ButtonStyle::Text => "Text" };
-        combo("button-style").selected_text(label(p.buttons)).show_ui(ui, |ui| {
-            for b in [ButtonStyle::Icon, ButtonStyle::IconText, ButtonStyle::Text] {
-                if ui.selectable_label(p.buttons == b, label(b)).clicked() && p.buttons != b { p.buttons = b; *changed = true; }
-            }
+    section(ui, "player-buttons", "Buttons", true, |ui| {
+        panel::row(ui, "Navigation Buttons", "", |ui, w| {
+            let opts = [(ButtonStyle::Icon, "Icons"), (ButtonStyle::IconText, "Icons and text"), (ButtonStyle::Text, "Text")];
+            let shown = opts.iter().find(|o| o.0 == p.buttons).map(|o| o.1).unwrap_or("Icons");
+            if let Some(b) = crate::ribbon::format_panel::pick(ui, "button-style", w, shown, &opts, Some(p.buttons)) { p.buttons = b; *changed = true; }
         });
     });
 }
@@ -306,51 +286,49 @@ fn preview(ui: &mut egui::Ui, proj: &Project, project_name: &str) {
 }
 
 fn resources_pane(ui: &mut egui::Ui, proj: &mut Project, changed: &mut bool, pick: &mut Option<usize>) {
-    ui.heading("Resources");
-    ui.weak("Links and files learners can open from the Resources link in the top bar.");
-    let mut remove: Option<usize> = None;
-    for i in 0..proj.resources.len() {
-        let attached = proj.resources[i].asset.as_ref().and_then(|k| proj.assets.get(k)).map(|a| a.name.clone());
-        let r = &mut proj.resources[i];
-        ui.group(|ui| {
-            ui.horizontal(|ui| {
-                ui.label("Title");
-                *changed |= ui.add(egui::TextEdit::singleline(&mut r.title).desired_width(220.0)).changed();
-                if ui.small_button("Delete").clicked() { remove = Some(i); }
-            });
-            ui.horizontal(|ui| {
+    use crate::panel;
+    use crate::ribbon::format_panel::section;
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("format-bar-scope"), 14u8));
+    panel::heading(ui, "Player");
+    section(ui, "player-resources", "Resources", true, |ui| {
+        panel::note(ui, "Links and files learners can open from the Resources link in the top bar.");
+        ui.add_space(panel::GAP);
+        let mut remove: Option<usize> = None;
+        for i in 0..proj.resources.len() {
+            let attached = proj.resources[i].asset.as_ref().and_then(|k| proj.assets.get(k)).map(|a| a.name.clone());
+            let r = &mut proj.resources[i];
+            ui.group(|ui| {
+                panel::row(ui, "Title", "", |ui, cw| { *changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut r.title)).changed(); });
                 match &attached {
                     Some(n) => {
-                        ui.label(format!("File: {n}"));
-                        if ui.small_button("Change file").clicked() { *pick = Some(i); }
-                        if ui.small_button("Use a link instead").clicked() { r.asset = None; *changed = true; }
+                        panel::row(ui, "File", "", |ui, _| { if panel::button(ui, n, "Choose another file").clicked() { *pick = Some(i); } });
+                        panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Use a Link Instead", "").clicked() { r.asset = None; *changed = true; } });
                     }
                     None => {
-                        ui.label("Link");
-                        *changed |= ui.add(egui::TextEdit::singleline(&mut r.url).hint_text("https://").desired_width(220.0)).changed();
-                        if ui.small_button("Attach a file").clicked() { *pick = Some(i); }
+                        panel::row(ui, "Link", "", |ui, cw| { *changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut r.url).hint_text("https://")).changed(); });
+                        panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Attach a File…", "").clicked() { *pick = Some(i); } });
                     }
                 }
+                panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Delete Resource", "").clicked() { remove = Some(i); } });
             });
-        });
-    }
-    if let Some(i) = remove { proj.resources.remove(i); *changed = true; }
-    if ui.button("+ Add resource").clicked() { proj.resources.push(Resource::default()); *changed = true; }
-    ui.add_space(10.0);
-    ui.heading("Glossary");
-    ui.weak("Terms and what they mean, listed alphabetically.");
-    let mut remove: Option<usize> = None;
-    for i in 0..proj.glossary.len() {
-        let g = &mut proj.glossary[i];
-        ui.group(|ui| {
-            ui.horizontal(|ui| {
-                ui.label("Term");
-                *changed |= ui.add(egui::TextEdit::singleline(&mut g.term).desired_width(220.0)).changed();
-                if ui.small_button("Delete").clicked() { remove = Some(i); }
+        }
+        if let Some(i) = remove { proj.resources.remove(i); *changed = true; }
+        if panel::button(ui, "+ Add Resource", "").clicked() { proj.resources.push(Resource::default()); *changed = true; }
+    });
+    section(ui, "player-glossary", "Glossary", true, |ui| {
+        panel::note(ui, "Terms and what they mean, listed alphabetically.");
+        ui.add_space(panel::GAP);
+        let mut remove: Option<usize> = None;
+        for i in 0..proj.glossary.len() {
+            let g = &mut proj.glossary[i];
+            ui.group(|ui| {
+                panel::row(ui, "Term", "", |ui, cw| { *changed |= ui.add_sized([cw, panel::ROW_H], egui::TextEdit::singleline(&mut g.term)).changed(); });
+                *changed |= ui.add(egui::TextEdit::multiline(&mut g.definition).hint_text("Definition").desired_rows(2).desired_width(f32::INFINITY)).changed();
+                ui.add_space(panel::GAP);
+                if panel::button(ui, "Delete Term", "").clicked() { remove = Some(i); }
             });
-            *changed |= ui.add(egui::TextEdit::multiline(&mut g.definition).hint_text("Definition").desired_rows(2).desired_width(f32::INFINITY)).changed();
-        });
-    }
-    if let Some(i) = remove { proj.glossary.remove(i); *changed = true; }
-    if ui.button("+ Add term").clicked() { proj.glossary.push(GlossaryTerm::default()); *changed = true; }
+        }
+        if let Some(i) = remove { proj.glossary.remove(i); *changed = true; }
+        if panel::button(ui, "+ Add Term", "").clicked() { proj.glossary.push(GlossaryTerm::default()); *changed = true; }
+    });
 }

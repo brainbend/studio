@@ -37,10 +37,19 @@ pub const ALIGN_L: char = '\u{e484}';
 pub const ALIGN_C: char = '\u{e480}';
 pub const ALIGN_R: char = '\u{e486}';
 pub const TEXT_T: char = '\u{e48a}';
+pub const TEXT_H: char = '\u{e6ba}';
+pub const TEXT_H_ONE: char = '\u{e6bc}';
+pub const TEXT_H_TWO: char = '\u{e6be}';
+pub const TEXT_H_THREE: char = '\u{e6c0}';
+pub const TEXT_H_FOUR: char = '\u{e6c2}';
 pub const RECT: char = '\u{e3f0}';
 pub const CIRCLE: char = '\u{e18a}';
 pub const LINE: char = '\u{e6d2}';
 pub const CLICK: char = '\u{e7c8}';
+/// Phosphor's "placeholder": an area set aside to be filled in.
+pub const PLACEHOLDER: char = '\u{e650}';
+/// A dashed rectangle: an area that is there but not seen (a hotspot).
+pub const RECT_DASHED: char = '\u{e3f2}';
 pub const IMAGE: char = '\u{e2ca}';
 pub const CROP: char = '\u{e1d4}';
 pub const NODES: char = '\u{e6ce}';
@@ -98,7 +107,7 @@ pub fn icons() -> egui::FontFamily {
     egui::FontFamily::Name("icons".into())
 }
 
-fn icon_text(c: char, size: f32) -> egui::RichText {
+pub(crate) fn icon_text(c: char, size: f32) -> egui::RichText {
     egui::RichText::new(c.to_string()).family(icons()).size(size)
 }
 
@@ -107,6 +116,7 @@ fn icon_text(c: char, size: f32) -> egui::RichText {
 pub const RIBBON_RADIUS: f32 = 4.0;
 
 /// The height of the title bar: the 24-point row and the margin above and below it (see `title_bar`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const TITLE_BAR_HEIGHT: f32 = 24.0 + 2.0 * 8.0;
 
 /// Make ordinary buttons flat: no background or outline until hovered, like the Office ribbon.
@@ -155,8 +165,8 @@ pub const ACCENT_HOVER: egui::Color32 = egui::Color32::from_rgb(52, 140, 250);
 pub fn tint(icon: char) -> egui::Color32 {
     let c = |r, g, b| egui::Color32::from_rgb(r, g, b);
     match icon {
-        PASTE | FILE_PLUS | FRAME | MAGNIFY | ACCESS | FOLDER | SAVE | CLICK => ACCENT,
-        TEXTBOX | TEXT_T => c(40, 60, 120),
+        PASTE | FILE_PLUS | FRAME | MAGNIFY | ACCESS | FOLDER | SAVE | CLICK | RECT_DASHED => ACCENT,
+        TEXTBOX | TEXT_T | TEXT_H | TEXT_H_ONE | TEXT_H_TWO | TEXT_H_THREE | TEXT_H_FOUR | PLACEHOLDER => c(40, 60, 120),
         IMAGE | PLAY | CHECK => c(48, 160, 100),
         VIDEO | TRASH => c(214, 74, 84),
         SPEAKER | STACK | FILM | SHAPES => c(135, 92, 205),
@@ -321,11 +331,11 @@ fn delay_leftover(ui: &mut egui::Ui, delay: &mut u32) -> bool {
 
 impl App {
     /// Text Styles: Normal Text and Heading 2 to 4. The button names the style of the selected object.
-    fn text_styles_menu(&mut self, ui: &mut egui::Ui) {
+    fn text_styles_menu(&mut self, ui: &mut egui::Ui, w: f32) {
         let theme = self.project.as_ref().map(|p| p.theme.clone()).unwrap_or_default();
         let current = self.selected_object().map(|o| o.role).unwrap_or_default();
         let mut pick = None;
-        let btn = big_menu(ui, TEXT_AA, current.label(), "Text styles: set whether the text is a heading (published as <h1> to <h4>) or normal text", |ui| {
+        format_panel::fit_combo(ui, "pf-style", w, current.label(), |ui| {
             ui.set_min_width(250.0);
             for role in TextRole::CHOICES {
                 let (size, heading) = role.look();
@@ -349,16 +359,6 @@ impl App {
                 if resp.on_hover_text(tip).clicked() { pick = Some(role); }
             }
         });
-        // A heading says so on the button: a small H1 to H4 at its corner.
-        if let Some(n) = current.level() {
-            let font = egui::FontId::proportional(8.5);
-            let text = format!("H{n}");
-            let w = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font.clone(), egui::Color32::WHITE).size().x);
-            // At the icon's lower right corner (the icon is centred near the top of the large button).
-            let r = egui::Rect::from_min_size(egui::pos2(btn.rect.center().x + 13.0 - (w + 3.0), btn.rect.top() + 4.0 + 20.0 - 10.0), egui::vec2(w + 3.0, 10.0));
-            ui.painter().rect_filled(r, 2.0, primary(ui));
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, text, font, on_primary(ui));
-        }
         if let Some(role) = pick { self.apply_text_style(role); }
     }
 
@@ -385,40 +385,35 @@ impl App {
     }
 }
 
-/// The common font sizes Grow and Shrink step through, as in Office.
-const SIZE_STEPS: [f32; 19] = [8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0, 48.0, 60.0, 72.0, 96.0, 120.0];
-
-/// The next size up or down from `cur` (stays put at either end).
-pub(super) fn step_size(cur: f32, up: bool) -> f32 {
-    if up { SIZE_STEPS.iter().copied().find(|s| *s > cur + 0.01).unwrap_or(cur) }
-    else { SIZE_STEPS.iter().rev().copied().find(|s| *s < cur - 0.01).unwrap_or(cur) }
-}
-
-/// A large "A" with a small arrow: Grow font (up) or Shrink font (down).
-fn grow_job(ui: &egui::Ui, up: bool) -> egui::text::LayoutJob {
-    let col = text_col(ui);
-    let mut job = egui::text::LayoutJob::default();
-    job.append("A", 0.0, egui::text::TextFormat { font_id: egui::FontId::proportional(if up { 14.0 } else { 11.0 }), color: col, ..Default::default() });
-    job.append(&(if up { ARROW_UP } else { ARROW_DOWN }).to_string(), 0.0, egui::text::TextFormat { font_id: egui::FontId::new(8.0, icons()), color: col, ..Default::default() });
-    job
-}
-
 /// An icon and a word in the menu's own color, for a row of a dropdown.
+/// The heading icons are drawn as the letters "H2" in the page's own narrow type, not as the icon font's wide H.
+pub(crate) fn is_heading_icon(c: char) -> bool { matches!(c, TEXT_H | TEXT_H_ONE | TEXT_H_TWO | TEXT_H_THREE | TEXT_H_FOUR) }
+
+/// What to draw for an icon: its glyph, or the letters of a heading icon.
+pub(crate) fn icon_str(c: char) -> String {
+    match c { TEXT_H => "H".into(), TEXT_H_ONE => "H1".into(), TEXT_H_TWO => "H2".into(), TEXT_H_THREE => "H3".into(), TEXT_H_FOUR => "H4".into(), _ => c.to_string() }
+}
+
+/// The font for an icon of `size`: the icon font, or a bold-looking narrow face for the heading letters.
+pub(crate) fn icon_font(c: char, size: f32) -> egui::FontId {
+    if is_heading_icon(c) { egui::FontId::proportional(size * 0.85) } else { egui::FontId::new(size, icons()) }
+}
+
 fn menu_job(ui: &egui::Ui, icon: char, text: &str) -> egui::text::LayoutJob {
     let col = text_col(ui);
     let mut job = egui::text::LayoutJob::default();
-    job.append(&icon.to_string(), 0.0, egui::text::TextFormat { font_id: egui::FontId::new(16.0, icons()), color: col, ..Default::default() });
+    job.append(&icon_str(icon), 0.0, egui::text::TextFormat { font_id: icon_font(icon, 16.0), color: col, ..Default::default() });
     job.append(&format!("   {text}"), 0.0, egui::text::TextFormat { font_id: egui::FontId::proportional(13.0), color: col, ..Default::default() });
     job
 }
 
 /// One row in a dropdown: small icon, then text.
-fn menu_item(ui: &mut egui::Ui, icon: char, text: &str) -> egui::Response {
+pub(crate) fn menu_item(ui: &mut egui::Ui, icon: char, text: &str) -> egui::Response {
     let job = menu_job(ui, icon, text);
     ui.add(egui::Button::new(job).frame(false).min_size(egui::vec2(ui.available_width().min(300.0), 24.0)))
 }
 
-fn icon_button(ui: &mut egui::Ui, icon: char, on: bool, tip: &str) -> egui::Response {
+pub(crate) fn icon_button(ui: &mut egui::Ui, icon: char, on: bool, tip: &str) -> egui::Response {
     // Small and tight: a 22px square holding a 15px glyph, with no padding of its own.
     let resp = ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(1.0, 1.0);
@@ -429,7 +424,7 @@ fn icon_button(ui: &mut egui::Ui, icon: char, on: bool, tip: &str) -> egui::Resp
             ui.painter().text(r.rect.center() + egui::vec2(-1.0, 0.0), egui::Align2::CENTER_CENTER, icon, egui::FontId::new(15.0, icons()), col);
             r
         } else {
-            ui.add(egui::Button::new(icon_text(icon, 15.0)).selected(on).min_size(egui::vec2(22.0, 22.0)))
+            ui.add_sized([22.0, 22.0], egui::Button::new(icon_text(icon, 15.0)).selected(on))
         }
     }).inner;
     // An icon has no words of its own: the tip names it for screen readers and for tests.
@@ -442,14 +437,6 @@ fn icon_popup(ui: &mut egui::Ui, icon: char, tip: &str, close: egui::PopupCloseB
     let resp = icon_button(ui, icon, false, tip);
     egui::Popup::from_toggle_button_response(&resp).close_behavior(close).show(content);
     resp
-}
-
-/// A small text button as compact as the icon ones (22px square minimum).
-fn compact_text_button(ui: &mut egui::Ui, job: egui::text::LayoutJob, tip: &str) -> egui::Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = egui::vec2(1.0, 1.0);
-        ui.add(egui::Button::new(job).min_size(egui::vec2(22.0, 22.0)))
-    }).inner.on_hover_text(tip)
 }
 
 /// A down chevron: two strokes, drawn rather than typeset so it stays crisp and the same at every size.
@@ -547,10 +534,6 @@ fn tab_shape(hang: bool) -> (egui::CornerRadius, f32) {
     if hang { (egui::CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, 3.0) } else { (egui::CornerRadius::same(6), 0.0) }
 }
 
-fn title_icon(ui: &mut egui::Ui, icon: char, tip: &str) -> egui::Response {
-    ui.add(egui::Button::new(icon_text(icon, 17.0).color(tint(icon))).min_size(egui::vec2(24.0, 24.0))).on_hover_text(tip)
-}
-
 /// Space small-control rows so two (or one) of them sit centred in the ribbon height.
 fn rows(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing.y = 6.0;
@@ -603,10 +586,9 @@ pub(super) fn color_menu(ui: &mut egui::Ui, icon: char, tip: &str, cur: &mut Opt
     changed
 }
 
-/// A color square that opens the same choices as the ribbon's color buttons: the project's colors first. For settings
-/// outside the ribbon (a slider's colors, the player's accent).
-pub(super) fn color_swatch(ui: &mut egui::Ui, c: &mut Rgba) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 20.0), egui::Sense::click());
+/// The same, `size` big; also hands back the swatch's response (for a tool tip).
+pub(super) fn color_swatch_sized(ui: &mut egui::Ui, c: &mut Rgba, size: egui::Vec2) -> (bool, egui::Response) {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     ui.painter().rect_filled(rect, 3.0, color(*c));
     ui.painter().rect_stroke(rect, 3.0, egui::Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Inside);
     let mut changed = false;
@@ -614,7 +596,7 @@ pub(super) fn color_swatch(ui: &mut egui::Ui, c: &mut Rgba) -> bool {
         let mut cur = Some(*c);
         if color_popup(ui, &mut cur, None) { if let Some(n) = cur { *c = n; changed = true; } }
     });
-    changed
+    (changed, resp)
 }
 
 /// A row of color squares; returns the one clicked.
@@ -639,7 +621,7 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
     use egui::ecolor::Hsva;
     // Menus use the usual width; a window can ask for more.
     let w_id = egui::Id::new("color-entry-width");
-    let W: f32 = ui.ctx().data(|d| d.get_temp(w_id)).unwrap_or(232.0);
+    let width: f32 = ui.ctx().data(|d| d.get_temp(w_id)).unwrap_or(232.0);
     let mut changed = false;
     // Hue and shade are kept between frames: a grey or black has no hue of its own to come back to.
     let state_id = ui.id().with("hsv");
@@ -650,7 +632,7 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
     let mut moved = false;
 
     // The shade square: white to the hue across, to black down.
-    let (sq, sq_resp) = ui.allocate_exact_size(egui::vec2(W, 132.0), egui::Sense::click_and_drag());
+    let (sq, sq_resp) = ui.allocate_exact_size(egui::vec2(width, 132.0), egui::Sense::click_and_drag());
     {
         let hue = Hsva::new(hsv.h, 1.0, 1.0, 1.0);
         let hue = egui::Color32::from_rgb(hue.to_srgb()[0], hue.to_srgb()[1], hue.to_srgb()[2]);
@@ -678,7 +660,7 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
 
     // The hue bar.
     ui.add_space(4.0);
-    let (bar, bar_resp) = ui.allocate_exact_size(egui::vec2(W, 14.0), egui::Sense::click_and_drag());
+    let (bar, bar_resp) = ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::click_and_drag());
     {
         let mut mesh = egui::epaint::Mesh::default();
         for i in 0..=6u32 {
@@ -711,26 +693,29 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
     }
     ui.data_mut(|d| d.insert_temp(state_id, (hsv.h, hsv.s, hsv.v, [cur.0, cur.1, cur.2])));
 
-    // The color, and how to say it: a hex code, or red, green and blue.
+    // The color, and how to say it: a hex code, or red, green and blue. These rows are exactly as wide as the picture above them.
     ui.add_space(6.0);
+    ui.scope(|ui| {
+    ui.set_width(width);
     let rgb_id = ui.id().with("rgb-mode");
     let mut rgb_mode: bool = ui.data(|d| d.get_temp(rgb_id)).unwrap_or(false);
     ui.horizontal(|ui| {
         let (sw, _) = ui.allocate_exact_size(egui::vec2(34.0, 24.0), egui::Sense::hover());
         ui.painter().rect_filled(sw, 3.0, color(Rgba(cur.0, cur.1, cur.2, 255)));
         ui.painter().rect_stroke(sw, 3.0, egui::Stroke::new(1.0, egui::Color32::from_gray(110)), egui::StrokeKind::Inside);
-        combo(ui.id().with("mode")).width(58.0).selected_text(if rgb_mode { "RGB" } else { "Hex" }).show_ui(ui, |ui| {
+        format_panel::fit_combo(ui, "color-mode", 64.0, if rgb_mode { "RGB" } else { "Hex" }, |ui| {
             if ui.selectable_label(!rgb_mode, "Hex").clicked() { rgb_mode = false; }
             if ui.selectable_label(rgb_mode, "RGB").clicked() { rgb_mode = true; }
         });
         if rgb_mode {
             ui.spacing_mut().item_spacing.x = 3.0;
-            for v in [&mut cur.0, &mut cur.1, &mut cur.2] { changed |= ui.add(egui::DragValue::new(v).range(0..=255).speed(0.5)).changed(); }
+            let each = ((ui.available_width() - 6.0) / 3.0).floor();
+            for v in [&mut cur.0, &mut cur.1, &mut cur.2] { changed |= ui.add_sized([each, 24.0], egui::DragValue::new(v).range(0..=255).speed(0.5)).changed(); }
         } else {
             // A typed code takes effect when Enter is pressed or the box is left, so half a code never sets a color.
             let id = ui.id().with("typed-color");
             let mut text: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_else(|| cur.hex());
-            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(86.0).hint_text("#4F81BD"));
+            let r = ui.add_sized([ui.available_width(), 24.0], egui::TextEdit::singleline(&mut text).hint_text("#4F81BD"));
             if r.has_focus() { ui.data_mut(|d| d.insert_temp(id, text.clone())); } else { ui.data_mut(|d| d.remove_temp::<String>(id)); }
             if r.lost_focus() {
                 if let Some(c) = Rgba::parse(&text) { *cur = Rgba(c.0, c.1, c.2, cur.3); changed = true; }
@@ -739,20 +724,26 @@ pub(super) fn color_entry(ui: &mut egui::Ui, cur: &mut Rgba) -> bool {
         }
     });
     ui.data_mut(|d| d.insert_temp(rgb_id, rgb_mode));
-    ui.horizontal(|ui| {
-        ui.label("Opacity");
-        let mut pct = (cur.3 as f32 / 255.0 * 100.0).round();
-        ui.spacing_mut().slider_width = 110.0;
-        if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix("%").integer()).changed() { cur.3 = (pct / 100.0 * 255.0).round() as u8; changed = true; }
+    ui.add_space(4.0);
+    let mut pct = (cur.3 as f32 / 255.0 * 100.0).round();
+    if crate::panel::row(ui, "Opacity", "", |ui, cw| ui.add_sized([cw, crate::panel::ROW_H], egui::DragValue::new(&mut pct).range(0.0..=100.0).suffix(" %")).changed()) { cur.3 = (pct / 100.0 * 255.0).round() as u8; changed = true; }
     });
     changed
 }
 
 /// The choices in a color menu: "none", the author's palette (when they have made one), recently used colors, and a free
 /// picker with a way to type a code, a + that adds the color to the palette and a pencil that edits the palette.
-fn color_popup(ui: &mut egui::Ui, cur: &mut Option<Rgba>, none_label: Option<&str>) -> bool {
+pub(crate) fn color_popup(ui: &mut egui::Ui, cur: &mut Option<Rgba>, none_label: Option<&str>) -> bool {
+    color_popup_width(ui, cur, none_label, 232.0)
+}
+
+/// `color_popup` at a width of the caller's choosing: a menu uses the usual 232, a panel or window the width it has.
+pub(crate) fn color_popup_width(ui: &mut egui::Ui, cur: &mut Option<Rgba>, none_label: Option<&str>, width: f32) -> bool {
     let mut changed = false;
-    ui.set_min_width(232.0);
+    // The menu is as wide as its picker: the swatches wrap at that width instead of stretching the menu, and every row below fits it.
+    ui.set_min_width(width);
+    ui.set_max_width(width);
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), width));
     if let Some(label) = none_label {
         if ui.selectable_label(cur.is_none(), label).clicked() { *cur = None; changed = true; }
     }
@@ -789,6 +780,25 @@ fn color_popup(ui: &mut egui::Ui, cur: &mut Option<Rgba>, none_label: Option<&st
 /// Build a linear gradient: a bar to see it, markers to select, move, add and remove its colors, the angle, presets
 /// and the selected color's picker. All inline. True when anything changed.
 fn gradient_editor(ui: &mut egui::Ui, angle: &mut f32, stops: &mut Vec<(f32, Rgba)>, kind: &mut brainbend_doc::GradientKind, geom: &mut brainbend_doc::GradientGeom, slide_size: (f32, f32)) -> bool {
+    gradient_editor_in(ui, angle, stops, kind, geom, slide_size, true)
+}
+
+/// The width from here to the right edge of what can be seen: a panel's content can be a little wider than the part of it that shows.
+fn visible_width(ui: &egui::Ui) -> f32 {
+    ui.available_width().min(ui.clip_rect().right() - ui.cursor().left()).max(1.0)
+}
+
+/// The gradient of a shape: colors along a bar and an angle, without the background's shapes (radial, angular) and on-slide handles.
+pub(crate) fn shape_gradient_editor(ui: &mut egui::Ui, g: &mut brainbend_doc::Gradient, width: f32) -> bool {
+    let w = width.clamp(200.0, 720.0);
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), w));
+    let (mut kind, mut geom) = (brainbend_doc::GradientKind::Linear, brainbend_doc::GradientGeom::default());
+    let changed = gradient_editor_in(ui, &mut g.angle, &mut g.stops, &mut kind, &mut geom, (1.0, 1.0), false);
+    ui.ctx().data_mut(|d| d.remove_temp::<f32>(egui::Id::new("color-entry-width")));
+    changed
+}
+
+fn gradient_editor_in(ui: &mut egui::Ui, angle: &mut f32, stops: &mut Vec<(f32, Rgba)>, kind: &mut brainbend_doc::GradientKind, geom: &mut brainbend_doc::GradientGeom, slide_size: (f32, f32), rich: bool) -> bool {
     let mut changed = false;
     let w: f32 = ui.ctx().data(|d| d.get_temp(egui::Id::new("color-entry-width"))).unwrap_or(300.0);
     let sel_id = ui.id().with("stop");
@@ -796,27 +806,31 @@ fn gradient_editor(ui: &mut egui::Ui, angle: &mut f32, stops: &mut Vec<(f32, Rgb
     // The color being edited comes first: the project's colors, recent ones and a free picker.
     if let Some(st) = stops.get_mut(sel) {
         let mut c = Some(st.1);
-        if color_popup(ui, &mut c, None) { if let Some(n) = c { st.1 = n; changed = true; } }
+        if color_popup_width(ui, &mut c, None, w) { if let Some(n) = c { st.1 = n; changed = true; } }
     }
     ui.add_space(8.0);
     // The shape of the gradient.
-    ui.columns(4, |cols| {
+    if rich { ui.columns(4, |cols| {
         for (i, k) in brainbend_doc::GradientKind::ALL.into_iter().enumerate() {
+            cols[i].spacing_mut().button_padding.x = 2.0;
             if cols[i].add_sized([cols[i].available_width(), 22.0], egui::Button::selectable(*kind == k, k.label())).clicked() && *kind != k { *kind = k; changed = true; }
         }
-    });
+    }); }
     ui.add_space(8.0);
     // The bar, with a marker under it for each color. Click the bar to add a color; drag a marker to move it.
     let (bar_full, bar_resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click());
-    let bar = bar_full.shrink2(egui::vec2(8.0, 0.0));
+    // The bar runs the full width; the markers below sit inside it, and a thin tick joins each to its place on the bar.
+    let bar = bar_full;
     paint_gradient(&ui.painter_at(bar), bar, 90.0, stops);
     ui.painter().rect_stroke(bar, 3.0, egui::Stroke::new(1.0, ui.visuals().weak_text_color()), egui::StrokeKind::Inside);
     let (strip_full, _) = ui.allocate_exact_size(egui::vec2(w, 18.0), egui::Sense::hover());
-    let strip = strip_full.shrink2(egui::vec2(8.0, 0.0));
+    let strip = strip_full;
     let mut moved: Option<(usize, f32)> = None;
     for i in 0..stops.len() {
         let x = strip.left() + stops[i].0.clamp(0.0, 1.0) * strip.width();
-        let m = egui::Rect::from_center_size(egui::pos2(x, strip.center().y), egui::vec2(16.0, 16.0));
+        let mx = x.clamp(strip.left() + 8.5, strip.right() - 8.5);
+        ui.painter().line_segment([egui::pos2(x, strip.top() - 2.0), egui::pos2(mx, strip.top() + 2.0)], egui::Stroke::new(1.5, if sel == i { ACCENT } else { egui::Color32::from_gray(120) }));
+        let m = egui::Rect::from_center_size(egui::pos2(mx, strip.center().y + 1.0), egui::vec2(16.0, 16.0));
         let r = ui.interact(m, ui.id().with(("stop-marker", i)), egui::Sense::click_and_drag());
         if r.clicked() || r.drag_started() { sel = i; }
         if let (true, Some(p)) = (r.dragged(), r.interact_pointer_pos()) { moved = Some((i, ((p.x - strip.left()) / strip.width()).clamp(0.0, 1.0))); }
@@ -839,17 +853,17 @@ fn gradient_editor(ui: &mut egui::Ui, angle: &mut f32, stops: &mut Vec<(f32, Rgb
     if let Some(s) = selected { sel = stops.iter().position(|x| *x == s).unwrap_or(0); }
     ui.add_space(2.0);
     ui.weak("Click the bar to add a color. Drag a marker to move it.");
-    ui.weak(match *kind {
+    if rich { ui.weak(match *kind {
         brainbend_doc::GradientKind::Radial => "On the slide, drag the middle dot to move the centre and the other dot to change the size.",
         brainbend_doc::GradientKind::Angular => "On the slide, drag the middle dot to move the centre and the other dot to change where it starts.",
         _ => "On the slide, drag the two dots to set where the gradient starts and ends.",
-    });
+    }); }
     let home = {
         let mut g = brainbend_doc::GradientGeom::default();
         if matches!(*kind, brainbend_doc::GradientKind::Linear | brainbend_doc::GradientKind::Reflected) { g.line = Some(brainbend_doc::GradientGeom::fitted_line(*angle, slide_size.0, slide_size.1)); }
         g
     };
-    if *geom != home && ui.small_button("Reset position").on_hover_text("Back to filling the slide from its middle").clicked() { *geom = home; changed = true; }
+    if rich && *geom != home && ui.small_button("Reset Position").on_hover_text("Back to filling the slide from its middle").clicked() { *geom = home; changed = true; }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label(format!("Color {} of {}", sel + 1, stops.len()));
@@ -899,35 +913,6 @@ fn table_picker(ui: &mut egui::Ui) -> Option<(u16, u16)> {
     match (hover, resp.clicked()) { (Some((r, c)), true) => Some((r as u16 + 1, c as u16 + 1)), _ => None }
 }
 
-/// A grid of the preset shapes, each drawn small. Returns the one clicked.
-fn shape_gallery(ui: &mut egui::Ui) -> Option<&'static str> {
-    use brainbend_doc::shapes::{preset, Preset, GALLERY};
-    let mut picked = None;
-    ui.set_min_width(190.0);
-    egui::Grid::new("shape-gallery").spacing([4.0, 4.0]).show(ui, |ui| {
-        for (i, (name, label)) in GALLERY.iter().enumerate() {
-            let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 36.0), egui::Sense::click());
-            if resp.hovered() { ui.painter().rect_filled(rect, 4.0, ui.visuals().text_color().gamma_multiply(0.1)); }
-            let inner = rect.shrink2(egui::vec2(8.0, 7.0));
-            let col = ui.visuals().text_color().gamma_multiply(0.85);
-            let stroke = egui::Stroke::new(1.6, col);
-            match preset(name, inner.width(), inner.height(), &|_, d| d) {
-                Preset::Rect | Preset::Unknown => { ui.painter().rect_stroke(inner, 0.0, stroke, egui::StrokeKind::Inside); }
-                Preset::Round(r) => { ui.painter().rect_stroke(inner, r * inner.height(), stroke, egui::StrokeKind::Inside); }
-                Preset::Ellipse => { ui.painter().add(egui::epaint::EllipseShape::stroke(inner.center(), inner.size() / 2.0, stroke)); }
-                Preset::Line => { ui.painter().line_segment([inner.left_bottom(), inner.right_top()], stroke); }
-                Preset::Path(cmds) => {
-                    for poly in path_polygons(&cmds, inner) { ui.painter().add(egui::Shape::closed_line(poly, stroke)); }
-                }
-            }
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, *label));
-            if resp.on_hover_text(*label).clicked() { picked = Some(*name); }
-            if (i + 1) % 4 == 0 { ui.end_row(); }
-        }
-    });
-    picked
-}
-
 /// Copy the fields that differ between `a` (before) and `b` (after) onto `t`.
 fn apply_diff(a: &Object, b: &Object, t: &mut Object) {
     macro_rules! field { ($($f:ident),*) => { $( if a.$f != b.$f { t.$f = b.$f.clone(); } )* } }
@@ -967,7 +952,8 @@ pub(super) fn quick_look(row: usize, accent: Rgba, theme: &[Rgba]) -> QuickLook 
 fn quick_styles(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
     let theme: Vec<Rgba> = ui.ctx().data(|d| d.get_temp(egui::Id::new("theme-colors"))).unwrap_or_default();
     let accents: Vec<Rgba> = if theme.len() >= 10 { theme[4..10].to_vec() } else { vec![Rgba(3, 83, 158, 255), Rgba(232, 119, 34, 255), Rgba(46, 139, 87, 255), Rgba(142, 68, 173, 255), Rgba(200, 50, 70, 255), Rgba(90, 100, 115, 255)] };
-    big_menu(ui, SHAPES, "Quick Styles", "Give the shape a ready-made fill, outline and shadow in the theme's colors", |ui| {
+    let tip = "Give the shape a ready-made fill, outline and shadow in the theme's colors";
+    let mut content = |ui: &mut egui::Ui| {
         ui.set_min_width(0.0);
         let labels = ["Outline", "Light fill", "Solid fill", "Intense"];
         egui::Grid::new("quick-styles").spacing([5.0, 5.0]).show(ui, |ui| {
@@ -981,7 +967,7 @@ fn quick_styles(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
                     if let Some(st) = look.stroke { ui.painter().rect_stroke(r, 4.0, egui::Stroke::new((st.width * 0.6).max(1.0), color(st.color)), egui::StrokeKind::Inside); }
                     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Abc", egui::FontId::proportional(12.0), color(look.text));
                     if resp.hovered() { ui.painter().rect_stroke(rect, 5.0, egui::Stroke::new(2.0, primary(ui)), egui::StrokeKind::Inside); }
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &format!("{name}, {}", brainbend_doc::master::THEME_COLOR_NAMES[col + 4])));
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name}, {}", brainbend_doc::master::THEME_COLOR_NAMES[col + 4])));
                     if resp.on_hover_text(format!("{name}, {}", brainbend_doc::master::THEME_COLOR_NAMES[col + 4])).clicked() {
                         obj.fill = Some(look.fill);
                         obj.stroke = look.stroke;
@@ -994,7 +980,14 @@ fn quick_styles(ui: &mut egui::Ui, obj: &mut Object, changed: &mut bool) {
                 ui.end_row();
             }
         });
-    });
+    };
+    // In a panel the button fills the control column like every other control; elsewhere it is a ribbon button.
+    if panel_compact(ui) {
+        let r = crate::panel::button(ui, "Quick Styles", tip);
+        egui::Popup::from_toggle_button_response(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| { ui.set_min_width(190.0); content(ui); });
+    } else {
+        big_menu(ui, SHAPES, "Quick Styles", tip, content);
+    }
 }
 
 fn drawing_group(ui: &mut egui::Ui, obj: &mut Object, enabled: bool, changed: &mut bool) {
@@ -1073,35 +1066,96 @@ impl InsertEntry {
 }
 
 /// Everything that can be added to a slide, in three groups: the gallery and the toolbar are both drawn from this.
-fn insert_sections() -> [(&'static str, Vec<InsertEntry>); 3] {
+/// What cannot be added to a state: things with states or values of their own, and media. A state holds decoration (shapes, icons,
+/// pictures, text, equations), because those are what the player can show and hide with the state.
+fn blocked_in_state(label: &str) -> bool {
+    matches!(label, "Button" | "Slider" | "Hotspot" | "Dial" | "Input" | "Marker" | "Video" | "Audio" | "360° Image" | "Web Object")
+}
+
+const BLOCKED_TIP: &str = "A state can hold shapes, icons, pictures, text and equations. Press Done to add this to the slide.";
+
+/// How big a button of a toolbar band is, and the room a divider takes.
+pub(crate) const BAR_BTN: f32 = 30.0;
+pub(crate) const BAR_H: f32 = 28.0;
+const BAR_GAP: f32 = 2.0;
+const BAR_DIV: f32 = 13.0;
+
+/// A row of icon buttons that stays one row. `dividers[i]` says item `i` is a divider line, not a button. The items are centered when they all fit; when
+/// they do not, the ones that do not go in a "…" menu at the end of the row. `draw(ui, i, in_menu)` draws item `i`: as a button in the row, or as a menu entry.
+pub(crate) fn overflow_row(ui: &mut egui::Ui, dividers: &[bool], draw: &mut dyn FnMut(&mut egui::Ui, usize, bool)) {
+    let width = |i: usize| (if dividers[i] { BAR_DIV } else { BAR_BTN }) + BAR_GAP;
+    let total: f32 = (0..dividers.len()).map(width).sum();
+    let avail = ui.available_width();
+    let fits = total <= avail;
+    // How many items show: all of them, or as many as leave room for the menu button (never ending on a divider).
+    let mut shown = dividers.len();
+    if !fits {
+        let (mut used, room) = (0.0, avail - (BAR_BTN + BAR_GAP));
+        shown = 0;
+        while shown < dividers.len() && used + width(shown) <= room { used += width(shown); shown += 1; }
+        while shown > 0 && dividers[shown - 1] { shown -= 1; }
+    }
+    let used: f32 = (0..shown).map(width).sum::<f32>() + if fits { 0.0 } else { BAR_BTN + BAR_GAP };
+    ui.horizontal(|ui| {
+        ui.set_height(BAR_H);
+        ui.spacing_mut().item_spacing = egui::vec2(BAR_GAP, 2.0);
+        ui.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
+        ui.add_space(((avail - used) / 2.0).max(0.0));
+        for i in 0..shown {
+            if dividers[i] {
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(BAR_DIV, BAR_H), egui::Sense::hover());
+                let line = ui.visuals().text_color().gamma_multiply(if ui.visuals().dark_mode { 0.30 } else { 0.25 });
+                ui.painter().line_segment([rect.center_top() + egui::vec2(0.0, 4.0), rect.center_bottom() - egui::vec2(0.0, 4.0)], egui::Stroke::new(1.0, line));
+            } else {
+                draw(ui, i, false);
+            }
+        }
+        if !fits {
+            let more = egui::Button::new("").frame(false).min_size(egui::vec2(BAR_BTN, BAR_H));
+            let (resp, _) = egui::containers::menu::MenuButton::from_button(more).ui(ui, |ui| {
+                ui.set_min_width(200.0);
+                for i in shown..dividers.len() {
+                    if dividers[i] { if i > shown { ui.separator(); } } else { draw(ui, i, true); }
+                }
+            });
+            // (the three dots are drawn: they are not in the icon font under a name to rely on)
+            let ink = text_col(ui);
+            for dx in [-6.0, 0.0, 6.0] { ui.painter().circle_filled(resp.rect.center() + egui::vec2(dx, 0.0), 1.9, ink); }
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "More"));
+            resp.on_hover_text("More");
+        }
+    });
+}
+
+/// `layouts` is for the Layout Builder: a placeholder is the one thing only a layout needs (a slide just has a text box).
+fn insert_sections(layouts: bool) -> [(&'static str, Vec<InsertEntry>); 3] {
     use InsertEntry::{Leaf as L, Sub as S};
-    [
+    let placeholder = S((PLACEHOLDER, "Placeholder", "An empty box that asks for text", |a, ui| { for k in PlaceholderKind::CHOICES { if menu_item(ui, TEXT_T, k.label()).clicked() { a.insert_placeholder(k); ui.close(); } } }));
+    let mut sections = [
         ("Text", vec![
             L((TEXTBOX, "Text Box", "A box to type in", |a| a.insert_text())),
             S((TABLE, "Table", "Rows and columns", |a, ui| { ui.set_min_width(0.0); if let Some((r, c)) = table_picker(ui) { a.insert_table(r, c); ui.close(); } })),
             S((HASH, "Slide Number", "A number that follows the slide", |a, ui| {
-                if menu_item(ui, HASH, "Slide number").clicked() { a.insert_slide_number(false); ui.close(); }
-                if menu_item(ui, HASH, "Slide number of total").clicked() { a.insert_slide_number(true); ui.close(); }
+                if menu_item(ui, HASH, "Slide Number").clicked() { a.insert_slide_number(false); ui.close(); }
+                if menu_item(ui, HASH, "Slide Number of Total").clicked() { a.insert_slide_number(true); ui.close(); }
             })),
-            S((TEXTBOX, "Placeholder", "An empty box that asks for text", |a, ui| { for k in PlaceholderKind::CHOICES { if menu_item(ui, TEXT_T, k.label()).clicked() { a.insert_placeholder(k); ui.close(); } } })),
             S((SIGMA, "Symbol", "Greek letters, math, arrows and more", |a, ui| { if a.can_take_text() { if let Some(s) = App::symbol_grid(ui) { a.insert_symbol(&s); ui.close(); } } else { ui.weak("This object has no text"); } })),
             S((LINK, "Hyperlink", "Link text to a web address", |a, ui| { if a.can_take_text() { a.link_form_menu(ui); } else { ui.weak("This object has no text"); } })),
         ]),
         ("Media", vec![
             L((IMAGE, "Picture", "A picture from a file", |a| a.insert_image())),
-            S((SHAPES, "Shape", "Rectangles, arrows, stars and more", |a, ui| { if let Some(name) = shape_gallery(ui) { a.insert_shape(name); ui.close(); } })),
+            S((SHAPES, "Shapes", "Shapes, arrows and callouts, drawn as an outline you fill and write in", |a, ui| a.shapes_menu(ui))),
+            S((STAR, "Icons", "A vector icon you can recolor and resize", |a, ui| a.icon_gallery(ui))),
             L((VIDEO, "Video", "A video from a file", |a| a.insert_video())),
             L((SPEAKER, "Audio", "A sound from a file", |a| a.insert_audio())),
-            S((CHAT, "Caption", "A speech or thought bubble with text", |a, ui| a.caption_menu(ui))),
             L((PANORAMA, "360° Image", "A panoramic picture to look around, with annotations", |a| a.insert_pano())),
             L((FUNCTION, "Equation", "Type an equation in LaTeX", |a| a.open_equation_dialog(None))),
-            S((STAR, "Icons", "A vector icon you can recolor and resize", |a, ui| a.icon_gallery(ui))),
             L((GLOBE, "Web Object", "A web page inside the slide", |a| a.insert_web_object())),
         ]),
         ("Interactive", vec![
             L((CLICK, "Button", "A button with hover and click looks", |a| a.insert_button())),
             L((SLIDERS, "Slider", "A slider the learner drags to set a number", |a| a.insert_slider())),
-            S((CLICK, "Hotspot", "An invisible area the learner clicks", |a, ui| {
+            S((RECT_DASHED, "Hotspot", "An invisible area the learner clicks", |a, ui| {
                 if menu_item(ui, RECT, "Rectangle").clicked() { a.insert_hotspot(false); ui.close(); }
                 if menu_item(ui, CIRCLE, "Oval").clicked() { a.insert_hotspot(true); ui.close(); }
                 if menu_item(ui, POLYLINE, "Freeform (click its corners)").clicked() {
@@ -1117,9 +1171,53 @@ fn insert_sections() -> [(&'static str, Vec<InsertEntry>); 3] {
             S((CHECK, "Input", "Check boxes, radio buttons and entry fields", |a, ui| a.input_menu(ui))),
             S((PIN, "Marker", "A round button with an icon or a number in it", |a, ui| a.marker_gallery(ui))),
         ]),
-    ]
+    ];
+    if layouts { sections[0].1.insert(3, placeholder); }
+    sections
 }
 
+
+/// Every entry of the insert bar, in order, as its name and icon (`layouts`: in the Layout Builder).
+#[cfg(test)]
+pub(crate) fn insert_labels(layouts: bool) -> Vec<(&'static str, char)> {
+    insert_sections(layouts).into_iter().flat_map(|(_, e)| e).map(|e| (e.label(), e.icon())).collect()
+}
+
+/// The groups of what a bar can show, each as its name and its entries (name, hint).
+pub(crate) type BarGroups = Vec<(String, Vec<(String, String)>)>;
+
+/// The objects of the slide insert bar, in its groups.
+pub(crate) fn insert_groups() -> BarGroups {
+    insert_sections(false).into_iter().map(|(h, entries)| (h.to_string(), entries.iter().map(|e| (e.label().to_string(), e.tip().to_string())).collect())).collect()
+}
+
+/// A check box for each thing a bar can show, under its group's name: ticked is shown, unticked is left off the bar.
+pub(crate) fn bar_choices(ui: &mut egui::Ui, groups: &BarGroups, hidden: &mut Vec<String>) {
+    for (heading, entries) in groups {
+        crate::panel::subhead(ui, &crate::panel::title_case(heading));
+        for (label, tip) in entries {
+            let mut on = !hidden.iter().any(|h| h == label);
+            if crate::panel::toggle(ui, &mut on, label, tip) {
+                if on { hidden.retain(|h| h != label); } else { hidden.push(label.clone()); }
+            }
+        }
+    }
+}
+
+/// The list for the slide insert bar (Studio Settings).
+pub(crate) fn insert_choices(ui: &mut egui::Ui, hidden: &mut Vec<String>) { bar_choices(ui, &insert_groups(), hidden); }
+
+/// The menu of a bar: the check boxes, and a way back to everything.
+pub(crate) fn bar_menu(ui: &mut egui::Ui, groups: &dyn Fn() -> BarGroups, hidden: &mut Vec<String>) {
+    bar_choices(ui, &groups(), hidden);
+    ui.separator();
+    if ui.add_enabled(!hidden.is_empty(), egui::Button::new("Show Everything")).clicked() { hidden.clear(); }
+}
+
+/// A right-click on a button of a bar opens the menu of what the bar shows. (A popup of its own, so a button that opens a menu on a click keeps it.)
+pub(crate) fn bar_context(r: &egui::Response, groups: &dyn Fn() -> BarGroups, hidden: &mut Vec<String>) {
+    egui::Popup::context_menu(r).id(r.id.with("bar-choices")).show(|ui| bar_menu(ui, groups, hidden));
+}
 
 /// What the Studio Settings controls change: copies of the settings, applied by `App::apply_settings` after the controls are drawn.
 pub(crate) struct SettingsDraft {
@@ -1128,46 +1226,114 @@ pub(crate) struct SettingsDraft {
     preset: Option<crate::dock::Preset>,
     menu_bar: bool,
     insert_bar: bool,
+    /// Which browser Preview opens in (empty for the default browser), and whether as a window with only the page in it.
+    pub(crate) preview_browser: String,
+    pub(crate) preview_app_window: bool,
+    /// The size Preview starts in (a device's key, or empty for the whole window).
+    pub(crate) preview_device: String,
+    /// Whether a phone or tablet frame also acts like a touch device, in the Chrome family.
+    pub(crate) preview_emulate: bool,
+    /// "system", "light" or "dark"; and the interface font.
+    pub(crate) ui_theme: String,
+    pub(crate) ui_font: String,
+    /// The tools switched off (by their setting key).
+    pub(crate) tools_hidden: Vec<String>,
+    /// The objects left off the insert bar (by name).
+    pub(crate) hidden: Vec<String>,
+    /// The buttons left off a web lesson's bar (by name).
+    pub(crate) hidden_blocks: Vec<String>,
     panels: crate::prefs::Panels,
 }
 
-/// The Studio Settings controls, in the window and on the File page.
+/// The Studio Settings controls on the File page: groups like Player Settings', every on or off choice a switch of its own row.
 pub(crate) fn settings_controls(ui: &mut egui::Ui, d: &mut SettingsDraft) {
-        ui.label(egui::RichText::new("Windows and panels").strong());
-        ui.checkbox(&mut d.one, "Open one section at a time").on_hover_text("In the Properties panel, opening a section closes the one that was open. Turn it off to keep several open at once.");
-        ui.checkbox(&mut d.each_tab, "Open every slide in a new tab").on_hover_text("Otherwise a slide chosen in the slide list replaces the one in the tab. Double-click or middle-click a slide, or use its menu, to open it in a tab of its own.");
-    ui.checkbox(&mut d.insert_bar, "Show the insert bar").on_hover_text("The row above the slide with + Add and the objects you add most");
-        ui.checkbox(&mut d.menu_bar, "Show the menu bar").on_hover_text("File, Edit, View, Window and Help along the top of the window");
-        ui.add_space(10.0);
-        ui.label(egui::RichText::new("Where things are").strong());
-        ui.weak("Drag a tab to move it: onto another group, to the edge of a group for a new row or column, to the left or top edge of the slide for a panel there, or out of the app for a window. Right-click a tab for the same moves from a menu.");
-        ui.horizontal_wrapped(|ui| {
-            for pr in crate::dock::Preset::ALL {
-                if ui.button(pr.name()).on_hover_text(pr.about()).clicked() { d.preset = Some(pr); }
-            }
+    use crate::panel;
+    use format_panel::section;
+    ui.ctx().data_mut(|c| c.insert_temp(egui::Id::new("format-bar-scope"), 15u8));
+    panel::heading(ui, "Settings");
+    section(ui, "studio-windows", "Windows and Panels", true, |ui| {
+        panel::toggle(ui, &mut d.one, "Open One Section at a Time", "In the Properties panel, opening a section closes the one that was open. Turn it off to keep several open at once.");
+        panel::toggle(ui, &mut d.each_tab, "Open Every Slide in a New Tab", "Otherwise a slide chosen in the slide list replaces the one in the tab. Double-click or middle-click a slide, or use its menu, to open it in a tab of its own.");
+        panel::toggle(ui, &mut d.menu_bar, "Show the Menu Bar", "File, Edit, View, Window and Help along the top of the window");
+    });
+    section(ui, "studio-look", "Appearance", false, |ui| {
+        let theme_name = match d.ui_theme.as_str() { "light" => "Light", "dark" => "Dark", _ => "Same as the Computer" };
+        panel::row(ui, "Theme", "Light or dark for the app's own windows and panels. Slides are not changed.", |ui, cw| {
+            format_panel::fit_combo(ui, "ui-theme", cw, theme_name, |ui| {
+                for (key, name) in [("system", "Same as the Computer"), ("light", "Light"), ("dark", "Dark")] { if ui.selectable_label(d.ui_theme == key, name).clicked() { d.ui_theme = key.into(); } }
+            });
         });
-        ui.weak("Standard is how the app started. Tools go back to windows of their own.");
-        ui.add_space(10.0);
-        ui.label(egui::RichText::new("What shows").strong());
-        ui.weak("Hide what you do not use. For example, hide Properties if the AI does most of the designing.");
-        ui.add_space(2.0);
-        ui.label("Bottom panel");
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut d.panels.timeline, "Timeline").on_hover_text("When things appear and move");
-            ui.checkbox(&mut d.panels.notes, "Slide Notes");
-            ui.checkbox(&mut d.panels.states, "States").on_hover_text("The looks of a button or object in each state");
+        panel::row(ui, "Interface Font", "The font the app's own buttons, panels and menus are drawn in. Slide text uses the fonts you choose for it.", |ui, cw| {
+            let current = d.ui_font.clone();
+            format_panel::fit_combo(ui, "ui-font", cw, &current, |ui| {
+                for name in crate::font_store::UI_FONTS { if ui.selectable_label(d.ui_font == name, name).clicked() { d.ui_font = name.to_string(); } }
+            });
         });
-        ui.label("Side panel");
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut d.panels.properties, "Properties").on_hover_text("The settings of the slide or object you pick");
-            ui.checkbox(&mut d.panels.triggers, "Triggers");
-            ui.checkbox(&mut d.panels.ai, "AI");
+    });
+    section(ui, "studio-insert", "Insert Bar", false, |ui| {
+        panel::toggle(ui, &mut d.insert_bar, "Show the Insert Bar", "The row above the slide with + Add and the objects you add most");
+        panel::note(ui, "Right-click the bar to choose what it shows. Everything stays in the Insert menu and in command search.");
+        panel::subhead(ui, "Objects on the Insert Bar");
+        insert_choices(ui, &mut d.hidden);
+        panel::subhead(ui, "Buttons on a Web Lesson's Bar");
+        bar_choices(ui, &crate::lesson_view::lesson_bar_choices(), &mut d.hidden_blocks);
+    });
+    section(ui, "studio-preview", "Preview", false, |ui| {
+        let installed = crate::preview::installed_browsers();
+        let default = crate::preview::default_browser_cached();
+        let shown = if d.preview_browser.is_empty() { default.map_or("Default Browser".to_string(), |b| format!("Default Browser ({})", b.name)) } else { d.preview_browser.clone() };
+        panel::row(ui, "Browser", "The browser Preview opens in. Studio finds the ones installed on this computer.", |ui, cw| {
+            format_panel::fit_combo(ui, "preview-browser", cw, &shown, |ui| {
+                if ui.selectable_label(d.preview_browser.is_empty(), "Default Browser").clicked() { d.preview_browser.clear(); }
+                for b in installed { if ui.selectable_label(d.preview_browser == b.name, &b.name).clicked() { d.preview_browser = b.name.clone(); } }
+            });
         });
-        ui.label("Slide");
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut d.panels.slides, "Slide List").on_hover_text("The slides of the scene, as thumbnails");
-            ui.checkbox(&mut d.panels.layers, "Slide Layers");
+        panel::note(ui, "A Chromium browser (Chrome, Edge or Brave) is best for Preview. It opens as an app window, and can make the Phone and Tablet sizes act like touch screens.");
+        let effective = crate::preview::choose_browser(&d.preview_browser, installed, default.cloned());
+        if let Some(b) = effective.as_ref().filter(|b| b.family != crate::preview::Family::Chromium) {
+            panel::note(ui, &format!("{} opens a normal window and does not act like a phone or tablet. Choose a Chromium browser above for those.", b.name));
+        }
+        let size_name = crate::preview::DEVICES.iter().find(|x| x.0 == d.preview_device).map_or("Full Window".to_string(), |x| format!("{} ({} × {})", x.1, x.2.0, x.2.1));
+        panel::row(ui, "Default Size", "The size a new preview opens at. The bar across the top of the preview window changes it at any time: pick a device, turn it, or fit it to the window.", |ui, cw| {
+            format_panel::fit_combo(ui, "preview-size", cw, &size_name, |ui| {
+                if ui.selectable_label(d.preview_device.is_empty(), "Full Window").clicked() { d.preview_device.clear(); }
+                for (key, name, (w, h)) in crate::preview::DEVICES { if ui.selectable_label(d.preview_device == key, format!("{name} ({w} × {h})")).clicked() { d.preview_device = key.to_string(); } }
+            });
         });
+        panel::toggle(ui, &mut d.preview_app_window, "Open as an App Window", "In Chrome, Edge, Brave and the other Chromium browsers, the preview opens in a window with no address bar, tabs or extensions. Turn it off for a normal window.");
+        panel::toggle(ui, &mut d.preview_emulate, "Act Like a Phone or Tablet", "In a Chromium browser's app window, the Phone and Tablet sizes also behave like touch screens: the page is told it is a phone or tablet, and styles for touch screens apply. A phone's pixel density and its page scaling are not copied.");
+    });
+    section(ui, "studio-layout", "Window Layout", false, |ui| {
+        panel::note(ui, "Drag a tab to move it: onto another group, to the edge of a group for a new row or column, to the left or top edge of the slide for a panel there, or out of the app for a window. Right-click a tab for the same moves from a menu.");
+        ui.add_space(4.0);
+        let names: Vec<&str> = crate::dock::Preset::ALL.iter().map(|p| p.name()).collect();
+        if let Some(i) = panel::choice(ui, &names, usize::MAX) { d.preset = Some(crate::dock::Preset::ALL[i]); }
+        ui.add_space(4.0);
+        panel::note(ui, "Standard is how the app started. Tools go back to windows of their own.");
+    });
+    section(ui, "studio-tools", "Tools Shown", false, |ui| {
+        panel::note(ui, "Hide the tools you do not use. A hidden tool leaves the Tools menu, command search and its key.");
+        for t in crate::TOOLS.into_iter().filter(|t| t.can_hide()) {
+            let mut on = !d.tools_hidden.iter().any(|k| k == t.key());
+            if panel::toggle(ui, &mut on, t.title(), "") { d.tools_hidden.retain(|k| k != t.key()); if !on { d.tools_hidden.push(t.key().to_string()); } }
+        }
+    });
+    section(ui, "studio-shows", "Panels Shown", false, |ui| {
+        panel::note(ui, "Hide what you do not use. For example, hide Properties if the AI does most of the designing.");
+        panel::subhead(ui, "Bottom Panel");
+        panel::toggle(ui, &mut d.panels.timeline, "Timeline", "When things appear and move");
+        panel::toggle(ui, &mut d.panels.notes, "Slide Notes", "");
+        panel::toggle(ui, &mut d.panels.states, "States", "The looks of a button or object in each state");
+        panel::subhead(ui, "Side Panel");
+        panel::toggle(ui, &mut d.panels.properties, "Properties", "The settings of the slide or object you pick");
+        panel::toggle(ui, &mut d.panels.triggers, "Triggers", "");
+        panel::toggle(ui, &mut d.panels.ai, "AI", "");
+        panel::subhead(ui, "Slide Panels");
+        panel::toggle(ui, &mut d.panels.slides, "Slide List", "The slides of the scene, as thumbnails");
+        panel::toggle(ui, &mut d.panels.layers, "Slide Layers", "");
+        panel::subhead(ui, "Scene View and Overview");
+        panel::toggle(ui, &mut d.panels.project, "Project Settings", "The project's settings, beside the Scene View and the Overview");
+    });
 }
 
 impl App {
@@ -1225,7 +1391,7 @@ impl App {
         // The Quick Styles are built from the theme's colors.
         if let Some(p) = &self.project { ctx.data_mut(|d| d.insert_temp(egui::Id::new("theme-colors"), p.theme.colors.clone())); }
         if self.project.is_none() || self.file_view { return; }
-        if self.project.as_ref().is_some_and(|p| p.is_web()) { self.lesson_toolbar(root, ctx); return; }
+        if self.project.as_ref().is_some_and(|p| p.is_web()) { self.web_tab_strip(root); return; }
         if !ctx.input(|i| i.pointer.any_down()) && ctx.memory(|m| m.focused().is_none()) { self.edit_open = false; }
         self.doc_tabs(root);
     }
@@ -1250,14 +1416,6 @@ impl App {
             .on_hover_text("Play the lesson in your browser");
         preview.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Preview"));
         egui::Popup::from_toggle_button_response(&preview).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| { ui.set_min_width(190.0); self.preview_items(ui); });
-        if self.can_try() {
-            let tip = "Press buttons on the slide to see their Hover, Down, Visited and Selected looks and the layers they show. Nothing is changed or saved. Esc stops.";
-            let lit = if self.try_mode { ACCENT } else { ink.gamma_multiply(0.14) };
-            let try_it = pill(ui, "try-it", Pill { icon: Some((CLICK, if self.try_mode { egui::Color32::WHITE } else { ink })), label: "Try It", caret: false, fill: Some(lit), ink: if self.try_mode { egui::Color32::WHITE } else { ink }, outline: !self.try_mode, bold: false, radius: hanging, lift, min_w: 60.0 })
-                .on_hover_text(tip);
-            try_it.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, self.try_mode, "Try It"));
-            if try_it.clicked() { self.try_mode = !self.try_mode; }
-        }
     }
 
 
@@ -1378,7 +1536,7 @@ impl App {
             // The picker takes the width the window has, so there is no empty strip beside it.
             let w = ui.available_width().clamp(240.0, 720.0);
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), w));
-            ui.weak("Your project's colors. They show first in every color menu. Colors already on slides do not change.");
+            ui.weak("Your project's colors. They show first in every color menu. Changing one here does not change slides that already use it.");
             ui.add_space(6.0);
             let n = proj.palette.len();
             sel = sel.min(n.saturating_sub(1));
@@ -1420,14 +1578,16 @@ impl App {
                 color_entry(ui, &mut draft);
             }
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if n == 0 {
-                    if ui.button("Add to palette").clicked() { add = true; }
-                } else {
-                    if ui.add_enabled(n < Project::PALETTE_MAX, egui::Button::new("+ Add color")).on_hover_text("Add a copy of this color, then change it").clicked() { add = true; }
-                    if ui.button("Remove").on_hover_text("Remove this color from the palette").clicked() { remove = true; }
-                }
-            });
+            if n == 0 {
+                if crate::panel::button(ui, "Add to Palette", "").clicked() { add = true; }
+            } else {
+                let half = ((ui.available_width() - 8.0) / 2.0).floor();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if ui.add_enabled(n < Project::PALETTE_MAX, egui::Button::new("+ Add Color").min_size(egui::vec2(half, crate::panel::ROW_H))).on_hover_text("Add a copy of this color, then change it").clicked() { add = true; }
+                    if ui.add(egui::Button::new("Remove").min_size(egui::vec2(half, crate::panel::ROW_H))).on_hover_text("Remove this color from the palette").clicked() { remove = true; }
+                });
+            }
         });
         if add {
             let c = if proj.palette.is_empty() { draft } else { proj.palette[sel.min(proj.palette.len() - 1)] };
@@ -1479,15 +1639,15 @@ impl App {
         });
     }
 
-    /// The row's right end: the theme toggle, then Try It, Preview and Publish at its far right (and the update button to the left of the toggle).
+    /// The row's right end: the theme toggle, then Preview and Publish at its far right (and the update button to the left of the toggle).
     /// `hang` is for a bar with nothing above it, where they hang from the window's top edge; in a bar below a title bar of the system's they are ordinary buttons.
     /// `gap` is the room left at the right end. Returns the room the buttons took.
     pub(crate) fn bar_actions(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, hang: bool, gap: f32) -> egui::Rect {
         let shape = tab_shape(hang);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(gap);
-            // Publish, Preview and Try It live here.
-            if self.project.is_some() && !self.file_view && !self.project.as_ref().is_some_and(|p| p.is_web()) {
+            // Publish and Preview live here.
+            if self.project.is_some() && !self.file_view {
                 let master = self.in_master_view();
                 self.tab_actions(ui, master, hang);
                 ui.add_space(6.0);
@@ -1533,17 +1693,26 @@ impl App {
 
     /// The settings as they are now, for the controls to change; `apply_settings` puts what they changed back.
     pub(crate) fn settings_draft(&self) -> SettingsDraft {
-        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, panels: self.panels }
+        SettingsDraft { one: self.one_section, each_tab: self.new_tab_each, preset: None, menu_bar: self.show_menu_bar, insert_bar: self.show_insert_bar, preview_browser: self.preview_browser.clone(), preview_app_window: self.preview_app_window, preview_device: self.preview_device.clone(), preview_emulate: self.preview_emulate, ui_theme: self.ui_theme.clone(), ui_font: self.ui_font.clone(), tools_hidden: self.tools_hidden.clone(), hidden: self.insert_hidden.clone(), hidden_blocks: self.lesson_hidden.clone(), panels: self.panels }
     }
 
     pub(crate) fn apply_settings(&mut self, d: SettingsDraft) {
-        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, panels } = d;
+        let SettingsDraft { one, each_tab, preset, menu_bar, insert_bar, preview_browser, preview_app_window, preview_device, preview_emulate, ui_theme, ui_font, tools_hidden, hidden, hidden_blocks, panels } = d;
+        if ui_theme != self.ui_theme { crate::prefs::set_str("ui_theme", &ui_theme); if let Some(ctx) = &self.ctx_copy { ctx.set_theme(crate::font_store::theme_preference(&ui_theme)); } self.ui_theme = ui_theme; }
+        if ui_font != self.ui_font { crate::prefs::set_str("ui_font", &ui_font); if let Some(ctx) = &self.ctx_copy { crate::font_store::set_ui_font(ctx, &ui_font); } self.ui_font = ui_font; }
+        if tools_hidden != self.tools_hidden { crate::prefs::set_str("tools_hidden", &tools_hidden.join("|")); self.tools_hidden = tools_hidden; }
+        if preview_emulate != self.preview_emulate { crate::prefs::set_bool("preview_emulate", preview_emulate); self.preview_emulate = preview_emulate; }
+        if preview_device != self.preview_device { crate::prefs::set_str("preview_device", &preview_device); self.preview_device = preview_device; }
+        if preview_browser != self.preview_browser { crate::prefs::set_str("preview_browser", &preview_browser); self.preview_browser = preview_browser; }
+        if preview_app_window != self.preview_app_window { crate::prefs::set_bool("preview_app_window", preview_app_window); self.preview_app_window = preview_app_window; }
         if let Some(pr) = preset { self.apply_preset(pr); }
         if menu_bar != self.show_menu_bar { self.run_cmd(crate::commands::Cmd::ShowMenuBar); }
         if insert_bar != self.show_insert_bar { self.run_cmd(crate::commands::Cmd::ShowInsertBar); }
+        if hidden != self.insert_hidden { self.set_insert_hidden(hidden); }
+        if hidden_blocks != self.lesson_hidden { self.set_lesson_hidden(hidden_blocks); }
         if one != self.one_section { self.one_section = one; crate::prefs::set_bool("one_section_open", one); }
         if each_tab != self.new_tab_each { self.new_tab_each = each_tab; crate::prefs::set_bool("slides_in_new_tabs", each_tab); }
-        for (key, was, now) in [("show_properties", self.panels.properties, panels.properties), ("show_timeline", self.panels.timeline, panels.timeline), ("show_notes", self.panels.notes, panels.notes), ("show_states", self.panels.states, panels.states), ("show_triggers", self.panels.triggers, panels.triggers), ("show_ai", self.panels.ai, panels.ai), ("show_layers", self.panels.layers, panels.layers), ("show_slides", self.panels.slides, panels.slides)] {
+        for (key, was, now) in [("show_properties", self.panels.properties, panels.properties), ("show_timeline", self.panels.timeline, panels.timeline), ("show_notes", self.panels.notes, panels.notes), ("show_states", self.panels.states, panels.states), ("show_triggers", self.panels.triggers, panels.triggers), ("show_ai", self.panels.ai, panels.ai), ("show_layers", self.panels.layers, panels.layers), ("show_slides", self.panels.slides, panels.slides), ("show_project", self.panels.project, panels.project)] {
             if was != now { crate::prefs::set_bool(key, now); }
         }
         self.panels = panels;
@@ -1553,7 +1722,7 @@ impl App {
 
     /// What the Properties panel calls the selected object, or `None` when it has no such tab yet.
     pub(super) fn format_title(&self) -> Option<&'static str> {
-        if self.in_master_view() || self.try_mode { return None; }
+        if self.in_master_view() { return None; }
         let o = self.selected_object()?;
         if o.table.is_some() { return Some("TABLE"); }
         match &o.kind {
@@ -1599,17 +1768,17 @@ impl App {
                 if !panel_mode(ui) {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        opts_changed |= ui.checkbox(&mut opts.header_row, "Header row").changed();
-                        opts_changed |= ui.checkbox(&mut opts.banded_rows, "Banded rows").changed();
-                        opts_changed |= ui.checkbox(&mut opts.first_column, "First column bold").changed();
+                        opts_changed |= crate::panel::toggle(ui, &mut opts.header_row, "Header Row", "");
+                        opts_changed |= crate::panel::toggle(ui, &mut opts.banded_rows, "Banded Rows", "");
+                        opts_changed |= crate::panel::toggle(ui, &mut opts.first_column, "First Column Bold", "");
                     });
                 }
             });
             // In the Properties panel the options go under the swatches, where there is room for their words.
             if panel_mode(ui) {
-                opts_changed |= ui.checkbox(&mut opts.header_row, "Header row").changed();
-                opts_changed |= ui.checkbox(&mut opts.banded_rows, "Banded rows").changed();
-                opts_changed |= ui.checkbox(&mut opts.first_column, "First column bold").changed();
+                opts_changed |= crate::panel::toggle(ui, &mut opts.header_row, "Header Row", "");
+                opts_changed |= crate::panel::toggle(ui, &mut opts.banded_rows, "Banded Rows", "");
+                opts_changed |= crate::panel::toggle(ui, &mut opts.first_column, "First Column Bold", "");
             }
         });
         // Rows and columns, merging and choosing cells: two menus rather than a row of word buttons.
@@ -1631,14 +1800,14 @@ impl App {
                     }
                 }); });
                 pr(ui, "Cells", |ui, _| { big_menu(ui, SQUARE_BORDER, "Cells", "Merge, split or choose cells. Click a cell, then shift-click another to choose a block", |ui| {
-                    ui.add_enabled_ui(can_merge, |ui| { if menu_item(ui, SQUARE_BORDER, "Merge cells").clicked() { merge = true; } });
-                    ui.add_enabled_ui(can_split, |ui| { if menu_item(ui, SQUARE_BORDER, "Split cell").clicked() { split = true; } });
+                    ui.add_enabled_ui(can_merge, |ui| { if menu_item(ui, SQUARE_BORDER, "Merge Cells").clicked() { merge = true; } });
+                    ui.add_enabled_ui(can_split, |ui| { if menu_item(ui, SQUARE_BORDER, "Split Cell").clicked() { split = true; } });
                     ui.separator();
                     ui.add_enabled_ui(block.is_some(), |ui| {
                         let (r0, c0, r1, c1) = block.as_ref().map(|b| b.1).unwrap_or((0, 0, 0, 0));
-                        if menu_item(ui, AL_CENTER_H, "Choose row").clicked() { choose = Some(((r0, 0), (r1, dims.1.saturating_sub(1)))); }
-                        if menu_item(ui, AL_CENTER_V, "Choose column").clicked() { choose = Some(((0, c0), (dims.0.saturating_sub(1), c1))); }
-                        if menu_item(ui, TABLE, "Choose all cells").clicked() { choose = Some(((0, 0), (dims.0.saturating_sub(1), dims.1.saturating_sub(1)))); }
+                        if menu_item(ui, AL_CENTER_H, "Choose Row").clicked() { choose = Some(((r0, 0), (r1, dims.1.saturating_sub(1)))); }
+                        if menu_item(ui, AL_CENTER_V, "Choose Column").clicked() { choose = Some(((0, c0), (dims.0.saturating_sub(1), c1))); }
+                        if menu_item(ui, TABLE, "Choose All Cells").clicked() { choose = Some(((0, 0), (dims.0.saturating_sub(1), dims.1.saturating_sub(1)))); }
                     });
                 }); });
             });
@@ -1659,7 +1828,7 @@ impl App {
                 });
                 }
                 let line = Some(Stroke { color: self.border_color, width: self.border_width });
-                let menu = if panel_mode(ui) { let mut r = None; format_panel::row(ui, "Apply to", |ui, w| { fill_next(ui, w); r = Some(compact_widget(ui, SQUARE_BORDER, "Borders", true, false)); }); r.unwrap() } else { caret_button(ui, "Borders") };
+                let menu = if panel_mode(ui) { let mut r = None; format_panel::row(ui, "Apply To", |ui, w| { fill_next(ui, w); r = Some(compact_widget(ui, SQUARE_BORDER, "Borders", true, false)); }); r.unwrap() } else { caret_button(ui, "Borders") };
                 egui::Popup::from_toggle_button_response(&menu).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
                     use t::BorderSet::*;
                     for (label, set, ln) in [("All", All, line), ("Outside", Outside, line), ("Inside", Inside, line), ("Top", Top, line), ("Bottom", Bottom, line), ("Left", Left, line), ("Right", Right, line), ("No borders", All, None)] {
@@ -1690,6 +1859,23 @@ impl App {
                         if let Some(def) = crate::button_styles::gallery(ui, corners) { style_pick = Some(def); ui.close(); }
                     });
                 });
+                // The gloss of the state being viewed in the States tab (the state the object starts in otherwise).
+                if !matches!(obj.kind, Kind::Image) {
+                    let name = self.view.state_view.as_ref().filter(|(id, _)| *id == obj.id).map(|(_, n)| n.clone()).unwrap_or_else(|| obj.initial_state.clone());
+                    if let Some(st) = obj.states.iter_mut().find(|s| s.name == name) {
+                        pr(ui, "Shine", |ui, _| {
+                            let mut on = st.shine.is_some();
+                            if crate::panel::toggle(ui, &mut on, "", "A soft white gloss over the fill, bright at the top. Hover is usually stronger and Down reversed") {
+                                st.shine = on.then_some(brainbend_doc::Shine { alpha: 0.4, reverse: false });
+                                *changed = true;
+                            }
+                            if let Some(sh) = &mut st.shine {
+                                *changed |= ui.add(egui::Slider::new(&mut sh.alpha, 0.0..=1.0).show_value(false)).changed();
+                                *changed |= crate::panel::toggle(ui, &mut sh.reverse, "Reversed", "");
+                            }
+                        });
+                    }
+                }
             });
         }
         if matches!(obj.kind, Kind::Image) {
@@ -1707,12 +1893,12 @@ impl App {
                     let m = &mut obj.media;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 14.0;
-                        *changed |= ui.checkbox(&mut m.autoplay, "Start automatically").on_hover_text("Plays when the object's turn on the timeline comes; otherwise the learner presses play").changed();
+                        *changed |= crate::panel::toggle(ui, &mut m.autoplay, "Start Automatically", "Plays when the object's turn on the timeline comes; otherwise the learner presses play");
                     });
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 14.0;
-                        *changed |= ui.checkbox(&mut m.looped, "Loop").changed();
-                        *changed |= ui.checkbox(&mut m.muted, "Muted").changed();
+                        *changed |= crate::panel::toggle(ui, &mut m.looped, "Loop", "");
+                        *changed |= crate::panel::toggle(ui, &mut m.muted, "Muted", "");
                     });
                     ui.horizontal(|ui| {
                         ui.label("Volume");
@@ -1830,8 +2016,8 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(has_sel, |ui| {
                     big_menu(ui, STACK, "Arrange", "Order and align", |ui| {
-                        if menu_item(ui, FRONT, "Bring to front").clicked() { self.reorder_selected(true); }
-                        if menu_item(ui, BACK, "Send to back").clicked() { self.reorder_selected(false); }
+                        if menu_item(ui, FRONT, "Bring to Front").clicked() { self.reorder_selected(true); }
+                        if menu_item(ui, BACK, "Send to Back").clicked() { self.reorder_selected(false); }
                         ui.separator();
                         ui.add_enabled_ui(n_sel > 1, |ui| { if menu_item(ui, STACK, "Group").clicked() { self.group_selected(); } });
                         if menu_item(ui, STACK, "Ungroup").clicked() { self.ungroup_selected(); }
@@ -1843,8 +2029,8 @@ impl App {
                         }
                         ui.separator();
                         ui.add_enabled_ui(n_sel > 2, |ui| {
-                            if menu_item(ui, DIST_H, "Distribute horizontally").clicked() { self.align_selected(0, 3); }
-                            if menu_item(ui, DIST_V, "Distribute vertically").clicked() { self.align_selected(1, 3); }
+                            if menu_item(ui, DIST_H, "Distribute Horizontally").clicked() { self.align_selected(0, 3); }
+                            if menu_item(ui, DIST_V, "Distribute Vertically").clicked() { self.align_selected(1, 3); }
                         });
                     });
                 });
@@ -1920,8 +2106,8 @@ impl App {
     }
 
     /// Whether the selection can hold a symbol or a link: with nothing selected they start a new text box; only a picture-like object has no text.
-    fn can_take_text(&self) -> bool {
-        self.selected_object().is_none_or(|o| !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_) | Kind::Unsupported(_)))
+    pub(crate) fn can_take_text(&self) -> bool {
+        self.selected_object().is_none_or(|o| o.icon.is_none() && !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_) | Kind::Unsupported(_)))
     }
 
     /// The Hyperlink form as a menu shows it: the address (and, with no text to link, the words to show) and Apply or Insert.
@@ -1945,7 +2131,7 @@ impl App {
         let (mut apply, mut remove) = (false, false);
         ui.horizontal(|ui| {
             apply = ui.add_enabled(ok, egui::Button::new(if has_text { "Apply" } else { "Insert" })).clicked();
-            remove = has_text && ui.button("Remove link").clicked();
+            remove = has_text && ui.button("Remove Link").clicked();
         });
         ui.data_mut(|d| d.insert_temp(key, (cur, url.clone(), shown.clone())));
         if apply || remove {
@@ -1958,8 +2144,8 @@ impl App {
     /// A slim toolbar at the top of the slide area (between the panels, not across the window): a button for each thing that can be added,
     /// grouped as Text, Media and Interactive, each named in a tooltip. A button with choices (a table size, a shape) opens them below it.
     pub(crate) fn insert_bar(&mut self, root: &mut egui::Ui) {
-        // The Scene View, the 360° editor and Try It have nothing to add objects to.
-        if !self.show_insert_bar || self.scene_view || self.pano.edit.is_some() || self.try_mode { return; }
+        // The Scene View and the 360° editor have nothing to add objects to.
+        if !self.show_insert_bar || self.scene_view || self.pano.edit.is_some() { return; }
         let band = if root.visuals().dark_mode { egui::Color32::from_gray(40) } else { egui::Color32::from_gray(246) };
         egui::Panel::top("insert-bar").frame(egui::Frame::new().fill(band).inner_margin(egui::Margin::symmetric(8, 3))).show_separator_line(false).show(root, |ui| {
             self.insert_bar_row(ui);
@@ -1968,59 +2154,73 @@ impl App {
 
     /// The same bar inside a window of its own (an editor window), on a band like the main window's.
     pub(crate) fn insert_bar_in(&mut self, ui: &mut egui::Ui) {
-        if !self.show_insert_bar || self.try_mode { return; }
+        if !self.show_insert_bar { return; }
         let band = if ui.visuals().dark_mode { egui::Color32::from_gray(40) } else { egui::Color32::from_gray(246) };
         egui::Frame::new().fill(band).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| self.insert_bar_row(ui));
     }
 
-    /// The buttons of the insert bar, centered in the room there is.
+    /// The buttons of the insert bar, centered in the room there is. What does not fit goes in the menu at its end, so the bar is one row.
     fn insert_bar_row(&mut self, ui: &mut egui::Ui) {
-            // The buttons sit in the middle of the bar. How wide they come to is known from the frame before, so they start that far in.
-            let width_id = ui.id().with("insert-bar-width");
-            let avail = ui.available_width();
-            let known: f32 = ui.ctx().data(|d| d.get_temp(width_id)).unwrap_or(avail);
-            let pad = ((avail - known) / 2.0).max(0.0);
-            let (mut left, mut right, mut first_top, mut wrapped) = (f32::MAX, 0.0f32, None::<f32>, false);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
-                ui.spacing_mut().button_padding = egui::vec2(5.0, 4.0);
-                ui.add_space(pad);
-                for (n, (_, entries)) in insert_sections().into_iter().enumerate() {
-                    if n > 0 { ui.add_space(6.0); ui.separator(); ui.add_space(6.0); }
-                    for entry in entries {
-                        let (label, tip) = (entry.label(), entry.tip());
-                        let button = egui::Button::new(egui::RichText::new(entry.icon().to_string()).font(egui::FontId::new(18.0, icons())).color(text_col(ui))).frame(false).min_size(egui::vec2(30.0, 28.0));
-                        let named = |r: egui::Response| { r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)); r.on_hover_ui(|ui| { ui.strong(label); ui.weak(tip); }) };
-                        let r = match entry {
-                            InsertEntry::Leaf((_, _, _, act)) => { let r = named(ui.add(button)); if r.clicked() { act(self); } r }
-                            InsertEntry::Sub((_, _, _, content)) => named(egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| content(self, ui)).0),
-                        };
-                        left = left.min(r.rect.left());
-                        right = right.max(r.rect.right());
-                        match first_top { None => first_top = Some(r.rect.top()), Some(t) => if (r.rect.top() - t).abs() > 4.0 { wrapped = true; } }
-                    }
+        let mut items: Vec<Option<InsertEntry>> = vec![];
+        // What the author left off the bar stays in the Insert menu; a group with nothing left has no divider.
+        let mut first = true;
+        for (_, entries) in insert_sections(self.in_master_view() || self.on_layout()) {
+            let shown: Vec<InsertEntry> = entries.into_iter().filter(|e| !self.insert_hidden.iter().any(|h| h == e.label())).collect();
+            if shown.is_empty() { continue; }
+            if !first { items.push(None); }
+            first = false;
+            items.extend(shown.into_iter().map(Some));
+        }
+        let dividers: Vec<bool> = items.iter().map(|e| e.is_none()).collect();
+        // Right-click the bar, or any button on it, to choose what it shows.
+        let mut menu_hidden = self.insert_hidden.clone();
+        let bg = ui.interact(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), BAR_H)), ui.id().with("insert-bar-bg"), egui::Sense::click());
+        bg.context_menu(|ui| bar_menu(ui, &insert_groups, &mut menu_hidden));
+        overflow_row(ui, &dividers, &mut |ui, i, in_menu| {
+            let Some(entry) = items[i].as_ref() else { return };
+            let (label, tip) = (entry.label(), entry.tip());
+            let blocked = self.view.state_editing && self.swap.is_some() && blocked_in_state(label);
+            if in_menu {
+                if blocked { ui.add_enabled(false, egui::Label::new(egui::RichText::new(label).weak())).on_disabled_hover_text(BLOCKED_TIP); return; }
+                match entry {
+                    InsertEntry::Leaf((icon, _, _, act)) => { if menu_item(ui, *icon, label).on_hover_text(tip).clicked() { act(self); ui.close(); } }
+                    InsertEntry::Sub((icon, _, _, content)) => { ui.menu_button(menu_job(ui, *icon, label), |ui| content(self, ui)).response.on_hover_text(tip); }
                 }
-            });
-            // Wrapped onto two rows, the bar is as wide as it can be; otherwise it is as wide as the buttons (without the padding in front).
-            let width = if wrapped || right <= left { avail } else { right - left };
-            if (width - known).abs() > 0.5 { ui.ctx().data_mut(|d| d.insert_temp(width_id, width)); ui.ctx().request_repaint(); }
+                return;
+            }
+            let button = egui::Button::new(egui::RichText::new(entry.icon().to_string()).font(egui::FontId::new(18.0, icons())).color(text_col(ui))).frame(false);
+            let named = |r: egui::Response| { r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)); r.on_hover_ui(|ui| { ui.strong(label); ui.weak(tip); }) };
+            if blocked { ui.add_enabled(false, egui::Button::new(egui::RichText::new(entry.icon().to_string()).font(egui::FontId::new(18.0, icons()))).frame(false).min_size(egui::vec2(BAR_BTN, BAR_H))).on_disabled_hover_text(BLOCKED_TIP); return; }
+            match entry {
+                InsertEntry::Leaf((_, _, _, act)) => { let r = named(ui.add_sized([BAR_BTN, BAR_H], button)); if r.clicked() { act(self); } bar_context(&r, &insert_groups, &mut menu_hidden); }
+                InsertEntry::Sub((_, _, _, content)) => { let r = named(egui::containers::menu::MenuButton::from_button(button.min_size(egui::vec2(BAR_BTN, BAR_H))).ui(ui, |ui| content(self, ui)).0); bar_context(&r, &insert_groups, &mut menu_hidden); }
+            }
+        });
+        if menu_hidden != self.insert_hidden { self.set_insert_hidden(menu_hidden); }
+    }
+
+    /// Chooses the objects left off the insert bar, and remembers it (it is the person's, like the panels they hide).
+    pub(crate) fn set_insert_hidden(&mut self, hidden: Vec<String>) {
+        self.insert_hidden = hidden;
+        if !cfg!(test) { crate::prefs::set_str("insert_bar_hidden", &self.insert_hidden.join("|")); }
     }
 
     /// The names of the things that are added by one click (the ones with no choices to make), in the order `insert_leaf_act` takes.
     pub(crate) fn insert_leaf_labels() -> Vec<&'static str> {
-        insert_sections().into_iter().flat_map(|(_, entries)| entries).filter_map(|e| match e { InsertEntry::Leaf(l) => Some(l.1), InsertEntry::Sub(_) => None }).collect()
+        insert_sections(false).into_iter().flat_map(|(_, entries)| entries).filter_map(|e| match e { InsertEntry::Leaf(l) => Some(l.1), InsertEntry::Sub(_) => None }).collect()
     }
 
     /// Add the thing at place `n` of `insert_leaf_labels`.
     pub(crate) fn insert_leaf_act(&mut self, n: usize) {
-        let act = insert_sections().into_iter().flat_map(|(_, entries)| entries).filter_map(|e| match e { InsertEntry::Leaf(l) => Some(l.3), InsertEntry::Sub(_) => None }).nth(n);
+        let act = insert_sections(false).into_iter().flat_map(|(_, entries)| entries).filter_map(|e| match e { InsertEntry::Leaf(l) => Some(l.3), InsertEntry::Sub(_) => None }).nth(n);
+        if self.view.state_editing && self.swap.is_some() && Self::insert_leaf_labels().get(n).is_some_and(|l| blocked_in_state(l)) { return; }
         if let Some(act) = act { act(self); }
     }
 
     /// Everything that can be added to a slide, as a menu with a search box on top: the gallery behind the + button and the Insert menu.
     /// Typing narrows the list to the objects whose names match; an object with choices (a table size, a shape) opens them beside it.
     pub(crate) fn insert_menu(&mut self, ui: &mut egui::Ui) {
-        let sections = insert_sections();
+        let sections = insert_sections(self.in_master_view() || self.on_layout());
         ui.set_min_width(240.0);
         let id = egui::Id::new("insert-search");
         let mut query: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
@@ -2039,6 +2239,10 @@ impl App {
             found = true;
             if needle.is_empty() { ui.label(egui::RichText::new(heading).weak().size(12.0)); }
             for e in shown {
+                if self.view.state_editing && self.swap.is_some() && blocked_in_state(e.label()) {
+                    ui.add_enabled(false, egui::Label::new(egui::RichText::new(e.label()).weak())).on_disabled_hover_text(BLOCKED_TIP);
+                    continue;
+                }
                 match e {
                     InsertEntry::Leaf((icon, label, tip, act)) => { if menu_item(ui, icon, label).on_hover_text(tip).clicked() { act(self); ui.close(); } }
                     InsertEntry::Sub((icon, label, tip, content)) => { ui.menu_button(menu_job(ui, icon, label), |ui| content(self, ui)).response.on_hover_text(tip); }
@@ -2049,37 +2253,60 @@ impl App {
         });
     }
 
-    /// The Caption menu: the eight bubbles two to a row, each drawn with "Abc" in it.
-    fn caption_menu(&mut self, ui: &mut egui::Ui) {
-        use brainbend_doc::shapes::{caption, CAPTIONS, Preset};
-        ui.set_min_width(0.0);
-        let accent = self.project.as_ref().map(|p| p.theme.color(4)).unwrap_or(Rgba(3, 83, 158, 255));
-        let mut pick = None;
-        egui::Grid::new("caption-menu").spacing([8.0, 8.0]).show(ui, |ui| {
-            for i in 0..CAPTIONS.len() {
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(132.0, 84.0), egui::Sense::click());
-                if resp.hovered() { ui.painter().rect_filled(rect, 5.0, egui::Color32::from_rgb(210, 226, 245)); }
-                let r = rect.shrink2(egui::vec2(10.0, 6.0));
-                let (preset, _) = caption(i, r.width(), r.height());
-                let edge = egui::Stroke::new(1.2, color(Rgba(accent.0 / 2, accent.1 / 2, accent.2 / 2, 255)));
-                match preset {
-                    Preset::Path(cmds) => {
-                        let figs = path_polygons(&cmds, r);
-                        fill_figures(ui.painter(), &figs, &|p| p, &|_| color(accent));
-                        for f in figs { ui.painter().add(egui::Shape::closed_line(f, edge)); }
-                    }
-                    Preset::Round(k) => { ui.painter().rect(r, k * r.height().min(r.width()), color(accent), edge, egui::StrokeKind::Inside); }
-                    Preset::Ellipse => { ui.painter().add(egui::epaint::EllipseShape { center: r.center(), radius: r.size() / 2.0, fill: color(accent), stroke: edge, angle: 0.0 }); }
-                    _ => { ui.painter().rect(r, 0.0, color(accent), edge, egui::StrokeKind::Inside); }
-                }
-                let body = if CAPTIONS[i].1 { 0.74 } else { 1.0 };
-                ui.painter().text(egui::pos2(r.center().x, r.top() + r.height() * body / 2.0), egui::Align2::CENTER_CENTER, "Abc", egui::FontId::proportional(14.0), egui::Color32::WHITE);
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, CAPTIONS[i].0));
-                if resp.on_hover_text(CAPTIONS[i].0).clicked() { pick = Some(i); }
-                if i % 2 == 1 { ui.end_row(); }
-            }
+    /// The Shapes menu: shapes, arrows, stars and callouts (the speech and thought bubbles), under headings, with a search box. Every one is added as
+    /// an outline to fill, restyle and write in. Icons are artwork and have their own button.
+    fn shapes_menu(&mut self, ui: &mut egui::Ui) {
+        use brainbend_doc::shapes::{caption, preset, Preset, CAPTIONS, GALLERY, SHAPE_GROUPS};
+        const COLS: f32 = 8.0;
+        const CELL: egui::Vec2 = egui::vec2(40.0, 36.0);
+        ui.set_width(COLS * (CELL.x + 4.0) + 8.0);
+        let id = egui::Id::new("shapes-search");
+        let mut query: String = ui.data_mut(|d| d.get_temp(id)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(SEARCH.to_string()).family(icons()));
+            let field = ui.add(egui::TextEdit::singleline(&mut query).hint_text("Search shapes: arrow, star, callout…").desired_width(f32::INFINITY));
+            if !field.has_focus() && ui.memory(|m| m.focused().is_none()) { field.request_focus(); }
         });
-        if let Some(i) = pick { self.insert_caption(i); ui.close(); }
+        ui.data_mut(|d| d.insert_temp(id, query.clone()));
+        let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
+        let wanted = |label: &str| words.iter().all(|w| label.to_lowercase().contains(w.as_str()));
+        // One cell: the outline drawn small, its name on hover.
+        let cell = |ui: &mut egui::Ui, preset: Preset, label: &str| -> bool {
+            let (rect, resp) = ui.allocate_exact_size(CELL, egui::Sense::click());
+            if resp.hovered() { ui.painter().rect_filled(rect, 4.0, ui.visuals().text_color().gamma_multiply(0.1)); }
+            let inner = rect.shrink2(egui::vec2(8.0, 7.0));
+            let stroke = egui::Stroke::new(1.6, ui.visuals().text_color().gamma_multiply(0.85));
+            match preset {
+                Preset::Rect | Preset::Unknown => { ui.painter().rect_stroke(inner, 0.0, stroke, egui::StrokeKind::Inside); }
+                Preset::Round(r) => { ui.painter().rect_stroke(inner, r * inner.width().min(inner.height()), stroke, egui::StrokeKind::Inside); }
+                Preset::Ellipse => { ui.painter().add(egui::epaint::EllipseShape::stroke(inner.center(), inner.size() / 2.0, stroke)); }
+                Preset::Line => { ui.painter().line_segment([inner.left_bottom(), inner.right_top()], stroke); }
+                Preset::Path(cmds) => { for poly in path_polygons(&cmds, inner) { ui.painter().add(egui::Shape::closed_line(poly, stroke)); } }
+            }
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+            resp.on_hover_text(label).clicked()
+        };
+        let heading = |ui: &mut egui::Ui, text: &str| { ui.add_space(4.0); ui.label(egui::RichText::new(text).strong().size(12.5)); };
+        let (mut shape, mut callout): (Option<&'static str>, Option<usize>) = (None, None);
+        let room = (ui.ctx().content_rect().height() - 190.0).clamp(200.0, 480.0);
+        let mut found = false;
+        egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            for (group, names) in SHAPE_GROUPS {
+                let list: Vec<(&'static str, &'static str)> = names.iter().filter_map(|n| GALLERY.iter().find(|g| g.0 == *n).copied()).filter(|(_, l)| wanted(l)).collect();
+                let callouts: Vec<usize> = if *group == "Callouts" { (0..CAPTIONS.len()).filter(|i| wanted(CAPTIONS[*i].0)).collect() } else { vec![] };
+                if list.is_empty() && callouts.is_empty() { continue; }
+                found = true;
+                heading(ui, group);
+                ui.horizontal_wrapped(|ui| {
+                    for (name, label) in &list { if cell(ui, preset(name, CELL.x - 16.0, CELL.y - 14.0, &|_, d| d), label) { shape = Some(*name); } }
+                    for i in callouts { if cell(ui, caption(i, CELL.x - 16.0, CELL.y - 14.0).0, CAPTIONS[i].0) { callout = Some(i); } }
+                });
+            }
+            if !found { ui.weak("Nothing matches"); }
+        });
+        if let Some(name) = shape { self.insert_shape(name); ui.close(); }
+        else if let Some(i) = callout { self.insert_caption(i); ui.close(); }
     }
 
     /// The Input menu: check boxes and radio buttons in four looks each, and the two data-entry fields, drawn small.
@@ -2099,7 +2326,7 @@ impl App {
                 ui.painter().rect(b, 3.0, color(ck.box_fill), egui::Stroke::new(1.5, color(ck.box_line.unwrap_or(ck.tick))), egui::StrokeKind::Inside);
                 let at = |x: f32, y: f32| b.min + egui::vec2(x, y) * side / 20.0;
                 ui.painter().add(egui::Shape::line(vec![at(4.5, 10.5), at(8.0, 14.0), at(15.5, 6.0)], egui::Stroke::new((2.2 * side / 20.0).max(1.5), color(ck.tick))));
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &format!("Check box, {}", Check::LOOKS[n])));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Check box, {}", Check::LOOKS[n])));
                 if resp.on_hover_text(format!("Check box, {}", Check::LOOKS[n])).clicked() { check = Some(n); }
             }
         });
@@ -2112,7 +2339,7 @@ impl App {
                 let side = (ck.size * 0.55).clamp(18.0, 40.0);
                 ui.painter().circle(rect.center(), side / 2.0, color(ck.box_fill), egui::Stroke::new(1.5, color(ck.box_line.unwrap_or(ck.tick))));
                 ui.painter().circle_filled(rect.center(), side / 4.0, color(ck.tick));
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &format!("Radio button, {}", Check::LOOKS[n])));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Radio button, {}", Check::LOOKS[n])));
                 if resp.on_hover_text(format!("Radio button, {}", Check::LOOKS[n])).clicked() { radio = Some(n); }
             }
         });
@@ -2208,17 +2435,14 @@ impl App {
     }
 
     /// The Publish choices, shared by the title bar.
-    /// Whether Try It applies: slide-based projects only.
-    fn can_try(&self) -> bool { self.project.as_ref().is_some_and(|p| !p.is_web()) }
-
     /// The Preview choices, shared by the title bar.
     pub(super) fn preview_items(&mut self, ui: &mut egui::Ui) {
         ui.set_min_width(200.0);
-        if menu_item(ui, PLAY, "Entire lesson").clicked() { self.preview(PreviewScope::All); }
+        if menu_item(ui, PLAY, "Entire Lesson").clicked() { self.preview(PreviewScope::All); }
         if self.project.as_ref().is_some_and(|p| p.is_web()) { return; }
-        if menu_item(ui, PLAY, "This scene").clicked() { self.preview(PreviewScope::Scene); }
-        if menu_item(ui, PLAY, "This slide").clicked() { self.preview(PreviewScope::Slide); }
-        if menu_item(ui, PLAY, "From this slide").clicked() { self.preview(PreviewScope::FromHere); }
+        if menu_item(ui, PLAY, "This Scene").clicked() { self.preview(PreviewScope::Scene); }
+        if menu_item(ui, PLAY, "This Slide").clicked() { self.preview(PreviewScope::Slide); }
+        if menu_item(ui, PLAY, "From This Slide").clicked() { self.preview(PreviewScope::FromHere); }
         let n = self.slide_selection().len();
         ui.add_enabled_ui(n > 1, |ui| {
             if menu_item(ui, PLAY, &if n > 1 { format!("Selected slides ({n})") } else { "Selected slides".to_string() }).on_disabled_hover_text("Select several slides with ⌘-click or ⇧-click in the slide list").clicked() { self.preview(PreviewScope::Selected); }
@@ -2266,7 +2490,7 @@ impl App {
         });
         if menu_item(ui, CHECK, "Results").on_hover_text("A quiz results slide").clicked() { pick = Some(Pick::Kind(SlideKind::Results)); ui.close(); }
         ui.separator();
-        if menu_item(ui, STACK, "New scene").on_hover_text("A new scene, with a slide in it").clicked() { pick = Some(Pick::Scene); ui.close(); }
+        if menu_item(ui, STACK, "New Scene").on_hover_text("A new scene, with a slide in it").clicked() { pick = Some(Pick::Scene); ui.close(); }
         if let Some(p) = pick {
             if let Some(&last) = scene.and_then(|si| self.project.as_ref().map(|pr| pr.scene_slides(si))).as_ref().and_then(|v| v.last()) { self.view.slide = last; }
             match p {
@@ -2335,7 +2559,7 @@ impl App {
 /// One effect in the Effects popup: a header with its on/off switch, and its controls underneath while it is on.
 /// Returns true when the switch or anything under it changed.
 fn effect_section(ui: &mut egui::Ui, title: &str, on: &mut bool, body: impl FnOnce(&mut egui::Ui) -> bool) -> bool {
-    let mut changed = ui.checkbox(on, egui::RichText::new(title).strong()).changed();
+    let mut changed = crate::panel::toggle(ui, on, title, "");
     if *on {
         ui.indent(title, |ui| { changed |= body(ui); });
     }
@@ -2492,13 +2716,13 @@ fn effect_pane_in(ui: &mut egui::Ui, obj: &mut Object, pane: EffectPane, inline:
         EffectPane::Shadow => {
             let mut sh = obj.shadow.unwrap_or(Shadow { dx: 4.0, dy: 4.0, blur: 8.0, spread: 0.0, color: Rgba(0, 0, 0, 90) });
             let mut on = obj.shadow.is_some();
-            changed |= effect_section(ui, "Use shadow", &mut on, |ui| shadow_controls(ui, &mut sh));
+            changed |= effect_section(ui, "Use Shadow", &mut on, |ui| shadow_controls(ui, &mut sh));
             obj.shadow = if on { Some(sh) } else { None };
         }
         EffectPane::Glow => {
             let mut gl = obj.glow.unwrap_or(Glow { radius: 12.0, color: Rgba(255, 190, 40, 200) });
             let mut on = obj.glow.is_some();
-            changed |= effect_section(ui, "Use glow", &mut on, |ui| {
+            changed |= effect_section(ui, "Use Glow", &mut on, |ui| {
                 let mut c = false;
                 egui::Grid::new("glow-look").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     c |= effect_slider(ui, "Size", &mut gl.radius, 1.0..=100.0, " px");
@@ -2511,7 +2735,7 @@ fn effect_pane_in(ui: &mut egui::Ui, obj: &mut Object, pane: EffectPane, inline:
         EffectPane::Reflection => {
             let mut rf = obj.reflection.unwrap_or(Reflection { size: 0.5, opacity: 0.4, gap: 2.0 });
             let mut on = obj.reflection.is_some();
-            changed |= effect_section(ui, "Use reflection", &mut on, |ui| {
+            changed |= effect_section(ui, "Use Reflection", &mut on, |ui| {
                 let mut c = false;
                 egui::Grid::new("refl-look").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     c |= effect_percent(ui, "Size", &mut rf.size, 0.1);
@@ -2527,7 +2751,7 @@ fn effect_pane_in(ui: &mut egui::Ui, obj: &mut Object, pane: EffectPane, inline:
             let mut soft = obj.soft_edge;
             let was = soft > 0.0;
             let mut on = was;
-            changed |= effect_section(ui, "Use soft edges", &mut on, |ui| {
+            changed |= effect_section(ui, "Use Soft Edges", &mut on, |ui| {
                 let mut c = false;
                 if !was { soft = 10.0; c = true; }   // just switched on: start with a visible fade
                 egui::Grid::new("soft-look").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| { c |= effect_slider(ui, "Fade", &mut soft, 1.0..=100.0, " px"); });
@@ -2610,7 +2834,7 @@ fn styled_like(before: &Object, proto: &Object) -> Object {
 pub(crate) fn background_controls(ui: &mut egui::Ui, bg: &mut Option<Background>, theme: &brainbend_doc::Theme, slide_size: (f32, f32), inherits: bool, picture_name: Option<String>, want_picture: &mut bool) -> bool {
     let mut changed = false;
     // The picker takes the width the panel has, so there is no empty strip beside it.
-    let w = ui.available_width().clamp(200.0, 720.0);
+    let w = visible_width(ui).clamp(200.0, 720.0);
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("color-entry-width"), w));
     // What kind of background. A slide with none uses its layout's (or plain white on the master).
     let kind = match &*bg { None => 1, Some(Background::Solid(_)) => 1, Some(Background::Gradient { .. }) => 2, Some(Background::Image { .. }) => 3 };
@@ -2637,20 +2861,20 @@ pub(crate) fn background_controls(ui: &mut egui::Ui, bg: &mut Option<Background>
         None => {
             // Nothing set yet: offer the color picker on white. The slide changes once a color is chosen.
             let mut cur_c = Some(Rgba(255, 255, 255, 255));
-            if color_popup(ui, &mut cur_c, None) { if let Some(n) = cur_c { *bg = Some(Background::Solid(n)); changed = true; } }
+            if color_popup_width(ui, &mut cur_c, None, w) { if let Some(n) = cur_c { *bg = Some(Background::Solid(n)); changed = true; } }
         }
         Some(Background::Solid(c)) => {
             let mut cur_c = Some(*c);
-            if color_popup(ui, &mut cur_c, None) { if let Some(n) = cur_c { *c = n; changed = true; } }
+            if color_popup_width(ui, &mut cur_c, None, w) { if let Some(n) = cur_c { *c = n; changed = true; } }
         }
         Some(Background::Gradient { angle, stops, kind, geom }) => changed |= gradient_editor(ui, angle, stops, kind, geom, slide_size),
         Some(Background::Image { .. }) => {
             ui.label(picture_name.as_deref().unwrap_or("Picture"));
             ui.weak("The picture fills the slide.");
-            if ui.button("Choose another picture…").clicked() { *want_picture = true; }
+            if ui.button("Choose Another Picture…").clicked() { *want_picture = true; }
         }
     }
-    if inherits && bg.is_some() && ui.button("Use the layout's background").clicked() { *bg = None; changed = true; }
+    if inherits && bg.is_some() && ui.button("Use the Layout's Background").clicked() { *bg = None; changed = true; }
     ui.ctx().data_mut(|d| d.remove_temp::<f32>(egui::Id::new("color-entry-width")));
     let pass = ui.ctx().cumulative_pass_nr().max(1);
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("background-bar-seen"), pass));

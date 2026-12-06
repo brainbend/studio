@@ -206,7 +206,7 @@ impl PlayerSettings {
                 let dark = luma(panel) < 0.5;
                 let fg = if dark { Rgba(255, 255, 255, 255) } else { Rgba(20, 24, 30, 255) };
                 PlayerPalette {
-                    body: mix(panel, if dark { Rgba(0, 0, 0, 255) } else { Rgba(0, 0, 0, 255) }, 0.35),
+                    body: mix(panel, Rgba(0, 0, 0, 255), 0.35),
                     panel,
                     fg,
                     muted: mix(panel, fg, 0.62),

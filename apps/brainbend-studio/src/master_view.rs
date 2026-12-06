@@ -175,7 +175,7 @@ impl App {
         let list_h = (ui.available_height() - 44.0).max(80.0);
         // Right-clicking anywhere in the list adds a layout; the thumbnails take their own clicks.
         let list_bg = ui.interact(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), list_h)), ui.id().with("layouts-bg"), egui::Sense::click());
-        list_bg.context_menu(|ui| { if ui.button("New layout").clicked() { action = Some((0, 0)); ui.close(); } });
+        list_bg.context_menu(|ui| { if ui.button("New Layout").clicked() { action = Some((0, 0)); ui.close(); } });
         let renaming = self.layout_rename;
         let mut rename_to: Option<(usize, String)> = None;
         let mut stop_rename = false;
@@ -192,11 +192,11 @@ impl App {
                 if thumb.clicked() || thumb.secondary_clicked() { pick = Some(i); }
                 if thumb.double_clicked() && i > 0 { start_rename = Some(i); }
                 thumb.context_menu(|ui| {
-                    if ui.button("New layout").clicked() { action = Some((0, i)); ui.close(); }
+                    if ui.button("New Layout").clicked() { action = Some((0, i)); ui.close(); }
                     if ui.add_enabled(i > 0, egui::Button::new("Duplicate")).clicked() { action = Some((1, i)); ui.close(); }
                     if ui.add_enabled(i > 0, egui::Button::new("Rename")).clicked() { start_rename = Some(i); ui.close(); }
-                    ui.add_enabled_ui(i > 1, |ui| { if ui.button("Move up").clicked() { action = Some((3, i)); ui.close(); } });
-                    ui.add_enabled_ui(i > 0 && i + 1 < n, |ui| { if ui.button("Move down").clicked() { action = Some((4, i)); ui.close(); } });
+                    ui.add_enabled_ui(i > 1, |ui| { if ui.button("Move Up").clicked() { action = Some((3, i)); ui.close(); } });
+                    ui.add_enabled_ui(i > 0 && i + 1 < n, |ui| { if ui.button("Move Down").clicked() { action = Some((4, i)); ui.close(); } });
                     ui.separator();
                     if ui.add_enabled(i > 0, egui::Button::new("Delete")).clicked() { action = Some((2, i)); ui.close(); }
                 });
@@ -214,13 +214,13 @@ impl App {
             }
         });
         ui.horizontal(|ui| {
-            if ui.button("+ Add layout").clicked() { action = Some((0, 0)); }
+            if ui.button("+ Add Layout").clicked() { action = Some((0, 0)); }
             let cur = self.view.slide.saturating_sub(base);
             ui.menu_button("Layout", |ui| {
                 if ui.add_enabled(cur > 0, egui::Button::new("Duplicate")).clicked() { action = Some((1, cur)); ui.close(); }
                 if ui.add_enabled(cur > 0, egui::Button::new("Rename")).clicked() { start_rename = Some(cur); ui.close(); }
-                ui.add_enabled_ui(cur > 1, |ui| { if ui.button("Move up").clicked() { action = Some((3, cur)); ui.close(); } });
-                ui.add_enabled_ui(cur > 0 && cur + 1 < n, |ui| { if ui.button("Move down").clicked() { action = Some((4, cur)); ui.close(); } });
+                ui.add_enabled_ui(cur > 1, |ui| { if ui.button("Move Up").clicked() { action = Some((3, cur)); ui.close(); } });
+                ui.add_enabled_ui(cur > 0 && cur + 1 < n, |ui| { if ui.button("Move Down").clicked() { action = Some((4, cur)); ui.close(); } });
                 ui.separator();
                 if ui.add_enabled(cur > 0, egui::Button::new("Delete")).clicked() { action = Some((2, cur)); ui.close(); }
             });

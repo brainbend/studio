@@ -155,6 +155,7 @@
   // Mode comes from the export: 'none' | '1.2' | '2004'. The player finds the LMS API object
   // by walking up parent frames (and the opener), as the standards describe.
 /*@LMS@*/
+/*@COMPLETION@*/
 
   // Suspend data (v2): authored variables, quiz answers, visited slides.
   var saveTimer = null;
@@ -242,7 +243,9 @@
       if (li > 0 && layer.modal === false) lEl.style.pointerEvents = 'none';
       sEl.appendChild(lEl);
       layers[layer.id] = { el: lEl, base: li === 0, layer: layer, si: si };
-      layer.objects.forEach(function (o) {
+      // One object, built into `parent`: a layer for the objects on a slide, or the object itself for the shapes that belong to one
+      // of its states (their place is measured from its top left corner, and they show only while it is in that state).
+      function buildObject(o, parent) {
         var node = el('div', 'obj');
         node.style.left = o.x + 'px'; node.style.top = o.y + 'px';
         if (o.rotation) node.style.rotate = o.rotation + 'deg';
@@ -389,8 +392,8 @@
         var grp = groupOf(si, o), isGroupPart = !!grp && grp.owners.indexOf(o.id) < 0;
         var plainKind = typeof o.kind === 'string' ? ['Rect', 'Ellipse', 'Text', 'Image', 'Line', 'LineUp'].indexOf(o.kind) >= 0 : !!(o.kind && o.kind.Path);
         if (plainKind && !grp && !o.states.length && !o.check && !o.dial && !o.marker && !o.button_set && !o.hit_area && !slides[si].triggers.some(function (t) { return t.owner.Object === o.id; })) node.style.pointerEvents = 'none';
-        lEl.appendChild(node);
-        var entry = { node: node, label: label, o: o, si: si, layerId: layer.id, state: o.initial_state, hover: false, down: false };
+        parent.appendChild(node);
+        var entry = { node: node, label: label, o: o, si: si, layerId: layer.id, state: o.initial_state, hover: false, down: false, extras: [] };
         objects[o.id] = entry;
         objectSlide[o.id] = si;
         if (/%[A-Za-z0-9_.]+%/.test(o.text) || o.states.some(function (x) { return /%[A-Za-z0-9_.]+%/.test(x.text); })) textVarEntries.push(entry);
@@ -468,7 +471,14 @@
         if (o.marker) buildMarker(entry, o.marker, lEl);
         if (o.equation) buildEquation(node, o);
         if (o.kind && o.kind.Pano) buildPano(node, o, entry);
-      });
+        // The shapes that belong to a state are built inside this object and shown by `draw` while it is in that state.
+        o.states.forEach(function (st) {
+          (st.extras || []).forEach(function (x) { entry.extras.push({ entry: buildObject(x, node), state: st.name }); });
+        });
+        if (entry.extras.length) draw(entry);
+        return entry;
+      }
+      layer.objects.forEach(function (o) { buildObject(o, lEl); });
       // Keyboard and screen-reader order: stacking order unless the author set a focus order. Stacking is by z-index,
       // so the nodes can then be put in the DOM in focus order without changing what is in front of what.
       if (layer.focus_order && layer.focus_order.length) {
@@ -1217,6 +1227,8 @@
     else if (entry.hiddenByState) { entry.node.style.display = ''; entry.hiddenByState = false; }
     if (entry.drawCheck) entry.drawCheck();
     var o = entry.o, s = stateFor(entry);
+    // The shapes of the state the object is in show; the others of its states do not.
+    if (entry.extras && entry.extras.length) entry.extras.forEach(function (x) { x.entry.node.style.display = (s && s.name === x.state && !x.entry.o.hidden) ? '' : 'none'; });
     var fill = s ? s.fill : o.fill, text = s ? s.text : o.text, st = s ? s.style : o.style, rich = s ? s.rich : o.rich;
     var stroke = s ? s.stroke : o.stroke, shadow = s ? s.shadow : o.shadow, grad = s ? s.gradient : o.gradient;
     if (entry.node._path && entry.node._inside) {
@@ -1764,7 +1776,7 @@
     } else if (key === 'SeekTimeline') {
       seekTimeline(arg.target, arg.ms, t);
     } else if (key === 'CompleteCourse') {
-      if (lms) { lms.complete(); lms.commit(); }
+      if (lms && !(P.completion && P.completion.ignore_trigger)) { lms.complete(); lms.commit(); }
     } else if (key === 'ExitCourse') {
       exitCourse();
     } else if (key === 'RestartCourse') {
@@ -2296,7 +2308,17 @@
     if (!lms) return;
     var t = totals();
     var quizDone = questionSlides.length > 0 && t.answered >= questionSlides.length;
-    if (questionSlides.length > 0) {
+    // The author's completion rules, when there are any; else the lesson completes as it always did.
+    var met = P.completion ? bbCompletion(P.completion, {
+      units: seq.length,
+      viewed: seq.filter(function (i) { return visited[i] || visited[slides[i].id]; }).length,
+      quizzes: questionSlides.length, answered: t.answered, passed: t.passed
+    }) : null;
+    if (met !== null) {
+      // A score is reported once the quiz is done (at the Results slide, when there is one); completion when the rules hold.
+      var scored = quizDone && (!hasResults || kindOf(slides[cur]) === 'Results');
+      lms.result(scored ? t.pct : null, scored ? !!t.passed : null, met);
+    } else if (questionSlides.length > 0) {
       if (quizDone && (!hasResults || kindOf(slides[cur]) === 'Results')) lms.score(t.pct, t.passed);
     } else if (seq.every(function (i) { return visited[i] || visited[slides[i].id]; })) {
       lms.complete();
@@ -2477,6 +2499,8 @@
     window.addEventListener('pagehide', function () { saveNow(); lms.finish(); });
     window.addEventListener('beforeunload', function () { saveNow(); lms.finish(); });
   }
+  // A preview that reloads itself after an edit starts where the learner was (set by the preview's own page, never by a published lesson).
+  if (typeof window.__bbPreviewSlide === 'number' && window.__bbPreviewSlide >= 0 && window.__bbPreviewSlide < slides.length) startIndex = window.__bbPreviewSlide;
   redraw(false);
   if (posOf[startIndex] < 0) startIndex = seq[0];
   textVarEntries.forEach(draw);

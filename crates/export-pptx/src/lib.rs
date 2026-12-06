@@ -520,7 +520,10 @@ impl Part<'_> {
             let (x1, y1) = (members.iter().map(|o| o.x + o.w).fold(f32::MIN, f32::max), members.iter().map(|o| o.y + o.h).fold(f32::MIN, f32::max));
             let id = self.id();
             let (off, ext) = (format!("<a:off x=\"{}\" y=\"{}\"/>", emu(x0), emu(y0)), format!("<a:ext cx=\"{}\" cy=\"{}\"/>", emu(x1 - x0), emu(y1 - y0)));
-            let _ = write!(s, "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{id}\" name=\"Group {id}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>{off}{ext}<a:chOff x=\"{}\" y=\"{}\"/><a:chExt cx=\"{}\" cy=\"{}\"/></a:xfrm></p:grpSpPr>", emu(x0), emu(y0), emu(x1 - x0), emu(y1 - y0));
+            // A clickable group: the click is the owner's, and in PowerPoint a click anywhere on the group should do it.
+            let link = members.iter().find(|o| self.links.contains_key(&o.id)).map(|o| self.link_xml(o)).unwrap_or_default();
+            let cnv = if link.is_empty() { format!("<p:cNvPr id=\"{id}\" name=\"Group {id}\"/>") } else { format!("<p:cNvPr id=\"{id}\" name=\"Group {id}\">{link}</p:cNvPr>") };
+            let _ = write!(s, "<p:grpSp><p:nvGrpSpPr>{cnv}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>{off}{ext}<a:chOff x=\"{}\" y=\"{}\"/><a:chExt cx=\"{}\" cy=\"{}\"/></a:xfrm></p:grpSpPr>", emu(x0), emu(y0), emu(x1 - x0), emu(y1 - y0));
             for o in members { self.shape(o, template, &mut s); }
             s.push_str("</p:grpSp>");
             i = j;
@@ -713,7 +716,7 @@ pub fn export(project: &Project) -> Result<(Vec<u8>, Vec<String>), String> {
         let tree = part.tree(&objects, false);
         let timing = anim::timing_xml(&objects, slide.layers[0].duration_ms, &part.spids, sw, sh).unwrap_or_default();
         let transition = transition_xml(slide.fade_ms, slide.transition);
-        if slide.notes.trim().is_empty() == false {
+        if !slide.notes.trim().is_empty() {
             part.rels.add("notesSlide", &format!("../notesSlides/notesSlide{n}.xml"), false);
         }
         let show = if hidden_slides.contains(&slide.id) { " show=\"0\"" } else { "" };

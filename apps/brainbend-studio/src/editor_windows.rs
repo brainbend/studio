@@ -193,6 +193,12 @@ impl App {
                 dropped = crate::drag_window(ui.ctx(), &tab, "editor-drag-pos");
                 // A press in the window makes it the one the panels and the keys act on.
                 if !is_pano && ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(ui.max_rect()) { self.focus_window = Some(id); }
+                // So does the window coming to the front (the system gave it the focus without a click in it).
+                let key = egui::Id::new(("window-focused", id));
+                let now = ui.ctx().input(|i| i.viewport().focused);
+                let was: Option<bool> = ui.ctx().data(|d| d.get_temp(key));
+                if let Some(now) = now { ui.ctx().data_mut(|d| d.insert_temp(key, now)); }
+                if !is_pano && was == Some(false) && now == Some(true) { self.focus_window = Some(id); }
                 let ctx = ui.ctx().clone();
                 if is_pano { if !self.pano_window_ui(ui, &ctx, id) { closed_here = true; } return; }
                 // The layouts' window has the list of them at its left, then the same bar and canvas as a slide's window.
@@ -314,7 +320,7 @@ impl App {
         edit.slide = si;
         edit.target = (li, oi);
         // The mode's code works on `App::pano.edit`: the window's session is put there while it is drawn, and taken back after.
-        let saved = std::mem::replace(&mut self.pano.edit, Some(edit));
+        let saved = self.pano.edit.replace(edit);
         // (The bar for what goes on the picture is part of the editing mode's own screen.)
         let alive = self.pano_edit_ui(ui, ctx);
         let back = std::mem::replace(&mut self.pano.edit, saved);
@@ -503,7 +509,7 @@ impl App {
                 if let (Some(outer), Some(inner)) = ui.ctx().input(|i| (i.viewport().outer_rect, i.viewport().inner_rect)) {
                     if let Some(w) = self.scene_windows.iter_mut().find(|w| w.id == id) { w.rect = Some([outer.min.x, outer.min.y, inner.width(), inner.height()]); }
                 }
-                let (tab, closed) = doc_tabs::slide_window_tab(ui, "SCENE VIEW", if cfg!(target_os = "macos") { 76.0 } else { 0.0 });
+                let (tab, closed) = doc_tabs::slide_window_tab(ui, "OVERVIEW", if cfg!(target_os = "macos") { 76.0 } else { 0.0 });
                 if closed { closed_here = true; }
                 let at = egui::pos2(ui.max_rect().right() - 18.0, tab.rect.center().y);
                 if pop_in_button(ui, at).clicked() { pop_in = true; }
