@@ -462,4 +462,33 @@ mod tests {
         assert!(run(&mut a, "add_slide_video", json!({ "slide": 3 })).unwrap_err().contains("url"));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// The new tools used together the way an AI would: a small branching course, built, checked, and taken back step by step.
+    #[test]
+    fn a_small_branching_course_is_built_with_the_new_tools_checked_and_undone() {
+        let mut a = three();
+        let steps_before = a.project.as_ref().unwrap().slides.len();
+        run(&mut a, "add_variable", json!({ "name": "visited_safety", "initial": false })).unwrap();
+        run(&mut a, "add_button", json!({ "slide": 1, "text": "Safety", "name": "Safety button", "action": "go_to_slide", "target": 2 })).unwrap();
+        run(&mut a, "add_trigger", json!({ "slide": 1, "event": "next_button", "action": "go_to_slide", "target": 3 })).unwrap();
+        run(&mut a, "add_trigger", json!({ "slide": 2, "event": "slide_start", "action": "set_variable", "variable": "visited_safety", "value": true })).unwrap();
+        run(&mut a, "add_trigger", json!({ "slide": 2, "event": "slide_start", "action": "show_object", "target": "Heading",
+            "conditions": [{ "variable": "visited_safety", "is": "eq", "value": true }] })).unwrap();
+        run(&mut a, "animate", json!({ "slide": 2, "object": "Heading", "when": "entrance", "effect": "slide_left", "duration_ms": 500 })).unwrap();
+        let copy = run(&mut a, "duplicate_slide", json!({ "slide": 2 })).unwrap();
+        assert!(copy.to_string().contains('3'), "the copy follows the slide: {copy}");
+        run(&mut a, "move_slide", json!({ "slide": 3, "to": 1 })).unwrap();
+        let spelling = run(&mut a, "check_spelling", json!({})).unwrap();
+        assert!(spelling.is_object() || spelling.is_array(), "{spelling}");
+        let nav = run(&mut a, "check_navigation", json!({})).unwrap();
+        assert!(nav["unreachable_slides"].is_array(), "{nav}");
+        let access = run(&mut a, "check_accessibility", json!({})).unwrap();
+        assert!(access.is_object() || access.is_array(), "{access}");
+        assert_eq!(a.project.as_ref().unwrap().slides.len(), steps_before + 1);
+        // Every change is one step; taking them all back leaves the project as it started.
+        let back = |a: &App| { let p = a.project.as_ref().unwrap(); p.slides.len() == steps_before && p.slides.iter().all(|s| s.triggers.is_empty()) };
+        for _ in 0..12 { if back(&a) || run(&mut a, "undo", json!({})).is_err() { break; } }
+        assert_eq!(a.project.as_ref().unwrap().slides.len(), steps_before);
+        assert!(a.project.as_ref().unwrap().slides.iter().all(|s| s.triggers.is_empty()), "no trigger is left");
+    }
 }
