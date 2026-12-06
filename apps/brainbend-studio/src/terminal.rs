@@ -196,6 +196,7 @@ impl Terminal {
 
     /// What is on the screen, as text, line by line (for tests).
     #[cfg(test)]
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub fn screen_text(&self) -> String {
         let grid = self.term.grid();
         (0..grid.screen_lines()).map(|l| (0..grid.columns()).map(|c| grid[Line(l as i32)][Column(c)].c).collect::<String>().trim_end().to_string()).collect::<Vec<_>>().join("\n")
