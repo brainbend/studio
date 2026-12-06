@@ -101,6 +101,8 @@ pub struct Mcp {
     /// A fingerprint of the design (theme, palette, master, layouts) as an AI tool last left it. A design that still matches
     /// is the tool's own work; one that does not was changed by the author since, and is not to be touched without asking.
     pub design_seen: Option<u64>,
+    /// How many pictures of a web lesson have been taken (numbers the temporary folders).
+    pub looks: u32,
     /// Where pictures are searched for; tests point it at a server of their own.
     pub image_search_url: Option<String>,
     /// A fingerprint of the title and player settings as an AI tool last left them (see `design_seen`).
@@ -205,10 +207,52 @@ impl App {
         while let Some(call) = self.mcp.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             // A call the AI tool was already told had failed (this window was not being drawn) is not run.
             if !call.claim() { continue; }
+            // Looking at the work answers later (when the picture has been taken), so it does not go through the usual dispatch.
+            if matches!(call.name.as_str(), "look_at_slide" | "look_at_section") { self.mcp_look(call); continue; }
             let result = self.mcp_dispatch(&call.name, &call.arguments);
             self.mcp.note(&call.name, &result);
             let _ = call.reply.send(result);
         }
+    }
+
+    /// Start taking the picture an AI tool asked for. It answers the call when the picture is ready, or with why there is none.
+    pub(super) fn mcp_look(&mut self, call: mcp::ToolCall) {
+        let fail = |this: &mut App, call: mcp::ToolCall, why: String| { let r = Err(why); this.mcp.note(&call.name, &r); let _ = call.reply.send(r); };
+        let Some(p) = self.project.as_ref() else { return fail(self, call, "No project is open.".into()) };
+        if self.word_capture.is_some() || self.video_run.is_some() { return fail(self, call, "Studio is busy making a handout or a video. Try again in a moment.".into()); }
+        if call.name == "look_at_slide" {
+            if p.is_web() { return fail(self, call, "This is a Web Lesson: use look_at_section.".into()); }
+            let count = p.slides.len();
+            let i = match mcp_tools::slide_arg(&call.arguments, "slide", count) { Ok(i) => i, Err(e) => return fail(self, call, e) };
+            let s = &p.slides[i];
+            let text = format!("Slide {} of {count}, \"{}\" ({} x {} px). This is how a learner first sees it, before any animation or trigger runs.", i + 1, s.name, s.width, s.height);
+            self.begin_look(i, call, text);
+            return;
+        }
+        let Some(l) = p.lesson.as_ref().filter(|_| p.is_web()) else { return fail(self, call, "This is a slide project: use look_at_slide.".into()) };
+        let count = l.sections.len();
+        let section = match call.arguments.get("section") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(_) => match mcp_lesson::section_arg(&call.arguments, "section", count) { Ok(i) => Some(i), Err(e) => return fail(self, call, e) },
+        };
+        let (width, height) = (call.arguments.get("width").and_then(|v| v.as_u64()).unwrap_or(1280).clamp(500, 1920) as u32, call.arguments.get("height").and_then(|v| v.as_u64()).unwrap_or(2600).clamp(600, 8000) as u32);
+        let dir = std::env::temp_dir().join(format!("brainbend-look-site-{}-{}", std::process::id(), self.mcp.looks));
+        self.mcp.looks += 1;
+        let _ = std::fs::remove_dir_all(&dir);
+        if let Err(e) = brainbend_publish_html::export(p, &dir) { return fail(self, call, format!("The lesson could not be prepared for a picture: {e}")); }
+        let title = section.map(|i| format!("section {} of {count}, \"{}\"", i + 1, l.sections[i].title)).unwrap_or_else(|| "the title page".into());
+        let url = format!("file://{}/index.html{}", dir.display(), section.map(|i| format!("#/m/{i}")).unwrap_or_default());
+        let text = format!("The {title} of the lesson in a {width} px wide window, from the top down to {height} px (or where the page ends). Learners see it like this in a browser.");
+        self.mcp.note("look_at_section", &Ok(String::new()));
+        std::thread::spawn(move || {
+            let result = crate::look::shot(&url, width, height);
+            let _ = std::fs::remove_dir_all(&dir);
+            let answer = match result {
+                Ok(png) => { if let Ok(mut images) = call.images.lock() { images.push(mcp::Image { mime: "image/png".into(), bytes: png }); } Ok(text) }
+                Err(e) => Err(e),
+            };
+            let _ = call.reply.send(answer);
+        });
     }
 
     /// Runs a tool if the author allows what it does.

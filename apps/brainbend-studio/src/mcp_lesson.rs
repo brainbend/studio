@@ -20,7 +20,7 @@ Give every picture alt text. \
 Add pictures with add_picture: a real photograph from find_images (pass its url, and its credit when one is required), a picture you made and saved as a file (pass its path; a diagram or chart is easiest to write as an SVG file), \
 or `placeholder` (some words saying what belongs there) when there is no good picture yet, which makes a labelled stand-in the author can replace. \
 add_video and add_audio take a web address or a file you saved, or no source at all to leave a captioned empty block for the author to fill. Prefer a picture to a block of plain text where a picture would teach better. \
-set_banner_picture sets the picture on the title page. Do not use pictures, video or audio you have no right to use.";
+set_banner_picture sets the picture on the title page. Do not use pictures, video or audio you have no right to use.\n\nLook at your own work. After you build or change a section, call look_at_section and judge the picture the way a learner would: crowded or empty areas, uneven spacing, hard-to-read contrast, a picture that does not suit the words, buttons and corners that do not match the lesson. Check the phone layout once with width 500 before you finish. Fix what is wrong and look again; two rounds per section is usually enough, so stop when it looks right.";
 
 /// A block's JSON as the AI reads it: formatted text (the words and their runs) is shown as the Markdown the AI writes it in.
 fn markdown_for_ai(v: &mut Value) { markdown_in(v, false) }
@@ -55,7 +55,7 @@ fn describe_section(i: usize, s: &Section, l: &WebLesson) -> Value {
 }
 
 /// A section number (from 1) as a position.
-fn section_arg(a: &Value, key: &str, count: usize) -> Result<usize, String> {
+pub(super) fn section_arg(a: &Value, key: &str, count: usize) -> Result<usize, String> {
     let n = a.get(key).and_then(Value::as_u64).ok_or_else(|| format!("`{key}` must be a section number, counting from 1."))? as usize;
     if n == 0 || n > count { return Err(format!("There is no section {n}; the lesson has {count} section{}.", if count == 1 { "" } else { "s" })); }
     Ok(n - 1)

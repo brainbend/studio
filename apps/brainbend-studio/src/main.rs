@@ -53,6 +53,7 @@ mod svg;
 mod svg_shapes;
 mod cdp;
 mod preview;
+mod look;
 mod mcp;
 mod assistant;
 mod terminal;
@@ -14215,6 +14216,78 @@ mod tests {
         h.get_by_label("Corners").click();
         h.run_steps(4);
         h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("lesson-corner-settings.png")).unwrap();
+    }
+
+    #[test]
+    fn gui_an_ai_tool_can_ask_for_a_picture_of_a_slide_and_gets_it_when_the_window_is_captured() {
+        let mut a = app();
+        {
+            let p = a.project.as_mut().unwrap();
+            let mut title = Object::new("t", "Title", Kind::Text, 200.0, 200.0, 1200.0, 300.0);
+            title.text = "Stay safe".into();
+            p.slides[0].layers[0].objects.push(title);
+            p.slides.push(Slide::new("s2", "Second", 1920.0, 1080.0));
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let call = brainbend_mcp::ToolCall::new("look_at_slide".into(), serde_json::json!({ "slide": 1 }), tx);
+        let images = call.images.clone();
+        let mut h = harness(a);
+        h.state_mut().file_view = false;
+        h.state_mut().mcp_look(call);
+        assert!(h.state().word_capture.is_some(), "the slide is being drawn for the picture");
+        assert!(rx.try_recv().is_err(), "the answer waits for the picture");
+        for _ in 0..40 {
+            h.step();
+            if h.state().word_capture.is_none() { break; }
+            if h.state().word_capture.as_ref().is_some_and(|c| c.waiting()) {
+                let image = word_export::plain_image([1500, 950], egui::Color32::from_rgb(200, 220, 240));
+                h.input_mut().events.push(egui::Event::Screenshot { viewport_id: egui::ViewportId::ROOT, user_data: egui::UserData::default(), image });
+            }
+        }
+        let text = rx.try_recv().expect("the call is answered").expect("with a picture, not an error");
+        assert!(text.starts_with("Slide 1 of 2"), "{text}");
+        let images = images.lock().unwrap();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].mime, "image/png");
+        assert!(image::load_from_memory(&images[0].bytes).is_ok(), "the picture is a real PNG");
+        assert!(h.state().word_capture.is_none(), "the window is given back");
+    }
+
+    /// Takes a real picture of a web lesson in headless Chrome, Edge or Brave (no window opens); saved to BRAINBEND_SHOT_DIR if set.
+    #[test]
+    #[ignore = "runs headless Chrome"]
+    fn an_ai_tool_can_ask_for_a_picture_of_a_web_lesson_section() {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let call = brainbend_mcp::ToolCall::new("look_at_section".into(), serde_json::json!({ "section": 1, "width": 1000 }), tx);
+        let images = call.images.clone();
+        a.mcp_look(call);
+        let text = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("answered").expect("with a picture");
+        assert!(text.contains("section 1 of 1"), "{text}");
+        let images = images.lock().unwrap();
+        let img = image::load_from_memory(&images[0].bytes).expect("a PNG");
+        assert_eq!(img.width(), 1000);
+        assert!(img.height() >= 600);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { std::fs::write(std::path::PathBuf::from(dir).join("look-at-section.png"), &images[0].bytes).unwrap(); }
+    }
+
+    #[test]
+    fn gui_asking_for_a_picture_of_the_wrong_kind_of_project_or_a_missing_slide_is_answered_with_why() {
+        let ask = |a: &mut App, name: &str, args: serde_json::Value| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            a.mcp_look(brainbend_mcp::ToolCall::new(name.into(), args, tx));
+            rx.try_recv().expect("answered at once").expect_err("an error")
+        };
+        let mut slides = app();
+        assert!(ask(&mut slides, "look_at_slide", serde_json::json!({ "slide": 9 })).contains("There is no slide 9"));
+        assert!(ask(&mut slides, "look_at_section", serde_json::json!({})).contains("look_at_slide"));
+        assert!(slides.word_capture.is_none(), "nothing was started");
+        let mut lesson = App::default();
+        lesson.new_lesson_project(ProjectKind::WebLesson);
+        assert!(ask(&mut lesson, "look_at_slide", serde_json::json!({ "slide": 1 })).contains("look_at_section"));
+        assert!(ask(&mut lesson, "look_at_section", serde_json::json!({ "section": 7 })).to_lowercase().contains("section"));
+        assert!(ask(&mut App::default(), "look_at_slide", serde_json::json!({ "slide": 1 })).contains("No project"));
     }
 
     #[test]

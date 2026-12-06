@@ -34,9 +34,37 @@ pub fn error(id: Value, code: i64, message: &str) -> Value {
 
 /// The answer to a tool call: its text, or an error the AI tool is meant to read and react to (a tool that fails is a
 /// result with `isError`, not a protocol error).
-pub fn tool_result(id: Value, result: Result<String, String>) -> Value {
+pub fn tool_result(id: Value, result: Result<String, String>) -> Value { tool_result_with_images(id, result, &[]) }
+
+/// A picture a tool answer carries (a screenshot the AI tool is to look at).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+/// The answer to a tool call with pictures after its text. An error carries no pictures.
+pub fn tool_result_with_images(id: Value, result: Result<String, String>, images: &[Image]) -> Value {
     let (text, is_error) = match result { Ok(t) => (t, false), Err(e) => (e, true) };
-    json!({ "jsonrpc": "2.0", "id": id, "result": { "content": [{ "type": "text", "text": text }], "isError": is_error } })
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    if !is_error {
+        content.extend(images.iter().map(|i| json!({ "type": "image", "data": base64(&i.bytes), "mimeType": i.mime })));
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "result": { "content": content, "isError": is_error } })
+}
+
+/// Standard base64 with padding (what MCP image content carries).
+fn base64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(A[(n >> 18) as usize & 63] as char);
+        out.push(A[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { A[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { A[n as usize & 63] as char } else { '=' });
+    }
+    out
 }
 
 fn ok(id: Value, result: Value) -> Value { json!({ "jsonrpc": "2.0", "id": id, "result": result }) }
@@ -168,5 +196,19 @@ mod tests {
         assert_eq!(v["result"]["content"][0], json!({ "type": "text", "text": "There is no slide 9." }));
         let ok = tool_result(json!(1), Ok("done".into()));
         assert_eq!(ok["result"]["isError"], false);
+    }
+
+    #[test]
+    fn a_tool_answer_can_carry_pictures_after_its_text() {
+        let img = Image { mime: "image/png".into(), bytes: vec![0, 1, 2, 250, 251] };
+        let v = tool_result_with_images(json!(1), Ok("Slide 2.".into()), std::slice::from_ref(&img));
+        assert_eq!(v["result"]["content"][0], json!({ "type": "text", "text": "Slide 2." }));
+        assert_eq!(v["result"]["content"][1], json!({ "type": "image", "data": "AAEC+vs=", "mimeType": "image/png" }));
+        let e = tool_result_with_images(json!(1), Err("no".into()), &[img]);
+        assert_eq!(e["result"]["content"].as_array().unwrap().len(), 1, "an error carries no pictures");
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
     }
 }

@@ -151,6 +151,10 @@ fn table() -> Vec<(Access, ToolDef)> {
                 "alt": { "type": "string", "description": "What the group does, for screen readers, when the words on its parts do not say it. Leave out if they do." },
                 "name": { "type": "string", "description": "A name for the group." },
             }), &["slide", "objects"]), false),
+        tool(Access::Read, "look_at_slide", "For a slide project: returns a picture of a slide as a learner first sees it (before any animation or trigger runs), so you can check your own work: text running off or over other things, crowded or unbalanced layouts, low contrast, an image that does not suit the words, a slide that looks empty. Look after you build or change a slide, fix what is wrong, and look again; stop once it looks right (two rounds is usually enough). The author sees Studio's window cover briefly while the picture is taken.",
+            schema(json!({ "slide": slide_prop() }), &["slide"]), true),
+        tool(Access::Read, "look_at_section", "For a Web Lesson: returns a picture of a section as a learner sees it in a browser (the title page when no section is given), so you can check your own work: spacing, crowded or empty areas, contrast, pictures that do not suit the words, corners and buttons. Look after you build or change a section, fix what is wrong, and look again; stop once it looks right (two rounds is usually enough). `width` is the window width in pixels (1280 by default; 500 shows the phone layout) and `height` how much of the page to show from the top (2600 by default, up to 8000). It needs Chrome, Edge or Brave installed.",
+            schema(json!({ "section": { "type": "integer", "minimum": 1, "description": "The section's number, counting from 1. Leave out for the title page." }, "width": { "type": "integer", "minimum": 500, "maximum": 1920 }, "height": { "type": "integer", "minimum": 600, "maximum": 8000 } }), &[]), true),
         tool(Access::Read, "check_accessibility", "Runs the editor's accessibility checker on the project (or one slide) and returns every error and warning: missing alt text or labels, low contrast, text laid over a clickable object, heading order, captions and more. Call it before you tell the author you are finished, and fix everything it lists.",
             schema(json!({ "slide": slide_prop() }), &[]), true),
         tool(Access::Edit, "delete_slide", "Deletes a slide. The last slide cannot be deleted.", schema(json!({ "slide": slide_prop() }), &["slide"]), false),
@@ -259,7 +263,7 @@ If you turn the buttons off you must give learners another way to move: build yo
 Turn on fullscreen for a presentation and play_pause and seekbar when slides have timelines, video or audio. Settings the author already chose are not changed until you ask them in chat and they agree; then repeat the call with approved set to true. Undo reverses it.\n\n\
 Use real pictures, not empty boxes or placeholder text, where a slide would be better with one. For a photograph, call find_images (royalty-free, no credit needed by default) and add_image with a result's url; if a result needs a credit, pass it as credit. For a diagram, chart or illustration, draw it yourself, ideally as an SVG file, and add_image with the file's path (PNG, JPEG or SVG); if you can generate an image, save it and add it the same way. Never use a picture you do not have the right to use. Choose a picture by what it shows, not only its title: prefer a result whose title or tags name the topic itself, skip ones that are only loosely related, and say in the alt text what the picture really shows. Put navigation buttons such as Home and Back in the same place on every slide (best in the layout, so one change moves them all), and keep them clear of the slide's content.\n\n\
 Make everything you build accessible yourself, so the author does not have to find and fix it. Make every button with add_button, which is one object (the words inside the shape, one click trigger). For a card or any control made of several parts (a shape with an icon, a picture and words), build the parts and tie them together with group_objects and one click action, rather than laying separate pieces over each other; never lay a text box over a clickable shape without grouping them. Give every picture, and every icon or shape with no words that stands alone, alt text saying what it shows or does, and mark pure decoration decorative; give no alt text to a button or text that has words on it, since screen readers read the words and alt text would replace them. Keep titles in the layout's heading placeholders, use colors that read well against each other, and give video and audio captions or a description. Before you tell the author you are finished, call check_accessibility and fix every error and warning it lists. \
-In text and on buttons use plain words, not symbols or emoji (such as a house or arrow character): the lesson's fonts cannot draw many of them and they show as an empty square. For an icon (home, back, next, check, warning, phone) call find_icons and add_icon, which place a vector icon in the lesson's colors; give an icon that stands alone alt text saying what it does.";
+In text and on buttons use plain words, not symbols or emoji (such as a house or arrow character): the lesson's fonts cannot draw many of them and they show as an empty square. For an icon (home, back, next, check, warning, phone) call find_icons and add_icon, which place a vector icon in the lesson's colors; give an icon that stands alone alt text saying what it does.\n\nLook at your own work. After you build or change a slide, call look_at_slide and judge the picture the way a learner would: text running off the slide or over other things, crowded or lopsided layouts, hard-to-read contrast, a picture that does not suit the words, a slide that looks empty. Fix what is wrong and look again; two rounds per slide is usually enough, so stop when it looks right. Do not look at every slide after every small edit: look at each new slide once it is built, and again after a larger change.";
 
 /// Everything worth telling the AI about an object it just made or changed.
 pub(super) fn object_warning(o: &Object) -> Option<String> {
@@ -424,6 +428,7 @@ impl App {
             "add_icon" => self.mcp_add_icon(a, count),
             "add_button" => self.mcp_add_button(a, count),
             "check_accessibility" => self.mcp_check_accessibility(a),
+            "look_at_slide" | "look_at_section" => Err("Looking at the work needs an AI tool connected to Studio (Help > Set up AI > Use a subscription); the built-in chat cannot see pictures yet.".into()),
             "group_objects" => self.mcp_group_objects(a, count),
             "add_slide" => {
                 let after = match a.get("after") { None | Some(Value::Null) => count, Some(_) => slide_arg(a, "after", count)? + 1 };
@@ -728,7 +733,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_schema_a_description_and_an_access_level() {
         let t = tools();
-        assert_eq!(t.len(), 49);
+        assert_eq!(t.len(), 51);
         let mut names: Vec<_> = t.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();
@@ -1640,6 +1645,7 @@ mod tests {
         run(&mut b, "undo", json!({})).unwrap();
         assert_eq!((b.project.as_ref().unwrap().slides[0].layers[0].objects.len(), b.project.as_ref().unwrap().slides[0].triggers.len()), (0, 0));
         assert!(INSTRUCTIONS.contains("check_accessibility") && INSTRUCTIONS.contains("add_button"));
+        assert!(INSTRUCTIONS.contains("look_at_slide") && crate::mcp_lesson::LESSON_INSTRUCTIONS.contains("look_at_section"), "the AI is told to look at its work");
     }
 
     #[test]

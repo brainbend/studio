@@ -6,5 +6,5 @@
 pub mod protocol;
 pub mod server;
 
-pub use protocol::{Action, ToolDef};
+pub use protocol::{Action, Image, ToolDef};
 pub use server::{new_token, refuse, start, Config, Handle, ToolCall, PICKUP_MS};

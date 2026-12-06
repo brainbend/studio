@@ -10,7 +10,7 @@
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -37,11 +37,13 @@ pub struct ToolCall {
     pub arguments: Value,
     /// Where the app sends the text of the answer, or the text of the error.
     pub reply: Sender<Result<String, String>>,
+    /// Pictures to send with a successful answer; the app fills this before it sends the reply.
+    pub images: Arc<Mutex<Vec<protocol::Image>>>,
     state: Arc<AtomicU8>,
 }
 
 impl ToolCall {
-    pub fn new(name: String, arguments: Value, reply: Sender<Result<String, String>>) -> Self { Self { name, arguments, reply, state: Arc::new(AtomicU8::new(QUEUED)) } }
+    pub fn new(name: String, arguments: Value, reply: Sender<Result<String, String>>) -> Self { Self { name, arguments, reply, images: Arc::new(Mutex::new(Vec::new())), state: Arc::new(AtomicU8::new(QUEUED)) } }
 
     /// The app calls this before running the call. `false` means the AI tool has already been told it failed (the app was
     /// not drawing, so it did not pick the call up in time), and the call must not be run: it would change the lesson
@@ -154,15 +156,17 @@ fn serve(mut req: tiny_http::Request, cfg: &Config, port: u16, tools: &[ToolDef]
             let (tx, rx) = channel();
             let call = ToolCall::new(name, arguments, tx);
             let state = call.state.clone();
+            let images = call.images.clone();
+            let result_of = |id: Value, result| protocol::tool_result_with_images(id, result, &images.lock().map(|g| g.clone()).unwrap_or_default());
             if calls.send(call).is_err() { return respond(req, 200, Some(protocol::error(id, -32000, "BrainBend Studio is closing").to_string())); }
             wake();
             // The app picks a call up within a moment if its window is being drawn. If it has not, it is not going to, so
             // the call is withdrawn for good now rather than left to run when the window next appears.
             let answer = match rx.recv_timeout(Duration::from_millis(cfg.pickup_ms)) {
-                Ok(result) => protocol::tool_result(id, result),
+                Ok(result) => result_of(id, result),
                 Err(_) if state.compare_exchange(QUEUED, ABANDONED, Ordering::AcqRel, Ordering::Acquire).is_ok() => protocol::error(id, -32000, NOT_SHOWN),
                 Err(_) => match rx.recv_timeout(CALL_TIMEOUT) {
-                    Ok(result) => protocol::tool_result(id, result),
+                    Ok(result) => result_of(id, result),
                     Err(_) => protocol::error(id, -32000, "BrainBend Studio did not answer in time; it may be waiting for you to close a window"),
                 },
             };
