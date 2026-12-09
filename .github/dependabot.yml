@@ -1,0 +1,13 @@
+# The workflows pin every action to a commit. Dependabot opens a pull request when an action has a new release, with
+# the new commit and version, so the pins do not go stale. Look at what changed before merging.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    # Work happens on dev; main only takes releases.
+    target-branch: dev
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
