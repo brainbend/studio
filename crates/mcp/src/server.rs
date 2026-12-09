@@ -97,8 +97,8 @@ fn same_secret(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-/// Whether `host` (a `Host` header, with its port) is this computer on `port`.
-fn local_host(host: &str, port: u16) -> bool {
+/// Whether `host` (a `Host` header, with its port) is this computer on `port`. Also used by the Preview server.
+pub fn local_host(host: &str, port: u16) -> bool {
     let host = host.trim().to_ascii_lowercase();
     host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
 }

@@ -533,14 +533,15 @@ impl Server {
     pub fn start(dir: &Path, emu: Option<Arc<crate::cdp::Shared>>) -> std::io::Result<Server> {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").map_err(|e| std::io::Error::other(e.to_string()))?);
         let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
-        let token = format!("{:016x}{:016x}", now_ms().wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ std::process::id() as u64, (&server as *const _ as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9) ^ now_ms());
+        // A secret part of every address, from the system's secure random source, so only the window Studio opens finds the lesson.
+        let token = brainbend_mcp::new_token().map_err(std::io::Error::other)?;
         let (version, seen, loads) = (Arc::new(AtomicU64::new(1)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
         let dir = Arc::new(Mutex::new(dir.to_path_buf()));
         let (srv, d, t, v, s, l, e) = (server.clone(), dir.clone(), token.clone(), version.clone(), seen.clone(), loads.clone(), emu.clone());
         std::thread::spawn(move || {
             for rq in srv.incoming_requests() {
                 let (d, t, v, s, l, e) = (d.clone(), t.clone(), v.clone(), s.clone(), l.clone(), e.clone());
-                std::thread::spawn(move || { let now = d.lock().unwrap_or_else(|x| x.into_inner()).clone(); handle(rq, &now, &t, &v, &s, &l, &e) });
+                std::thread::spawn(move || { let now = d.lock().unwrap_or_else(|x| x.into_inner()).clone(); handle(rq, port, &now, &t, &v, &s, &l, &e) });
             }
         });
         Ok(Server { server, dir, token, port, version, seen, loads, launch: Mutex::new((String::new(), true, String::new(), false)), emu })
@@ -577,7 +578,11 @@ impl Server {
     pub fn page_loads(&self) -> u64 { self.loads.load(Ordering::SeqCst) }
 }
 
-fn handle(rq: tiny_http::Request, dir: &Path, token: &str, version: &AtomicU64, seen: &AtomicU64, loads: &AtomicU64, emu: &Option<Arc<crate::cdp::Shared>>) {
+#[allow(clippy::too_many_arguments)]
+fn handle(rq: tiny_http::Request, port: u16, dir: &Path, token: &str, version: &AtomicU64, seen: &AtomicU64, loads: &AtomicU64, emu: &Option<Arc<crate::cdp::Shared>>) {
+    // Only requests addressed to this computer: a web page that points a name of its own at 127.0.0.1 sends that name.
+    let host = rq.headers().iter().find(|h| h.field.equiv("Host")).map(|h| h.value.as_str().to_string());
+    if !host.is_some_and(|h| brainbend_mcp::local_host(&h, port)) { return respond(rq, 403, vec![], b"Forbidden".to_vec()); }
     let url = rq.url().to_string();
     let prefix = format!("/{token}/");
     let Some(rest) = url.strip_prefix(&prefix) else { return respond(rq, 404, vec![], b"Not found".to_vec()) };
@@ -792,6 +797,20 @@ mod tests {
         // Wrong secret, outside the folder and missing all say not found.
         let wrong = ureq::get(&format!("http://127.0.0.1:{}/not-the-token/index.html", s.port)).config().http_status_as_error(false).build().call().unwrap();
         assert_eq!(wrong.status().as_u16(), 404);
+        assert!(s.token.len() == 64 && s.token.chars().all(|c| c.is_ascii_hexdigit()), "the secret is 32 random bytes");
+        assert_ne!(Server::start(&dir, None).unwrap().token, s.token, "each server has its own secret");
+        // A request addressed to another name (a page pointing its own name at this computer) is refused, even with the secret.
+        let raw = |host: &str| {
+            use std::io::{Read, Write};
+            let mut c = std::net::TcpStream::connect(("127.0.0.1", s.port)).unwrap();
+            write!(c, "GET /{}/index.html HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n", s.token).unwrap();
+            let mut out = String::new();
+            c.read_to_string(&mut out).unwrap();
+            out.split(' ').nth(1).unwrap_or("").to_string()
+        };
+        assert_eq!(raw("evil.example"), "403");
+        assert_eq!(raw(&format!("evil.example:{}", s.port)), "403");
+        assert_eq!(raw(&format!("localhost:{}", s.port)), "200");
         assert_eq!(get("..%2f..%2fetc/passwd").unwrap().status().as_u16(), 404);
         assert_eq!(get("nope.js").unwrap().status().as_u16(), 404);
         // The version moves when the lesson changes, and asking for it is what says a window is open.
