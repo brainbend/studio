@@ -23,6 +23,26 @@ jobs:
       - name: Clippy
         if: runner.os == 'Linux'
         run: cargo clippy --workspace --all-targets
+  # The license lists that ship in every download must match the dependencies and fonts. If this fails, run
+  # scripts/third-party-licenses.sh (and scripts/font-licenses.py for fonts) and commit the result. A dependency
+  # under a license not yet accepted in about.toml also fails here until it is looked at.
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-about@0.9.3 }
+      - run: bash scripts/third-party-licenses.sh
+      - run: python3 scripts/font-licenses.py
+      - name: The license lists are up to date
+        run: git diff --exit-code --stat THIRD-PARTY-LICENSES.md FONT-LICENSES.md
+  # Known security problems, unmaintained or withdrawn crates, licenses and where crates come from (deny.toml).
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: EmbarkStudios/cargo-deny-action@v2
   player:
     runs-on: ubuntu-latest
     steps:

@@ -7,6 +7,8 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/brainbend/studio"
 authors = ["BrainBend"]
+# None of these crates go to crates.io; they are built together into the app.
+publish = false
 
 [profile.release]
 lto = "thin"
