@@ -349,6 +349,9 @@ struct App {
     slide_clip: Vec<Slide>,
     /// Notes from the last import, shown once in a dialog.
     import_report: Vec<String>,
+    /// Where the file just opened has triggers that run JavaScript (e.g. "slide 1.2 \"Intro\" (2 triggers)"), shown once when a
+    /// file from elsewhere is opened, so its code is looked at before a preview or publish runs it.
+    script_notice: Vec<String>,
     /// What the last PowerPoint export could not carry over.
     export_report: Vec<String>,
     /// Which export the report is about (it names the window): "PowerPoint" or "Video".
@@ -596,7 +599,7 @@ impl Default for App {
             guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_emulate: prefs::get_bool("preview_emulate").unwrap_or(true), ui_theme: font_store::theme_choice(), ui_font: font_store::ui_font_choice(), tools_hidden: prefs::get_str("tools_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![], web_windows: vec![], web_window_next: 0, focus_web: None, web_ctx: None, web_windows_saved: String::new(),
             #[cfg(target_os = "macos")]
             native_menu: None,
-            stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
+            stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], script_notice: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
             last_autosave: std::time::Instant::now(), recovery_offer: false, pending_delete: None, master_stash: None, layout_rename: None, layout_tab: false,
         }
     }
@@ -2758,6 +2761,8 @@ impl App {
         self.leave_master_view();
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Untitled").to_string();
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        // A project opened here before was seen then; an import, or a project first opened now, may come from someone else.
+        let new_here = ext == "story" || ext == "pptx" || !self.recent.iter().any(|r| r.path == *path);
         let result = std::fs::File::open(path).map_err(|e| e.to_string()).and_then(|mut f| match ext.as_str() {
             "story" => brainbend_import_legacy::import(f, &name),
             "pptx" => brainbend_import_pptx::import(f, &name),
@@ -2791,7 +2796,14 @@ impl App {
                 self.web_windows_saved.clear();
                 self.focus_window = None;
                 self.layout_tab = false;
+                let scripts = brainbend_doc::variables::javascript_slides(&p);
                 self.project = Some(p);
+                self.script_notice = if new_here {
+                    scripts.iter().map(|&(i, n)| {
+                        let name = self.project.as_ref().and_then(|p| p.slide_get(i)).map(|s| s.name.clone()).unwrap_or_default();
+                        format!("Slide {} \"{name}\" ({n} trigger{})", self.slide_number(i), if n == 1 { "" } else { "s" })
+                    }).collect()
+                } else { vec![] };
                 self.file_view = false;
                 self.file_page = backstage::FilePage::Info;
                 // Imported files are saved as a new .brainbend; never overwrite the source.
@@ -8549,6 +8561,24 @@ impl App {
                 if ui.button("OK").clicked() { close = true; }
             });
             if close { self.import_report.clear(); }
+        }
+
+        // After the import report, which sits in the same place.
+        if self.import_report.is_empty() && !self.script_notice.is_empty() {
+            let mut close = false;
+            egui::Window::new("JavaScript in this file").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).default_width(460.0).show(ctx, |ui| {
+                ui.label("This file has triggers that run JavaScript. The code runs when you preview the lesson and when learners take the published lesson, including in an LMS.");
+                ui.add_space(4.0);
+                ui.label("If you did not write it, or do not know where the file came from, look at these triggers before you preview or publish:");
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+                    for n in &self.script_notice { ui.label(format!("• {n}")); }
+                });
+                ui.add_space(6.0);
+                ui.weak("Open the slide and look in the Triggers panel to see the code. Delete a trigger to remove its code.");
+                if ui.button("OK").clicked() { close = true; }
+            });
+            if close { self.script_notice.clear(); }
         }
 
         if !self.export_report.is_empty() {
@@ -17855,6 +17885,44 @@ mod tests {
         let path = dir.join(format!("{name}.brainbend"));
         std::fs::write(&path, cur.into_inner()).unwrap();
         path
+    }
+
+    #[test]
+    fn a_file_with_javascript_says_where_it_is_the_first_time_it_is_opened_here() {
+        use egui_kittest::kittest::Queryable;
+        let dir = std::env::temp_dir().join(format!("bb-script-notice-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let write = |name: &str, js: bool| {
+            let mut p = app().project.unwrap();
+            if js {
+                for (id, code) in [("a", "alert(1)"), ("b", "console.log(2)")] {
+                    p.slides[0].triggers.push(Trigger { id: id.into(), owner: Owner::Slide, event: Event::SlideStart, action: Action::RunJavaScript(code.into()), conditions: vec![] });
+                }
+            }
+            let mut cur = std::io::Cursor::new(Vec::new());
+            p.write_package(&mut cur).unwrap();
+            let path = dir.join(format!("{name}.brainbend"));
+            std::fs::write(&path, cur.into_inner()).unwrap();
+            (path, p.slides[0].name.clone())
+        };
+        let (scripted, slide) = write("Scripted", true);
+        let (plain, _) = write("Plain", false);
+        let mut a = app();
+        a.recent.clear();
+        a.open(&scripted);
+        assert_eq!(a.script_notice, vec![format!("Slide 1.1 \"{slide}\" (2 triggers)")], "the slide and how many scripts it has");
+        let mut h = harness(a);
+        h.run_steps(4);
+        h.get_by_label("JavaScript in this file");
+        h.get_by_label("OK").click();
+        h.run_steps(4);
+        let a = h.state_mut();
+        assert!(a.script_notice.is_empty(), "OK closes it");
+        a.open(&scripted);
+        assert!(a.script_notice.is_empty(), "a project already opened here is not reported again");
+        a.open(&plain);
+        assert!(a.script_notice.is_empty(), "a file without JavaScript says nothing");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

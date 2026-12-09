@@ -98,6 +98,14 @@ pub fn has_javascript(p: &Project) -> bool {
     p.slides.iter().flat_map(|s| s.triggers.iter()).any(|t| matches!(t.action, Action::RunJavaScript(_)))
 }
 
+/// The slides with triggers that run JavaScript, as (slide index, how many such triggers), in slide order.
+pub fn javascript_slides(p: &Project) -> Vec<(usize, usize)> {
+    p.slides.iter().enumerate()
+        .map(|(i, s)| (i, s.triggers.iter().filter(|t| matches!(t.action, Action::RunJavaScript(_))).count()))
+        .filter(|&(_, n)| n > 0)
+        .collect()
+}
+
 /// Is `name` a name a variable may have, whatever else exists? Returns it trimmed, or what is wrong with it.
 /// A name is a letter or underscore followed by letters, digits, underscores and dots: exactly what the player can
 /// show as `%Name%` in text, so a name that passes can always be used there.
