@@ -166,7 +166,7 @@ impl App {
     }
 
     /// Keep the selection pointing at something that exists.
-    fn clamp_lesson_selection(&mut self) {
+    pub(super) fn clamp_lesson_selection(&mut self) {
         let (n, blocks) = { let l = self.lesson_ref(); (l.sections.len(), l.sections.get(self.sec.min(l.sections.len().saturating_sub(1))).map(|s| s.blocks.len()).unwrap_or(0)) };
         self.sec = self.sec.min(n.saturating_sub(1));
         if self.blk.is_some_and(|b| b >= blocks) { self.blk = None; }
@@ -551,7 +551,8 @@ impl App {
         }
 
         // The Outline and Properties are tabs of the same dock as in a media lesson: pinned to any side, or windows of their own.
-        self.dock_panels(root, ctx, 0);
+        // They act on the window that was clicked last: the main window's section, or a web window's.
+        self.with_focused_web(|a| a.dock_panels(root, ctx, 0));
         // The insert bar sits at the top of what is left, between the panels, as it does for a slide.
         if !self.toc_showing() && !self.cover_showing() { self.lesson_toolbar(root, ctx); }
         // The preview is the working area: the drop strips for the left and top edges run along it, as they do along a slide.
@@ -581,7 +582,7 @@ impl App {
 
     /// The Overview: the whole lesson at a glance, as the Scene View is for a media lesson. The cover is its first card and each section a card of its
     /// blocks. A click chooses a card or a block and a double-click opens it in a tab; the words are written in the tabs, not here.
-    fn lesson_toc(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(super) fn lesson_toc(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let lesson = self.lesson_ref().clone();
         let (name, theme) = { let p = self.project.as_ref().unwrap(); (p.name.clone(), p.theme.clone()) };
         let accent = { let c = theme.color(4); egui::Color32::from_rgb(c.0, c.1, c.2) };
@@ -808,7 +809,7 @@ impl App {
     }
 
     /// The cover's tab: the title page as learners see it first, with its words written where they stand. Its layout and picture are in Properties.
-    fn lesson_cover_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(super) fn lesson_cover_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let lesson = self.lesson_ref().clone();
         let (name, theme) = { let p = self.project.as_ref().unwrap(); (p.name.clone(), p.theme.clone()) };
         let dark = { let d = theme.color(2); egui::Color32::from_rgb(d.0, d.1, d.2) };
@@ -919,7 +920,7 @@ impl App {
 
     /// The section as it will look when published: the lesson's own colors and layout, and every piece of text edited where it stands.
     /// Pictures, links and settings are chosen in Properties; the words are written here.
-    fn lesson_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    pub(super) fn lesson_preview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let lesson = self.lesson_ref().clone();
         let theme = self.project.as_ref().unwrap().theme.clone();
         let lk = Look::of(&theme, &lesson);

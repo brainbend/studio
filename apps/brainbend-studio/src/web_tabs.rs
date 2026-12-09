@@ -23,7 +23,7 @@ pub(crate) enum WebTab {
 }
 
 impl App {
-    fn web_section_ids(&self) -> Vec<String> {
+    pub(crate) fn web_section_ids(&self) -> Vec<String> {
         self.project.as_ref().and_then(|p| p.lesson.as_ref()).map(|l| l.sections.iter().map(|s| s.id.clone()).collect()).unwrap_or_default()
     }
 
@@ -41,6 +41,8 @@ impl App {
     /// the section tab that is showing shows. Runs at the start of every frame.
     pub(super) fn web_sync_tabs(&mut self) {
         if !self.is_web_lesson() { return; }
+        // Inside a web window the tab is the window's own.
+        if let Some(id) = self.web_ctx { return self.web_window_sync(id); }
         let ids = self.web_section_ids();
         if ids.is_empty() { return; }
         if self.web_tabs.is_empty() {
@@ -64,8 +66,14 @@ impl App {
         self.web_tabs = kept;
         let sec = self.sec.min(ids.len() - 1);
         // The section being shown follows the choice made elsewhere.
-        if let Some(WebTab::Section(id)) = self.web_tabs.get(self.web_active) {
-            if *id != ids[sec] { self.web_show_section(sec); }
+        if let Some(WebTab::Section(id)) = self.web_tabs.get(self.web_active).cloned() {
+            if id != ids[sec] {
+                // A section that is a window of its own is not shown here too: the choice goes to its window, and this tab keeps its section.
+                if let Some(at) = self.web_window_holding(&ids[sec]) {
+                    self.focus_web = Some(at);
+                    if let Some(mine) = ids.iter().position(|s| *s == id) { self.sec = mine; }
+                } else { self.web_show_section(sec); }
+            }
         }
     }
 
@@ -73,6 +81,9 @@ impl App {
     pub(super) fn web_show_section(&mut self, si: usize) {
         let ids = self.web_section_ids();
         let Some(id) = ids.get(si).cloned() else { return };
+        if let Some(w) = self.web_ctx { self.sec = si; self.web_window_set_tab(w, WebTab::Section(id)); return; }
+        // A section that is a window of its own is looked at there.
+        if let Some(at) = self.web_window_holding(&id) { self.focus_web = Some(at); return; }
         self.sec = si;
         self.web_place(WebTab::Section(id));
     }
@@ -81,6 +92,8 @@ impl App {
     pub(super) fn web_show_section_in_new_tab(&mut self, si: usize) {
         let ids = self.web_section_ids();
         let Some(id) = ids.get(si).cloned() else { return };
+        if let Some(w) = self.web_ctx { self.sec = si; self.blk = None; self.web_window_set_tab(w, WebTab::Section(id)); return; }
+        if let Some(at) = self.web_window_holding(&id) { self.focus_web = Some(at); return; }
         self.sec = si;
         self.blk = None;
         self.toc_pick = TocPick::Nothing;
@@ -96,6 +109,8 @@ impl App {
     pub(super) fn web_show_cover(&mut self) {
         self.blk = None;
         self.toc_pick = TocPick::Nothing;
+        if let Some(w) = self.web_ctx { self.web_window_set_tab(w, WebTab::Cover); return; }
+        if let Some(at) = self.web_windows.iter().find(|w| w.tab == WebTab::Cover).map(|w| w.id) { self.focus_web = Some(at); return; }
         self.web_place(WebTab::Cover);
     }
 
@@ -178,10 +193,14 @@ impl App {
         let mut close_all = false;
         let mut plus = false;
         let mut moved: Option<(usize, usize)> = None;
+        let mut pop_out: Option<usize> = None;
+        let mut tear: Option<usize> = None;
         let dark = root.visuals().dark_mode;
         let band = if dark { egui::Color32::from_gray(46) } else { egui::Color32::WHITE };
         let line = root.visuals().selection.bg_fill;
-        egui::Panel::top("doc-tabs").frame(egui::Frame::new().fill(band).inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 0 })).show_separator_line(false).show(root, |ui| {
+        // The tab showing in the main window is gray while a window of a section is the one the panels act on.
+        root.ctx().data_mut(|d| d.insert_temp(egui::Id::new("doc-tab-dim"), self.focus_web.is_some_and(|f| self.web_windows.iter().any(|w| w.id == f))));
+        let strip = egui::Panel::top("doc-tabs").frame(egui::Frame::new().fill(band).inner_margin(egui::Margin { left: 8, right: 8, top: 0, bottom: 0 })).show_separator_line(false).show(root, |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let row = ui.horizontal(|ui| {
                 let mut chips: Vec<egui::Response> = vec![];
@@ -197,6 +216,8 @@ impl App {
                     };
                     if closed || r.middle_clicked() { close = Some(k); } else if r.clicked() { go = Some(k); }
                     r.context_menu(|ui| {
+                        // The strip keeps at least one tab, so the last one cannot leave it.
+                        if ui.add_enabled(n > 1, egui::Button::new("Open in New Window")).clicked() { pop_out = Some(k); ui.close(); }
                         if ui.add_enabled(n > 1 || matches!(t, WebTab::Section(_) | WebTab::Cover), egui::Button::new("Close")).clicked() { close = Some(k); ui.close(); }
                         if ui.add_enabled(n > 1, egui::Button::new("Close Other Tabs")).clicked() { close_others = Some(k); ui.close(); }
                         if ui.add_enabled(n > 1, egui::Button::new("Close All Tabs")).clicked() { close_all = true; ui.close(); }
@@ -204,6 +225,7 @@ impl App {
                     chips.push(r);
                 }
                 moved = drag_reorder(ui, "web-strip", &chips);
+                tear = ui.ctx().data_mut(|d| d.remove_temp::<usize>(egui::Id::new(("strip-tear", 0u8))));
                 let (p, _) = tab_chip_sized(ui, None, "+", false, false, 34.0, 16.0);
                 p.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "New tab"));
                 if p.clicked() { plus = true; }
@@ -212,8 +234,15 @@ impl App {
             ui.painter().rect_filled(full, 0.0, line);
             open_under_active_tab(ui, full);
         });
+        root.ctx().data_mut(|d| { d.remove_temp::<bool>(egui::Id::new("doc-tab-dim")); d.insert_temp(egui::Id::new("doc-strip-rect"), strip.response.rect); });
         if let Some((a, b)) = moved { self.web_move_tab(a, b); }
-        if plus { self.web_new_toc_tab(); }
+        if let Some(k) = pop_out { self.pop_out_web_tab(k); }
+        else if let Some(k) = tear.filter(|_| n > 1) {
+            // Pulled well away from the strip: it comes out as a window under the pointer, carried until the button is let go.
+            root.ctx().data_mut(|d| d.remove_temp::<usize>(egui::Id::new(("tab-drag", "web-strip"))));
+            self.begin_web_window_tear(&root.ctx().clone(), k);
+        }
+        else if plus { self.web_new_toc_tab(); }
         else if close_all { self.web_tabs = vec![WebTab::Toc]; self.web_go(0); }
         else if let Some(k) = close_others { self.web_close_others(k); }
         else if let Some(k) = close { self.web_close_tab(k); }

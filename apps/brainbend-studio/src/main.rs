@@ -26,6 +26,7 @@ mod word_export;
 mod controls;
 mod doc_tabs;
 mod web_tabs;
+mod web_windows;
 mod palette;
 mod font_store;
 mod crop;
@@ -327,6 +328,13 @@ struct App {
     editor_windows_saved: String,
     /// Scene View tabs that were popped out into windows of their own: (window number, where it is, whether it has been placed).
     scene_windows: Vec<editor_windows::SceneWindow>,
+    /// Web lesson tabs (a section, the cover or the Overview) that are windows of their own, and which of them the panels act on (None: the main window).
+    web_windows: Vec<web_windows::WebWindow>,
+    web_window_next: u32,
+    focus_web: Option<u32>,
+    /// While a web window is drawn, its number: the section chosen and the tab shown are that window's, not the main window's.
+    web_ctx: Option<u32>,
+    web_windows_saved: String,
     /// The window's context, kept so a command (from a menu or a key) can reach what needs it.
     ctx_copy: Option<egui::Context>,
     /// The menu bar drawn inside the window (File, Edit, View, Window, Help).
@@ -585,7 +593,7 @@ impl Default for App {
             undo: vec![], redo: vec![], status: String::new(), painter: None, style_clip: None, dirty: false, edit_open: false, 
             id_counter: 0, new_var_name: String::new(), new_var_kind: 0,
             theme_colors_open: false, pending_recent: None, status_issues: (f64::NEG_INFINITY, 0), status_sig: (0, 0, 0), drag_origin: (0.0, 0.0), drag_accum: egui::Vec2::ZERO,
-            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_emulate: prefs::get_bool("preview_emulate").unwrap_or(true), ui_theme: font_store::theme_choice(), ui_font: font_store::ui_font_choice(), tools_hidden: prefs::get_str("tools_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![],
+            guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_emulate: prefs::get_bool("preview_emulate").unwrap_or(true), ui_theme: font_store::theme_choice(), ui_font: font_store::ui_font_choice(), tools_hidden: prefs::get_str("tools_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![], web_windows: vec![], web_window_next: 0, focus_web: None, web_ctx: None, web_windows_saved: String::new(),
             #[cfg(target_os = "macos")]
             native_menu: None,
             stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
@@ -1509,7 +1517,7 @@ impl App {
     /// (or leaves it a window). The main window keeps the pointer for the whole drag, so it is the one that watches.
     fn drive_tear(&mut self, ctx: &egui::Context) {
         let Some((target, grab)) = self.tear else { return };
-        let g = match target { editor_windows::TearTarget::Panel(g) => g, editor_windows::TearTarget::Window(id) => return self.drive_window_tear(ctx, id, grab) };
+        let g = match target { editor_windows::TearTarget::Panel(g) => g, editor_windows::TearTarget::Window(id) => return self.drive_window_tear(ctx, id, grab), editor_windows::TearTarget::Web(id) => return self.drive_web_window_tear(ctx, id, grab) };
         let (down, local, inner) = ctx.input_for(egui::ViewportId::ROOT, |i| (i.pointer.primary_down(), i.pointer.latest_pos(), i.viewport().inner_rect));
         let inside = local.filter(|p| ctx.content_rect().contains(*p));
         let pos_id = egui::Id::new("tab-drag-pos");
@@ -2778,6 +2786,9 @@ impl App {
                 self.web_tabs.clear();
                 self.active_tab = None;
                 self.editor_windows.clear();
+                self.web_windows.clear();
+                self.focus_web = None;
+                self.web_windows_saved.clear();
                 self.focus_window = None;
                 self.layout_tab = false;
                 self.project = Some(p);
@@ -2798,6 +2809,7 @@ impl App {
                 self.remember(path);
                 // The windows this project had open come back (they were remembered by the file's place).
                 self.restore_editor_windows();
+                self.restore_web_windows();
                 self.offer_video_support_for_open_project();
             }
             Err(e) => self.status = format!("Could not open {}: {e}", file_label(path)),
@@ -3125,6 +3137,9 @@ impl App {
     fn new_project(&mut self) {
         self.leave_master_view();
         self.editor_windows.clear();
+        self.web_windows.clear();
+        self.focus_web = None;
+        self.web_windows_saved.clear();
         self.focus_window = None;
         self.editor_windows_saved.clear();
         self.layout_tab = false;
@@ -3172,6 +3187,9 @@ impl App {
         }
         self.project = Some(p);
         self.web_tabs.clear();
+        self.web_windows.clear();
+        self.focus_web = None;
+        self.web_windows_saved.clear();
         self.scene_view = false;
         self.file_view = false;
         self.file_page = backstage::FilePage::Info;
@@ -8167,7 +8185,7 @@ impl App {
         if self.caption { self.resize_edges(root.ctx()); }
         self.frame_layouts = self.project.as_ref().map(|p| p.layout_slides.clone()).unwrap_or_default();
         // A press in the main window makes it the one the panels and the keys act on.
-        if root.ctx().input(|i| i.pointer.any_pressed()) { self.focus_window = None; }
+        if root.ctx().input(|i| i.pointer.any_pressed()) { self.focus_window = None; self.focus_web = None; }
         // The main window coming to the front (no click in it) is the active editor again.
         {
             let ctx = root.ctx().clone();
@@ -8175,15 +8193,17 @@ impl App {
             let now = ctx.input(|i| i.viewport().focused);
             let was: Option<bool> = ctx.data(|d| d.get_temp(key));
             if let Some(now) = now { ctx.data_mut(|d| d.insert_temp(key, now)); }
-            if was == Some(false) && now == Some(true) { self.focus_window = None; }
+            if was == Some(false) && now == Some(true) { self.focus_window = None; self.focus_web = None; }
         }
         self.drive_tear(&root.ctx().clone());
         self.show_frame(root);
         // The editor windows are drawn whatever the main window is showing (the Scene View, say, once its only slide tab has been popped out).
         self.editor_windows_ui(&root.ctx().clone());
+        self.web_windows_ui(&root.ctx().clone());
         // What was done to the master's and the layouts' slides this frame is copied into the master and the layouts, and on to the slides that follow them.
         if let Some(p) = self.project.as_mut() { if p.sync_layouts() { self.dirty = true; } }
         self.save_editor_windows(&root.ctx().clone());
+        self.save_web_windows(&root.ctx().clone());
         // A press anywhere but on a slide takes the keys back to the canvas.
         if root.ctx().input(|i| i.pointer.any_pressed()) && !self.slide_hit { self.slides_focus = false; }
         self.slide_hit = false;
@@ -15671,6 +15691,159 @@ mod tests {
         a.sync_tabs();
         assert_eq!((a.view.selected, a.view.zoom), (Some((0, 0)), 0.5));
         assert_eq!(a.with_tab_view(7, |_| ()), None, "there is no such tab");
+    }
+
+    /// A web lesson of three sections, the Overview alone in the strip.
+    fn lesson_of_three() -> App {
+        let mut a = App::default();
+        a.new_lesson_project(ProjectKind::WebLesson);
+        a.add_section();
+        a.add_section();
+        a.web_sync_tabs();
+        a
+    }
+
+    #[test]
+    fn a_web_lesson_tab_pops_out_into_a_window_with_a_choice_of_its_own_and_goes_back() {
+        use web_tabs::WebTab;
+        let mut a = lesson_of_three();
+        let ids: Vec<String> = a.lesson_ref().sections.iter().map(|s| s.id.clone()).collect();
+        // The strip keeps one tab: the Overview alone cannot leave it.
+        assert!(a.pop_out_web_tab(0).is_none());
+        a.web_open_section(1);
+        a.web_show_section_in_new_tab(2);
+        assert_eq!(a.web_tabs, vec![WebTab::Toc, WebTab::Section(ids[1].clone()), WebTab::Section(ids[2].clone())]);
+        // Pop the section that is showing out: the strip loses it, a window has it, and the main window goes on to the tab beside it.
+        let k = a.web_active;
+        let id = a.pop_out_web_tab(k).expect("a window");
+        assert_eq!(a.web_tabs.len(), 2);
+        assert_eq!(a.web_windows.len(), 1);
+        assert_eq!(a.web_windows[0].tab, WebTab::Section(ids[2].clone()));
+        assert_eq!(a.focus_web, Some(id), "the panels act on the new window");
+        // The window has its own section and block chosen; the main window's are untouched.
+        let (main_sec, main_blk) = (a.sec, a.blk);
+        a.with_web_window(id, |a| { assert_eq!(a.sec, 2, "inside, the section is the window's"); a.add_block(brainbend_doc::lesson::BlockKind::Text { text: Default::default() }); });
+        assert_eq!((a.sec, a.blk), (main_sec, main_blk), "the main window's choice is as it was");
+        assert_eq!(a.with_web_window(id, |a| (a.sec, a.blk)).unwrap(), (2, Some(0)), "and the window's choice was kept");
+        // The panels act on the window that was last clicked.
+        let mut at = None;
+        a.with_focused_web(|a| at = Some(a.sec));
+        assert_eq!(at, Some(2));
+        a.focus_web = None;
+        a.with_focused_web(|a| at = Some(a.sec));
+        assert_eq!(at, Some(main_sec));
+        // One undo history: a change made in the window is undone from anywhere.
+        let n = a.lesson_ref().sections[2].blocks.len();
+        a.with_web_window(id, |a| a.add_block(brainbend_doc::lesson::BlockKind::Text { text: Default::default() }));
+        assert_eq!(a.lesson_ref().sections[2].blocks.len(), n + 1, "the block went into the window's section");
+        a.undo();
+        assert_eq!(a.lesson_ref().sections[2].blocks.len(), n, "Undo takes back what the window did");
+        // The Outline choosing another section while the window is current changes what the window shows, not the strip.
+        a.focus_web = Some(id);
+        a.with_focused_web(|a| { a.sec = 0; a.web_show_section(0); });
+        assert_eq!(a.web_windows[0].tab, WebTab::Section(ids[0].clone()));
+        assert_eq!(a.web_tabs.len(), 2, "the strip is as it was");
+        a.with_focused_web(|a| { a.sec = 2; a.web_show_section(2); });
+        // A section a window holds is shown there, not opened again in the strip.
+        a.web_open_section(2);
+        assert_eq!(a.web_tabs.len(), 2);
+        assert_eq!(a.focus_web, Some(id));
+        // Put it back: the tab returns and shows.
+        a.web_window_to_tab(id);
+        assert!(a.web_windows.is_empty());
+        assert_eq!(a.web_tabs.len(), 3);
+        assert_eq!(a.web_tabs[a.web_active], WebTab::Section(ids[2].clone()));
+        assert_eq!(a.sec, 2);
+        // A window can be closed: its tab is gone and the section is still there.
+        let k = a.web_active;
+        let id = a.pop_out_web_tab(k).unwrap();
+        a.close_web_window(id);
+        assert!(a.web_windows.is_empty() && a.lesson_ref().sections.len() == 3 && a.web_tabs.len() == 2);
+        // The cover and the Overview can leave the strip too.
+        a.web_show_cover();
+        let cover = a.web_tabs.iter().position(|t| *t == WebTab::Cover).expect("the cover has a tab");
+        assert!(a.pop_out_web_tab(cover).is_some());
+        assert_eq!(a.web_windows[0].tab, WebTab::Cover);
+        a.web_open_section(1);
+        let toc = a.web_tabs.iter().position(|t| *t == WebTab::Toc).unwrap();
+        assert!(a.pop_out_web_tab(toc).is_some());
+        assert!(!a.web_tabs.is_empty(), "the strip keeps a tab");
+        assert!(a.web_windows.iter().any(|w| w.tab == WebTab::Toc), "the Overview is a window");
+    }
+
+    #[test]
+    fn gui_a_section_tab_opens_in_a_window_from_its_menu_and_the_window_shows_the_section() {
+        use egui_kittest::kittest::Queryable;
+        use web_tabs::WebTab;
+        let mut a = lesson_of_three();
+        a.lesson_mut().sections[1].title = "Hazards".into();
+        a.web_open_section(1);
+        let id1 = a.lesson_ref().sections[1].id.clone();
+        let mut h = harness(a);
+        h.run_steps(6);
+        assert!(h.state().web_tabs.contains(&WebTab::Section(id1.clone())));
+        // The tab chips have no labels of their own, so the last tab is found by the "+" that follows it, and right-clicked there.
+        let secondary_click = |h: &mut egui_kittest::Harness<'_, App>, pos: egui::Pos2| {
+            h.event(egui::Event::PointerMoved(pos));
+            h.run_steps(2);
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
+                h.run_steps(2);
+            }
+        };
+        let plus = h.get_by_label("New tab").rect();
+        secondary_click(&mut h, egui::pos2(plus.left() - 40.0, plus.center().y));
+        h.run_steps(4);
+        h.get_by_label("Open in New Window").click();
+        h.run_steps(6);
+        assert_eq!(h.state().web_windows.len(), 1, "the tab is a window now");
+        assert_eq!(h.state().web_windows[0].tab, WebTab::Section(id1.clone()));
+        assert!(!h.state().web_tabs.contains(&WebTab::Section(id1.clone())), "and no longer a tab of the strip");
+        assert!(h.query_all_by_label("Section title").count() > 0 || h.query_all_by_label_contains("Hazards").count() > 0, "the window shows the section");
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("web-window.png")).unwrap(); }
+        // The Overview alone cannot leave the strip: its menu offers no window.
+        let toc = h.state().web_tabs.iter().position(|t| *t == WebTab::Toc).unwrap();
+        assert!(h.state().web_tabs.len() == 1 && toc == 0);
+        let plus = h.get_by_label("New tab").rect();
+        secondary_click(&mut h, egui::pos2(plus.left() - 40.0, plus.center().y));
+        h.run_steps(4);
+        h.get_by_label("Open in New Window").click();
+        h.run_steps(4);
+        assert_eq!(h.state().web_windows.len(), 1, "the only tab cannot be popped out");
+        assert_eq!(h.state().web_tabs, vec![WebTab::Toc]);
+    }
+
+    #[test]
+    fn a_web_window_goes_with_its_section_and_is_remembered_with_the_lesson() {
+        use web_tabs::WebTab;
+        let mut a = lesson_of_three();
+        let ids: Vec<String> = a.lesson_ref().sections.iter().map(|s| s.id.clone()).collect();
+        a.web_open_section(1);
+        let k = a.web_active;
+        a.pop_out_web_tab(k).unwrap();
+        a.web_windows[0].rect = Some([40.0, 60.0, 900.0, 700.0]);
+        let saved = a.web_windows_json();
+        assert!(saved.contains("section") && saved.contains(&ids[1]), "{saved}");
+        // A lesson opened again brings its windows back where they were, and the section is not also a tab of the strip.
+        let id = a.web_windows[0].id;
+        a.web_window_to_tab(id);
+        assert!(a.web_tabs.contains(&WebTab::Section(ids[1].clone())));
+        a.restore_web_windows_from(&saved);
+        assert_eq!(a.web_windows.len(), 1);
+        assert_eq!(a.web_windows[0].tab, WebTab::Section(ids[1].clone()));
+        assert_eq!(a.web_windows[0].rect, Some([40.0, 60.0, 900.0, 700.0]));
+        assert!(!a.web_tabs.contains(&WebTab::Section(ids[1].clone())));
+        // A window whose section is gone is left out of a restore, and closes when the section is deleted.
+        let mut c = lesson_of_three();
+        c.restore_web_windows_from(&saved);
+        assert!(c.web_windows.is_empty(), "another lesson has no such section");
+        let mut h = harness(a);
+        h.run_steps(4);
+        assert_eq!(h.state().web_windows.len(), 1, "the window is drawn without trouble");
+        h.state_mut().sec = 1;
+        h.state_mut().delete_section();
+        h.run_steps(4);
+        assert!(h.state().web_windows.is_empty(), "the window of a deleted section is closed");
     }
 
     #[test]

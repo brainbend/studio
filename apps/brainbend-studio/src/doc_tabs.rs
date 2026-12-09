@@ -464,7 +464,7 @@ pub(crate) fn drag_reorder(ui: &egui::Ui, salt: &str, chips: &[egui::Response]) 
     // Where it would go: after every tab whose middle is to its left.
     let slot = chips.iter().filter(|r| r.rect.center().x < x).count();
     // A tab of the strip pulled well away from it comes out as a window of its own (the caller decides whether this tab can).
-    if salt == "strip" && dragged.dragged() && ui.ctx().pointer_latest_pos().is_some_and(|p| (p.y - dragged.rect.center().y).abs() > 34.0) {
+    if (salt == "strip" || salt == "web-strip") && dragged.dragged() && ui.ctx().pointer_latest_pos().is_some_and(|p| (p.y - dragged.rect.center().y).abs() > 34.0) {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("strip-tear", 0u8)), from));
     }
     // Tabs of the panels (their salt starts with "g") can also be let go over another group: the place it would land shows while it is dragged.

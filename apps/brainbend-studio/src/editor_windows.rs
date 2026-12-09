@@ -38,7 +38,7 @@ pub(crate) struct PanoWindow {
 
 /// What a tab that was pulled out and is being carried is: a panel's tab or an editor window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum TearTarget { Panel(usize), Window(u32) }
+pub(crate) enum TearTarget { Panel(usize), Window(u32), Web(u32) }
 
 impl App {
     /// The key of the operating-system window of an editor window.
@@ -254,7 +254,7 @@ impl App {
 }
 
 /// The button that puts a window's tab back in the main window: a small window with an arrow going into it.
-fn pop_in_button(ui: &mut egui::Ui, center: egui::Pos2) -> egui::Response {
+pub(crate) fn pop_in_button(ui: &mut egui::Ui, center: egui::Pos2) -> egui::Response {
     let rect = egui::Rect::from_center_size(center, egui::vec2(26.0, 26.0));
     let resp = ui.interact(rect, ui.id().with("pop-in"), egui::Sense::click());
     if resp.hovered() { ui.painter().rect_filled(rect, 4.0, ui.visuals().text_color().gamma_multiply(0.12)); }
