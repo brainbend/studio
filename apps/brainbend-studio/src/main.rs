@@ -58,6 +58,7 @@ mod preview;
 mod look;
 mod mcp;
 mod assistant;
+mod secrets;
 mod terminal;
 mod lesson_view;
 mod list_view;

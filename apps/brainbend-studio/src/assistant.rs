@@ -27,7 +27,9 @@ contrast between text and its background, objects kept inside the slide and not 
 - Do not invent facts the author did not give you. Do not delete things the author did not ask you to.\n\
 - When you have finished, say in one to three sentences what you did.\n\n";
 
-/// The settings kept in `~/.brainbend-studio/assistant.json`: which provider, and for each provider a key and a model.
+/// The settings kept in `~/.brainbend-studio/assistant.json`: which provider, and for each provider a model. Each provider's
+/// key is kept in the system's store for secrets (see [`crate::secrets`]), read the first time it is needed; only where there is
+/// no such store is it kept in the file, readable only by the person.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub provider: ai::Provider,
@@ -37,19 +39,27 @@ pub struct Settings {
     pub models: [String; 3],
     /// The API's address; only a test sets it.
     pub base_url: Option<String>,
+    /// The keys have been read from the system's store (see [`Settings::ensure_keys`]).
+    pub(crate) keys_ready: bool,
+    /// What the system's store holds for each provider, as last read or written; `None` while it has not been read or when
+    /// there is no store, and the keys are then kept in the file.
+    pub(crate) stored: Option<[String; 3]>,
 }
 
 impl Default for Settings {
-    fn default() -> Self { Self { provider: ai::Provider::Anthropic, keys: Default::default(), models: Default::default(), base_url: None } }
+    fn default() -> Self { Self { provider: ai::Provider::Anthropic, keys: Default::default(), models: Default::default(), base_url: None, keys_ready: false, stored: None } }
 }
 
 impl Settings {
     fn path() -> Option<std::path::PathBuf> {
+        // Tests never read or write the person's own settings: each test thread has a file of its own.
+        if cfg!(test) { return Some(std::env::temp_dir().join(format!("brainbend-test-assistant-{}-{:?}", std::process::id(), std::thread::current().id())).join("assistant.json")); }
         let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
         Some(std::path::PathBuf::from(home).join(".brainbend-studio").join("assistant.json"))
     }
 
-    /// Reads the file. The first version kept only a Claude key and model, as `api_key` and `model`; those are still read.
+    /// Reads the file. The first version kept only a Claude key and model, as `api_key` and `model`; those are still read. Keys
+    /// found in the file (saved before keys went to the system's store, or where there is none) are moved there by `ensure_keys`.
     pub fn parse(text: &str) -> Self {
         let v: serde_json::Value = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
         let mut s = Settings::default();
@@ -64,15 +74,58 @@ impl Settings {
         s
     }
 
+    /// What the file holds: no keys once they are in the system's store, else the keys as they are.
     pub fn to_json(&self) -> String {
-        let keys: serde_json::Map<String, serde_json::Value> = ai::PROVIDERS.iter().map(|p| (p.id().to_string(), self.keys[p.index()].clone().into())).collect();
+        let in_store = self.keys_ready && self.stored.is_some();
+        let keys: serde_json::Map<String, serde_json::Value> = ai::PROVIDERS.iter().map(|p| (p.id().to_string(), if in_store { "".into() } else { self.keys[p.index()].clone().into() })).collect();
         let models: serde_json::Map<String, serde_json::Value> = ai::PROVIDERS.iter().map(|p| (p.id().to_string(), self.models[p.index()].clone().into())).collect();
         serde_json::json!({ "provider": self.provider.id(), "keys": keys, "models": models }).to_string()
     }
 
     pub fn load() -> Self { Self::path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Self::parse(&t)).unwrap_or_default() }
 
-    pub fn save(&self) { if let Some(p) = Self::path() { mcp::write_private(&p, &self.to_json()); } }
+    /// Reads the keys from the system's store, once; a key still in the file is moved there and the file written without it. Where
+    /// there is no store, the keys stay in the file. Called just before a key is needed, so the store (and on macOS a prompt to
+    /// allow it) is only asked when the AI is used.
+    pub fn ensure_keys(&mut self) {
+        if self.keys_ready { return; }
+        self.keys_ready = true;
+        let mut stored: [String; 3] = Default::default();
+        for p in ai::PROVIDERS {
+            match crate::secrets::get(p.id()) {
+                Ok(k) => stored[p.index()] = k.unwrap_or_default(),
+                Err(_) => { self.stored = None; return; }
+            }
+        }
+        let mut moved = false;
+        for p in ai::PROVIDERS {
+            let i = p.index();
+            if self.keys[i].is_empty() { self.keys[i] = stored[i].clone(); continue; }
+            if self.keys[i] != stored[i] {
+                if crate::secrets::set(p.id(), &self.keys[i]).is_err() { self.stored = None; return; }
+                stored[i] = self.keys[i].clone();
+            }
+            moved = true;
+        }
+        self.stored = Some(stored);
+        if moved { self.write_file(); }
+    }
+
+    /// Saves the settings: a key that changed goes to the system's store (or, if that fails, the file keeps the keys), and the
+    /// rest to the file.
+    pub fn save(&mut self) {
+        if let Some(stored) = self.stored.as_mut() {
+            for p in ai::PROVIDERS {
+                let i = p.index();
+                if self.keys[i] == stored[i] { continue; }
+                if crate::secrets::set(p.id(), &self.keys[i]).is_err() { self.stored = None; break; }
+                stored[i] = self.keys[i].clone();
+            }
+        }
+        self.write_file();
+    }
+
+    fn write_file(&self) { if let Some(p) = Self::path() { mcp::write_private(&p, &self.to_json()); } }
 
     /// Settings for Claude with this key.
     #[cfg(test)]
@@ -287,6 +340,7 @@ impl Assistant {
     /// Asks a different provider. A conversation is in one provider's form, so this starts a new one (not while working).
     pub fn switch_provider(&mut self, to: ai::Provider) {
         if self.busy() || to == self.settings.provider { return; }
+        self.settings.ensure_keys();
         let had_chat = !self.chat.is_empty();
         self.new_chat();
         self.settings.provider = to;
@@ -300,6 +354,7 @@ impl Assistant {
     pub fn send(&mut self, text: &str, ctx: &egui::Context) {
         let text = text.trim();
         if text.is_empty() || self.busy() { return; }
+        self.settings.ensure_keys();
         let Some(key) = self.settings.key() else { self.chat.push(Line::Error("There is no API key. Add one first.".into())); return };
         self.chat.push(Line::You(text.to_string()));
         self.stick = true;
@@ -512,6 +567,44 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn file_text() -> String { std::fs::read_to_string(Settings::path().unwrap()).unwrap_or_default() }
+
+    #[test]
+    fn keys_live_in_the_system_store_and_one_from_the_file_is_moved_there() {
+        crate::secrets::store::set_available(true);
+        // A key saved in the file by an older version is moved to the store, and the file is written without it.
+        let mut s = Settings::parse(r#"{"provider":"anthropic","keys":{"anthropic":"sk-ant-old"},"models":{"anthropic":"claude-haiku-5-5"}}"#);
+        s.ensure_keys();
+        assert_eq!(crate::secrets::get("anthropic").unwrap().as_deref(), Some("sk-ant-old"));
+        assert_eq!(s.key().as_deref(), Some("sk-ant-old"), "still used");
+        assert!(!file_text().contains("sk-ant-old") && file_text().contains("claude-haiku-5-5"), "the file keeps the model, not the key");
+        // A fresh start reads the key back from the store, and only when it is needed.
+        let mut again = Settings::parse(&file_text());
+        assert!(again.keys[0].is_empty(), "not read at load");
+        again.ensure_keys();
+        assert_eq!(again.key().as_deref(), Some("sk-ant-old"));
+        // Saving a new key, or removing one, changes the store and never puts the key in the file.
+        again.keys[1] = "sk-openai-new".into();
+        again.save();
+        assert_eq!(crate::secrets::get("openai").unwrap().as_deref(), Some("sk-openai-new"));
+        assert!(!file_text().contains("sk-openai-new"));
+        again.keys[0].clear();
+        again.save();
+        assert_eq!(crate::secrets::get("anthropic").unwrap(), None, "a removed key leaves the store");
+    }
+
+    #[test]
+    fn without_a_system_store_the_keys_stay_in_the_private_file() {
+        crate::secrets::store::set_available(false);
+        let mut s = Settings::parse(r#"{"provider":"gemini","keys":{"gemini":"AIza-file"}}"#);
+        s.ensure_keys();
+        assert_eq!(s.key().as_deref(), Some("AIza-file"), "the key from the file is used");
+        s.keys[2] = "AIza-new".into();
+        s.save();
+        assert!(file_text().contains("AIza-new"), "and a new one is kept in the file");
+        crate::secrets::store::set_available(true);
+    }
 
     #[test]
     fn settings_keep_a_key_and_model_for_each_provider_and_fall_back_safely() {

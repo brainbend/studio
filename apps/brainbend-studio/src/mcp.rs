@@ -270,6 +270,7 @@ impl App {
 
     /// The AI tab of the side panel: one button to set AI up, and once it is set up, the chat or the terminal.
     pub(super) fn ai_panel(&mut self, ui: &mut egui::Ui) {
+        self.assistant.settings.ensure_keys();
         let has_key = self.assistant.settings.key().is_some();
         let connected = self.mcp.running();
         let has_terminal = self.assistant.terminal.is_some();
