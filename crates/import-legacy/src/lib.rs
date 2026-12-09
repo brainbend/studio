@@ -234,7 +234,8 @@ fn scene_groups(parts: &HashMap<String, Vec<u8>>, story: Node) -> Vec<(String, V
 
 struct Ctx<'a> {
     notes: Vec<String>,
-    assets: &'a HashMap<String, ()>,
+    /// Asset id to the name of the file it came from, for every asset the package has.
+    assets: &'a HashMap<String, String>,
     /// Theme color name (`accent1`, `dk1`, ...) to color, from the slide's master.
     palette: HashMap<String, Rgba>,
     missing_scheme: usize,
@@ -348,26 +349,32 @@ fn load_assets(
     parts: &HashMap<String, Vec<u8>>,
     story: Node,
     project: &mut Project,
-) -> HashMap<String, ()> {
+) -> HashMap<String, String> {
     let mut by_md5: HashMap<String, &String> = HashMap::new();
     for (k, v) in parts.iter().filter(|(k, _)| k.starts_with("story/media/")) {
         by_md5.insert(hex(&Md5::digest(v)), k);
     }
     let mut known = HashMap::new();
-    // Videos and audio are listed as `<video>`/`<audio>` without checksums; match them to the
-    // package file of the same size when that is unambiguous.
+    // Videos and audio are listed as `<video>`/`<audio>`. Newer files give them a checksum too; older ones do not, and
+    // are matched to the package file of the same size when that is unambiguous.
     let mut by_size: HashMap<usize, Vec<&String>> = HashMap::new();
     for (k, v) in parts.iter().filter(|(k, _)| k.starts_with("story/media/")) {
         by_size.entry(v.len()).or_default().push(k);
     }
     for m in story.descendants().filter(|n| n.has_tag_name("video") || n.has_tag_name("audio")) {
-        let (Some(g), Some(bytes)) = (m.attribute("g"), m.attribute("bytes").and_then(|b| b.parse::<usize>().ok())) else { continue };
-        match by_size.get(&bytes).map(|v| v.as_slice()) {
-            Some([path]) => {
-                let data = parts[*path].clone();
+        let Some(g) = m.attribute("g") else { continue };
+        let by_sum = child(m, "md5Checksum").and_then(|c| child(c, "stream")).and_then(|s| s.text()).and_then(|sum| by_md5.get(sum)).copied();
+        let by_len = || match m.attribute("bytes").and_then(|b| b.parse::<usize>().ok()).and_then(|b| by_size.get(&b)).map(|v| v.as_slice()) {
+            Some([path]) => Some(*path),
+            _ => None,
+        };
+        if m.attribute("bytes").is_none() && by_sum.is_none() { continue; }
+        match by_sum.or_else(by_len) {
+            Some(path) => {
+                let data = parts[path].clone();
                 let name = m.attribute("displayName").unwrap_or("media").to_string();
+                known.insert(g.to_string(), name.clone());
                 project.assets.insert(g.to_string(), Asset { name, mime: sniff_mime(&data, path).into(), bytes: data, file: None });
-                known.insert(g.to_string(), ());
             }
             _ => project.notes.push(format!(
                 "media {:?} could not be matched to a packaged file",
@@ -385,19 +392,23 @@ fn load_assets(
         };
         match by_md5.get(sum) {
             Some(path) => {
-                let name = m.attribute("displayName").unwrap_or("media").to_string();
                 let mime = match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
                     "png" => "image/png",
                     "jpg" | "jpeg" => "image/jpeg",
                     "gif" => "image/gif",
                     "svg" => "image/svg+xml",
+                    // Captions of a sound or video.
+                    "vtt" => "text/vtt",
                     _ => "application/octet-stream",
                 };
+                // Captions often have no name of their own.
+                let unnamed = if mime == "text/vtt" { "captions.vtt" } else { "media" };
+                let name = m.attribute("displayName").filter(|s| !s.trim().is_empty()).unwrap_or(unnamed).to_string();
+                known.insert(g.to_string(), name.clone());
                 project.assets.insert(
                     g.to_string(),
                     Asset { name, mime: mime.into(), bytes: parts[*path].clone(), file: None },
                 );
-                known.insert(g.to_string(), ());
             }
             None => project.notes.push(format!(
                 "media {:?} has no packaged file matching its checksum",
@@ -488,6 +499,9 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
             "pic" | "char" => Kind::Image,
             "slider" => Kind::Rect, // replaced by the real slider once the object is read
             "video" => Kind::Video,
+            // A sound on the timeline (narration, an effect). Its frame is the small speaker icon the source app keeps
+            // beside the slide; it stays there, off the slide, so it is not seen.
+            "sound" => Kind::Audio,
             other => {
                 ctx.notes.push(format!("<{other}> not supported yet"));
                 Kind::Unsupported(other.into())
@@ -497,7 +511,7 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
         // A character is a vector illustration (EMF) with no checksum of its own; it is drawn from the
         // metafile the slide lists for it.
         if tag == "char" && asset.is_none() { asset = ctx.draw_character(n); }
-        if matches!(kind, Kind::Image | Kind::Video) && asset.is_none() {
+        if matches!(kind, Kind::Image | Kind::Video | Kind::Audio) && asset.is_none() {
             if tag == "char" {
                 let who = child(n, "illConfig").and_then(|c| c.attribute("characterName")).unwrap_or("");
                 ctx.notes.push(format!("character {who:?} is a vector illustration (EMF) that could not be drawn"));
@@ -527,9 +541,16 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
         let asset = if matches!(kind, Kind::Image) { shown.and_then(|st| st.asset.clone()).or(asset) } else { asset };
         let dial = dial_of(n, ctx);
         let kind = if is_slider { Kind::Slider(slider_of(n, ctx)) } else { kind };
+        let is_sound = tag == "sound";
+        // A sound's own name is the source app's working copy (`5g8JX3xObVI.mp3`); the file it came from is the name its author knows.
+        let sound_name = is_sound.then(|| asset.as_deref().and_then(|a| ctx.assets.get(a)).cloned()).flatten().filter(|s| !s.is_empty());
+        if is_sound && child(n, "tmCtxLst").and_then(|l| l.children().find(|c| c.has_tag_name("sndTmCtx"))).is_some_and(|c| num(c, "audioStart", 0.0) > 0.0) {
+            ctx.notes.push(format!("{:?} starts partway into its sound file; it plays from the beginning here", sound_name.as_deref().unwrap_or("A sound")));
+        }
+        let captions = is_sound.then(|| child(n, "sndProps").and_then(|p| p.attribute("ccG"))).flatten().filter(|g| ctx.assets.contains_key(*g)).map(String::from);
         out.push(Object {
             id: obj_id,
-            name: n.attribute("typeName").filter(|s| !s.is_empty()).or(n.attribute("name")).unwrap_or(tag).into(),
+            name: sound_name.unwrap_or_else(|| n.attribute("typeName").filter(|s| !s.is_empty()).or(n.attribute("name")).unwrap_or(tag).into()),
             kind,
             x: l,
             y: t,
@@ -553,11 +574,11 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
                 _ => TextRole::Normal,
             },
             marker: None, equation: None,
-            captions: None,
+            captions,
             rich,
             entrance: effect_of(n, "entr", ctx),
             exit: effect_of(n, "exit", ctx),
-            timing: timing_of(n),
+            timing: if is_sound { sound_timing(n) } else { timing_of(n) },
             text,
             style,
             asset,
@@ -1065,7 +1086,7 @@ fn parse_triggers(owner_node: Node, owner: Owner, ctx: &mut Ctx) {
             "OnClick" if matches!(owner, Owner::Slide) && d.attribute("NavigationIntent") == Some("Next") => Event::NextButton,
             "OnClick" => Event::Click,
             "OnEnd" if matches!(owner, Owner::Slide) => Event::SlideEnd,
-            "OnEnd" if matches!(owner, Owner::Object(_)) && matches!(owner_node.tag_name().name(), "video" | "audio") => Event::MediaEnded,
+            "OnEnd" if matches!(owner, Owner::Object(_)) && matches!(owner_node.tag_name().name(), "video" | "audio" | "sound") => Event::MediaEnded,
             // Moving a slider or turning a dial is its variable changing.
             "OnSliderMoves" | "OnDialTurns" => match bound_variable(owner_node) {
                 Some(var) => Event::VariableChanged(var),
@@ -1077,7 +1098,7 @@ fn parse_triggers(owner_node: Node, owner: Owner, ctx: &mut Ctx) {
             "OnTimelineEvent" => {
                 let ms = oa("time").and_then(iso_ms).unwrap_or(0);
                 // On a video or audio object the time is a cue point in the media; elsewhere it is on the slide's or layer's timeline.
-                if matches!(owner, Owner::Object(_)) && matches!(owner_node.tag_name().name(), "video" | "audio") { Event::MediaReaches(ms) } else { Event::TimelineReaches(ms) }
+                if matches!(owner, Owner::Object(_)) && matches!(owner_node.tag_name().name(), "video" | "audio" | "sound") { Event::MediaReaches(ms) } else { Event::TimelineReaches(ms) }
             }
             "OnHover" | "OnMouseHover" => Event::Hover,
             "OnNextButtonClick" => Event::NextButton,
@@ -1493,8 +1514,11 @@ fn hidden_on_layers(n: Node) -> Vec<String> {
     child(n, "extTmLst").map(|l| l.children().filter(|e| e.has_tag_name("extTm") && e.attribute("val") == Some("true")).filter_map(|e| e.attribute("id").map(String::from)).collect()).unwrap_or_default()
 }
 
-/// A video's `play="auto"`, `showCtrls`, `loop`, `mute` and `vol` (0-100). Audio objects carry no such attributes here.
+/// A video's `play="auto"`, `showCtrls`, `loop`, `mute` and `vol` (0-100), or a sound's `<sndProps>`.
 fn media_of(n: Node) -> MediaPlay {
+    if n.tag_name().name() == "sound" {
+        return sound_play(n);
+    }
     if !matches!(n.tag_name().name(), "video" | "audio") {
         return MediaPlay::default();
     }
@@ -1506,6 +1530,29 @@ fn media_of(n: Node) -> MediaPlay {
         muted: on("mute"),
         volume: n.attribute("vol").and_then(|v| v.parse::<f32>().ok()).map_or(1.0, |v| (v / 100.0).clamp(0.0, 1.0)),
     }
+}
+
+/// How a sound on the timeline plays. The source app plays it by itself when its turn comes and shows no controls on
+/// the slide (the player's bar has them). `<sndProps volume>` is 50 on all but one sound in the samples, so 50 is taken
+/// as the volume as recorded; a web page cannot play louder than that, so 50 and up are full volume and less is quieter.
+fn sound_play(n: Node) -> MediaPlay {
+    let p = child(n, "sndProps");
+    let on = |a: &str| p.and_then(|p| p.attribute(a)) == Some("true");
+    MediaPlay {
+        autoplay: true,
+        controls: false,
+        looped: on("loop"),
+        muted: on("mute"),
+        volume: p.and_then(|p| p.attribute("volume")).and_then(|v| v.parse::<f32>().ok()).map_or(1.0, |v| (v / 50.0).clamp(0.0, 1.0)),
+    }
+}
+
+/// When a sound plays on its slide or layer's timeline: its `<sndTmCtx>` (other objects have a `<tmCtx>`).
+fn sound_timing(n: Node) -> Option<Timing> {
+    let c = child(n, "tmCtxLst").and_then(|l| l.children().find(|c| c.has_tag_name("sndTmCtx")))?;
+    let start = num(c, "start", 0.0).max(0.0) as u32;
+    let until_end = c.attribute("untilEnd") == Some("true");
+    Some(Timing { start_ms: start, dur_ms: (!until_end).then(|| num(c, "dur", 0.0).max(0.0) as u32) })
 }
 
 fn dash_of(n: Node) -> LineDash {
@@ -2482,5 +2529,56 @@ mod tests {
         assert_eq!(o[0].crop.map(|c| c.map(|v| (v * 100.0).round())), Some([0.0, 0.0, 0.0, 50.0]), "the lower half is hidden");
         assert_eq!(o[0].alt, "Lily, Happy");
         assert!(p.notes.iter().all(|n| !n.contains("character")), "{:?}", p.notes);
+    }
+
+    /// Narration as the source app saves it: a `<sound>` on the timeline pointing at an `<audio>` in the story, with
+    /// its captions a `<media type="Vtt">`.
+    #[test]
+    fn sounds_on_the_timeline_are_placed_with_their_file_timing_volume_and_captions() {
+        use std::io::Write;
+        // Two sound files of the same size: only the checksum tells them apart.
+        let (one, two) = (b"ID3 first clip.".to_vec(), b"ID3 other clip.".to_vec());
+        let vtt = b"WEBVTT\n\n00:00.000 --> 00:02.000\nHello.\n".to_vec();
+        let sum = |b: &[u8]| hex(&Md5::digest(b));
+        let audio = |g: &str, name: &str, b: &[u8]| format!(r#"<audio g="{g}" type="Mp3" displayName="{name}" bytes="{}"><md5Checksum><stream>{}</stream></md5Checksum></audio>"#, b.len(), sum(b));
+        let story = format!(r#"<story><propLst><prop><sz w="960" h="540"/></prop></propLst><mediaLst>{}{}<media g="C" type="Vtt" displayName=""><md5Checksum><stream>{}</stream></md5Checksum></media></mediaLst></story>"#,
+            audio("A1", "Intro.mp3", &one), audio("A2", "Outro.mp3", &two), sum(&vtt));
+        let sound = |g: &str, asset: &str, start: u32, props: &str, extra: &str| format!(
+            r#"<sound g="{g}" name="5g8JX3xObVI.mp3" assetG="{asset}"><tmCtxLst version="1"><sndTmCtx start="{start}" dur="4783" untilEnd="false" {extra}/></tmCtxLst>{}<loc l="-38" t="971" r="-8" b="1000"/><sndProps {props}/></sound>"#,
+            if g == "s1" { r#"<trigLst><trig g="T"><data enabled="true" event="OnEnd" action="exitProject"/></trig></trigLst>"# } else { "" });
+        let shapes = [
+            sound("s1", "A2", 729, r#"volume="50" mute="false" loop="false" ccG="C""#, r#"audioStart="0""#),
+            sound("s2", "A1", 0, r#"volume="25" mute="true" loop="true" ccG="00000000-0000-0000-0000-000000000000""#, r#"audioStart="1500""#),
+        ].concat();
+        let slide = format!(r#"<sld g="S" name="S"><shapeLst>{shapes}</shapeLst><sldLayerLst/></sld>"#);
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default();
+            for (name, body) in [("story/story.xml", story.as_bytes()), ("story/slides/slide.xml", slide.as_bytes()), ("story/media/a.mp3", &one[..]), ("story/media/b.mp3", &two[..]), ("story/media/c.vtt", &vtt[..])] {
+                z.start_file(name, o).unwrap();
+                z.write_all(body).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        buf.set_position(0);
+        let p = import(buf, "t").unwrap();
+        let o = objects(&p);
+        assert_eq!(o.len(), 2);
+        assert!(o.iter().all(|o| matches!(o.kind, Kind::Audio)));
+        assert_eq!(o[0].name, "Outro.mp3", "named after the file the author added, not the working copy");
+        assert_eq!(p.assets[o[0].asset.as_deref().unwrap()].bytes, two, "matched by checksum, not by size");
+        assert_eq!(p.assets[o[0].asset.as_deref().unwrap()].mime, "audio/mpeg");
+        assert_eq!(o[0].timing, Some(Timing { start_ms: 729, dur_ms: Some(4783) }));
+        assert_eq!(o[0].media, MediaPlay { autoplay: true, controls: false, looped: false, muted: false, volume: 1.0 });
+        assert_eq!((o[0].x, o[0].w), (-38.0, 30.0), "kept beside the slide, out of sight");
+        let cc = &p.assets[o[0].captions.as_deref().expect("captions")];
+        assert_eq!((cc.name.as_str(), cc.mime.as_str()), ("captions.vtt", "text/vtt"));
+        assert_eq!(o[1].captions, None, "no captions");
+        assert_eq!(o[1].media, MediaPlay { autoplay: true, controls: false, looped: true, muted: true, volume: 0.5 });
+        let t = &p.slides[0].triggers;
+        assert!(t.iter().any(|t| matches!(t.event, Event::MediaEnded) && matches!(&t.owner, Owner::Object(g) if g == "s1")), "{t:?}");
+        assert!(p.notes.iter().any(|n| n.contains("\"Intro.mp3\" starts partway")), "{:?}", p.notes);
+        assert!(p.notes.iter().all(|n| !n.contains("not supported") && !n.contains("could not be matched")), "{:?}", p.notes);
     }
 }

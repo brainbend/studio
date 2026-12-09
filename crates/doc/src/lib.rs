@@ -978,7 +978,7 @@ pub struct Object {
     /// The LaTeX behind a freeform shape that is an equation (the shape is the typeset result).
     #[serde(default)]
     pub equation: Option<EquationInfo>,
-    /// Key into `Project::assets` for a WebVTT caption file (video).
+    /// Key into `Project::assets` for a WebVTT caption file (video or audio).
     #[serde(default)]
     pub captions: Option<String>,
     #[serde(default)]
