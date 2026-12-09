@@ -1,7 +1,16 @@
 //! Importer for `.story` course packages (OPC-style ZIP of XML parts).
 //!
-//! Based on observation of sample files. Only text, rectangle-like shapes and
-//! pictures are converted. Everything else is reported.
+//! The format is not published; what is read here was worked out from sample files.
+//!
+//! Converted: scenes and slides with their layers; the colors and backgrounds slides take
+//! from their layout and master; text with its formatting and links; shapes (rectangles,
+//! ovals, lines, freeforms and preset outlines), pictures (EMF vector pictures among them),
+//! tables, videos, hotspots, check boxes, sliders and dials; object states, entrance and
+//! exit effects and timeline timing; variables and triggers.
+//!
+//! Anything else, such as a sound object (its file is kept, but it is not placed on the
+//! slide), another kind of object not handled yet, or a trigger whose layer was deleted in
+//! the source app, is left out and listed in the import report.
 pub mod emf;
 
 use md5::{Digest, Md5};
