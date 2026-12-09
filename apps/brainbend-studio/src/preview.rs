@@ -219,6 +219,9 @@ pub fn app_window_command(browser: &Browser, url: &str, profile: &Path, size: (u
         format!("--window-size={},{}", size.0, size.1),
     ];
     // A control port of its own (chosen by the browser, reachable from this computer only), so the lesson's frame can be made to act like a phone.
+    // Web pages cannot use it, but any program on this computer can for as long as the window is open: an accepted risk (#90), as the profile is
+    // new and empty and such a program already runs with the person's own rights. A pipe (`--remote-debugging-pipe`) would close it to all but
+    // Studio, but cannot pass through `open` on macOS and is hard to give the browser on Windows.
     if control { flags.push("--remote-debugging-port=0".into()); }
     if cfg!(target_os = "macos") {
         // A new copy of the application (`-n`), so a window of the browser the person is using is not what is asked.
