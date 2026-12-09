@@ -1,7 +1,7 @@
 //! Importer for `.story` course packages (OPC-style ZIP of XML parts).
 //!
-//! Based on observation of sample files; see docs/project-goals.md. Only text,
-//! rectangle-like shapes and pictures are converted. Everything else is reported.
+//! Based on observation of sample files. Only text, rectangle-like shapes and
+//! pictures are converted. Everything else is reported.
 pub mod emf;
 
 use md5::{Digest, Md5};

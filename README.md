@@ -102,3 +102,5 @@ Press **Publish** to choose how the project goes out:
 ## License
 
 BrainBend Studio is dual-licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option. The bundled fonts are under the SIL Open Font License 1.1 (texts in [FONT-LICENSES.md](FONT-LICENSES.md)), and the license of each font a lesson uses is copied into its export. Other open-source software the app uses is listed in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md). The BrainBend name and logo are not covered by these licenses.
+
+BrainBend Studio is an independent project. It is not affiliated with, endorsed by or sponsored by Articulate Global, LLC or Microsoft Corporation. Storyline is a trademark of Articulate Global, LLC, and PowerPoint is a trademark of Microsoft Corporation; they are named only to say which files the app can open.
