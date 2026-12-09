@@ -16431,7 +16431,7 @@ mod tests {
         a.apply_button_style(&def);
         let o = a.selected_object().unwrap().clone();
         assert_eq!(o.fill, Some(def.fill), "the object wears the Normal fill");
-        assert_eq!(o.radius, 5.0, "rounded corners are 5 px, as in Storyline");
+        assert_eq!(o.radius, 5.0, "rounded corners are 5 px");
         assert!(o.gradient.is_some() && o.shadow.is_some() && o.stroke.is_some(), "a gradient style has a gradient, a drop shadow and an outline");
         assert!(o.states.iter().all(|s| s.text == "Start"), "each state keeps its text");
         let hover = o.states.iter().find(|s| s.name == "Hover").unwrap();
