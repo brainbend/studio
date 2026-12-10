@@ -561,7 +561,8 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
             shadow, glow: None, soft_edge: 0.0, reflection: None,
             hidden: hidden || starts_hidden || is_hidden(n) || n.attribute("parentG").is_some_and(|g| ctx.hidden_groups.contains(g)),
             margins: if is_check { child(src, "margins").map(|m| [num(m, "l", 32.0), num(m, "t", 0.0), num(m, "r", 0.0), num(m, "b", 0.0)]).unwrap_or([32.0, 0.0, 0.0, 0.0]) } else { child(n, "textMargin")
-                .map(|m| [num(m, "l", 0.0), num(m, "t", 0.0), num(m, "r", 0.0), num(m, "b", 0.0)])
+                // -1 is "not set".
+                .map(|m| [num(m, "l", 0.0), num(m, "t", 0.0), num(m, "r", 0.0), num(m, "b", 0.0)].map(|v| v.max(0.0)))
                 .unwrap_or([0.0; 4]) },
             radius: corner_radius(n, tag, w_h(l, r, t, b)),
             alt: child(n, "alt").and_then(|a| a.text()).map(|a| a.trim()).filter(|a| !a.is_empty()).map(String::from)
@@ -920,7 +921,15 @@ fn parse_states(n: Node, fallback: &TextParts, ctx: &mut Ctx) -> Vec<ObjectState
     let mut inherit = fallback.clone();
     for st in list.children().filter(|c| c.has_tag_name("state")) {
         let Some(shape) = child(st, "shapeLst").and_then(|l| l.children().find(|c| c.is_element())) else { continue };
-        let base = base_style(shape, ctx);
+        let mut base = base_style(shape, ctx);
+        // A state lists only what it changes: a button's Hover or Disabled state that names no font size or weight keeps
+        // the first state's (or the object's), rather than falling back to a size of its own.
+        let first = out.first().map(|s: &ObjectState| &s.style).unwrap_or(&fallback.1);
+        let font = child(shape, "bG").and_then(|bg| child(bg, "defaultFont"));
+        let sized = font.and_then(|f| f.attribute("sz")).is_some()
+            || child(shape, "resize").and_then(|r| r.attribute("fontSz")).and_then(|z| z.parse::<f32>().ok()).is_some_and(|z| z > 0.0);
+        if !sized { base.size = first.size; }
+        if font.and_then(|f| f.attribute("style")).is_none() { base.bold = first.bold; }
         // A state whose text comes out empty (a button's Hover state) is the object's own text, not a blanked one.
         let (text, style, rich) = match child(shape, "text").and_then(|t| t.text()).map(|t| parse_text_rich(t, &base, ctx.font_scale, &ctx.palette)) {
             Some(parsed) if !parsed.0.trim().is_empty() || inherit.0.trim().is_empty() => parsed,
@@ -1063,8 +1072,9 @@ fn parse_triggers(owner_node: Node, owner: Owner, ctx: &mut Ctx) {
                 let shape = child(d, "shape");
                 let watched: Vec<String> = shape.and_then(|s| child(s, "stateLst")).map(|l| l.children().filter(|g| g.has_tag_name("g")).filter_map(|g| g.text()).map(|g| g.trim().to_string()).collect()).unwrap_or_default();
                 let state = shape.and_then(|s| s.attribute("stateName")).unwrap_or("");
-                // "any of these are Selected" is exact; "all of" and "are not" are approximated.
-                let exact = shape.is_some_and(|s| s.attribute("stateInclude") == Some("any") && s.attribute("statesNot") == Some("are"));
+                // "any of these are Selected" is exact, and so is "all of" one object; "all of" several and "are not" are
+                // approximated.
+                let exact = shape.is_some_and(|s| (s.attribute("stateInclude") == Some("any") || watched.len() == 1) && s.attribute("statesNot") == Some("are"));
                 if !exact {
                     ctx.notes.push("a state-change trigger on \"all\" objects, or on states they are not in, fires when any of them enters or leaves a state".into());
                 }
@@ -1101,6 +1111,9 @@ fn parse_triggers(owner_node: Node, owner: Owner, ctx: &mut Ctx) {
                 if matches!(owner, Owner::Object(_)) && matches!(owner_node.tag_name().name(), "video" | "audio" | "sound") { Event::MediaReaches(ms) } else { Event::TimelineReaches(ms) }
             }
             "OnHover" | "OnMouseHover" => Event::Hover,
+            // On an object it is a button of the slide's own made to act as the player's Next ("Navigation" triggers with
+            // `NavigationIntent="Next"`): the person clicks that button.
+            "OnNextButtonClick" if matches!(owner, Owner::Object(_)) => Event::Click,
             "OnNextButtonClick" => Event::NextButton,
             "OnDoubleClick" => Event::DoubleClick,
             "OnVariableValueChange" => Event::VariableChanged(oa("varChangeG").unwrap_or("").into()),
@@ -1632,6 +1645,9 @@ fn base_style(shape: Node, ctx: &mut Ctx) -> TextStyle {
         Some("r") => Align::Right,
         _ => Align::Left,
     };
+    // A button whose text placement was never set (`vertAlign="not"`, with `defHorzAlign="l"` standing in) is centred, as
+    // the source app draws it: every such button in the samples whose formatted text (below) says, says centre.
+    if shape.tag_name().name() == "btn" && shape.attribute("vertAlign") == Some("not") { st.align = Align::Center; }
     // `<fmtText>` is the text as formatted, with what the shape gives it by default: a button's text is centred there
     // while `defHorzAlign` says left. A paragraph's own `Justification` in `<text>` still wins.
     if let Some(j) = fmt_justification(shape) { st.align = j; }
@@ -2278,7 +2294,10 @@ mod tests {
             <checkShapeState name="Selected"><shapeLst>{}</shapeLst></checkShapeState></stateLst></checkBox>"#, inner("", fill), inner("", ""));
         let submit = format!(r#"<rect g="go" name="Submit">{LOC}{}</rect>"#, trigger("OnStateChange", "changeShapeState", "next",
             r#"<shape setStateG="go" setStateName="Normal" stateInclude="any" statesNot="are" stateName="Selected"><stateLst><g>c1</g><g>c2</g></stateLst></shape>"#));
-        let p = controls_project(&format!("{}{}{submit}", boxed("c1"), boxed("c2")));
+        // "all of" one object is that object being Selected, exactly.
+        let one = format!(r#"<rect g="go2" name="Submit 2">{LOC}{}</rect>"#, trigger("OnStateChange", "changeShapeState", "next",
+            r#"<shape setStateG="go2" setStateName="Normal" stateInclude="all" statesNot="are" stateName="Selected"><stateLst><g>c1</g></stateLst></shape>"#));
+        let p = controls_project(&format!("{}{}{submit}{one}", boxed("c1"), boxed("c2")));
         let o = &objects(&p)[0];
         let ck = o.check.as_ref().expect("a check box");
         assert_eq!(ck.box_fill, Rgba(0xF0, 0xF0, 0xF0, 255));
@@ -2287,8 +2306,8 @@ mod tests {
         assert!(o.states.is_empty() && o.fill.is_none(), "the box colors are not the object's fill");
         // "any of c1, c2 are Selected" watches each of them.
         let events: Vec<_> = p.slides[0].triggers.iter().map(|t| format!("{:?}", t.event)).collect();
-        assert_eq!(events, ["StateChanged(\"c1\", \"Selected\")", "StateChanged(\"c2\", \"Selected\")"], "{events:?}");
-        assert!(p.notes.iter().all(|n| !n.contains("not supported")), "{:?}", p.notes);
+        assert_eq!(events, ["StateChanged(\"c1\", \"Selected\")", "StateChanged(\"c2\", \"Selected\")", "StateChanged(\"c1\", \"Selected\")"], "{events:?}");
+        assert!(p.notes.iter().all(|n| !n.contains("not supported") && !n.contains("approximated") && !n.contains("enters or leaves")), "{:?}", p.notes);
     }
 
     #[test]
@@ -2580,5 +2599,32 @@ mod tests {
         assert!(t.iter().any(|t| matches!(t.event, Event::MediaEnded) && matches!(&t.owner, Owner::Object(g) if g == "s1")), "{t:?}");
         assert!(p.notes.iter().any(|n| n.contains("\"Intro.mp3\" starts partway")), "{:?}", p.notes);
         assert!(p.notes.iter().all(|n| !n.contains("not supported") && !n.contains("could not be matched")), "{:?}", p.notes);
+    }
+
+    /// A button made to act as the player's Next: its trigger is "when the user clicks Next" with the button as owner.
+    #[test]
+    fn a_button_acting_as_next_is_clicked_and_the_players_next_is_still_the_players() {
+        let nav = r#"<trigLst><trig g="T1"><data enabled="true" event="OnNextButtonClick" action="jumpToSlide" actSubType="next" NavigationIntent="Next"/></trig></trigLst>"#;
+        let p = slide_with(&format!(r#"<btn g="b" name="Next">{LOC}{nav}</btn>"#), "");
+        let t = &p.slides[0].triggers;
+        assert!(matches!((&t[0].owner, &t[0].event, &t[0].action), (Owner::Object(g), Event::Click, Action::NextSlide) if g == "b"), "{t:?}");
+        let story = r#"<story><propLst><prop><sz w="960" h="540"/></prop></propLst></story>"#;
+        let slide = format!(r#"<sld g="S" name="S">{}<shapeLst/><sldLayerLst/></sld>"#, nav.replace("T1", "T2"));
+        let p = import(package(&[("story/story.xml", story), ("story/slides/slide.xml", &slide)]), "t").unwrap();
+        assert!(matches!(p.slides[0].triggers[0].event, Event::NextButton), "on the slide it is the player's Next button");
+    }
+
+    /// A button's Hover and Disabled states list only what they change, and a button whose text placement was never
+    /// set is centred.
+    #[test]
+    fn button_states_keep_the_text_size_and_unset_buttons_are_centred() {
+        let state = |name: &str, font: &str| format!(r#"<state name="{name}"><shapeLst><btn name="Button" defHorzAlign="l" vertAlign="not"><bG>{font}</bG><textMargin l="-1" t="-1" r="-1" b="-1"/><text>&lt;Document&gt;&lt;Content&gt;&lt;Block&gt;&lt;Span Text="Go"/&gt;&lt;/Block&gt;&lt;/Content&gt;&lt;/Document&gt;</text></btn></shapeLst></state>"#);
+        let btn = format!(r#"<btn g="b" name="Go" defHorzAlign="l" vertAlign="not" initState="Normal">{LOC}<textMargin l="-1" t="-1" r="-1" b="-1"/><stateLst>{}{}{}</stateLst></btn>"#,
+            state("Normal", r#"<defaultFont sz="14" style="Bold"/>"#), state("Hover", r#"<defaultFont style="Bold"/>"#), state("Disabled", ""));
+        let p = slide_with(&btn, "");
+        let o = objects(&p)[0];
+        let looks: Vec<(f32, bool, Align)> = o.states.iter().map(|s| (s.style.size, s.style.bold, s.style.align)).collect();
+        assert_eq!(looks, vec![(14.0 * font_scale_for(960.0, 540.0), true, Align::Center); 3]);
+        assert_eq!(o.margins, [0.0; 4], "-1 is no margin set");
     }
 }
