@@ -5,12 +5,12 @@
 //! Converted: scenes and slides with their layers; the colors and backgrounds slides take
 //! from their layout and master; text with its formatting and links; shapes (rectangles,
 //! ovals, lines, freeforms and preset outlines), pictures (EMF vector pictures among them),
-//! tables, videos, hotspots, check boxes, sliders and dials; object states, entrance and
-//! exit effects and timeline timing; variables and triggers.
+//! tables, videos and sounds with their captions, hotspots, check boxes, sliders and dials;
+//! object states, entrance and exit effects and timeline timing; variables and triggers.
 //!
-//! Anything else, such as a sound object (its file is kept, but it is not placed on the
-//! slide), another kind of object not handled yet, or a trigger whose layer was deleted in
-//! the source app, is left out and listed in the import report.
+//! Anything else, such as a scrolling panel (what it holds is kept, but does not scroll),
+//! another kind of object not handled yet, or a trigger whose layer was deleted in the
+//! source app, is left out and listed in the import report.
 pub mod emf;
 
 use md5::{Digest, Md5};

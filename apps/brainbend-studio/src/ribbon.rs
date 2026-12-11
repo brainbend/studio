@@ -1907,7 +1907,7 @@ impl App {
                     });
                 });
             });
-            if matches!(obj.kind, Kind::Video) {
+            if matches!(obj.kind, Kind::Video | Kind::Audio) {
                 group(ui, "Captions", |ui| {
                     ui.vertical(|ui| {
                         ui.label(if obj.captions.is_some() { "Captions: attached" } else { "Captions: none" });

@@ -125,6 +125,51 @@ fn package_panos(project: &Project, files: &mut Vec<(String, Vec<u8>)>, urls: &m
     tags
 }
 
+/// The cues of a WebVTT file as (start ms, end ms, plain text). Tags such as `<v Name>` or `<i>` are dropped and the
+/// usual entities decoded; NOTE, STYLE and REGION blocks and anything that is not a cue are skipped.
+fn vtt_cues(src: &str) -> Vec<(u64, u64, String)> {
+    fn time(t: &str) -> Option<u64> {
+        let (hms, ms) = t.trim().rsplit_once(['.', ','])?;
+        let parts: Vec<u64> = hms.split(':').map(|p| p.parse().ok()).collect::<Option<_>>()?;
+        let secs = match parts[..] { [h, m, s] => h * 3600 + m * 60 + s, [m, s] => m * 60 + s, _ => return None };
+        Some(secs * 1000 + format!("{ms:0<3}").get(..3)?.parse::<u64>().ok()?)
+    }
+    fn plain(s: &str) -> String {
+        let mut out = String::new();
+        let mut in_tag = false;
+        for c in s.chars() {
+            match c { '<' => in_tag = true, '>' if in_tag => in_tag = false, _ if !in_tag => out.push(c), _ => {} }
+        }
+        out.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", "\u{a0}").replace("&lrm;", "").replace("&rlm;", "").replace("&amp;", "&")
+    }
+    let src = src.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
+    let mut cues = Vec::new();
+    for block in src.split("\n\n") {
+        let lines: Vec<&str> = block.lines().filter(|l| !l.trim().is_empty()).collect();
+        if lines.first().is_some_and(|l| l.starts_with("NOTE") || l.starts_with("STYLE") || l.starts_with("REGION")) { continue; }
+        let Some(at) = lines.iter().position(|l| l.contains("-->")) else { continue };
+        let (a, b) = lines[at].split_once("-->").unwrap_or_default();
+        let (Some(start), Some(end)) = (time(a), b.split_whitespace().next().and_then(time)) else { continue };
+        let text = lines[at + 1..].iter().map(|l| plain(l)).collect::<Vec<_>>().join("\n");
+        if end > start && !text.trim().is_empty() { cues.push((start, end, text)); }
+    }
+    cues
+}
+
+/// The captions of sounds go into the page as cues, because an `<audio>` element draws no captions of its own and a
+/// lesson opened from disk may not be allowed to read a caption file. The player shows them in a strip on the slide.
+fn audio_caption_cues(project: &Project, data: &Project) -> serde_json::Value {
+    let mut out = serde_json::Map::new();
+    for o in data.slides.iter().flat_map(|s| &s.layers).flat_map(|l| &l.objects) {
+        let (brainbend_doc::Kind::Audio, Some(key)) = (&o.kind, &o.captions) else { continue };
+        if out.contains_key(key) { continue; }
+        let Some(asset) = project.assets.get(key) else { continue };
+        let cues = vtt_cues(&String::from_utf8_lossy(&asset.bytes));
+        out.insert(key.clone(), serde_json::json!(cues));
+    }
+    serde_json::Value::Object(out)
+}
+
 /// A picture cropped to a shape gets its clip-path ready made, so the player needs no geometry.
 fn add_mask_clip(js: &mut serde_json::Value, o: &brainbend_doc::Object) {
     if let (Some(shape), Some(map)) = (o.mask, js.as_object_mut()) {
@@ -163,6 +208,7 @@ pub fn build(project: &Project, lms: Lms) -> Result<Vec<(String, Vec<u8>)>, Stri
         }
     }
     value["assetUrls"] = serde_json::to_value(&urls).map_err(|e| e.to_string())?;
+    value["captionCues"] = audio_caption_cues(project, &data);
     value["lms"] = serde_json::Value::String(lms.player_mode().into());
     // `<` is escaped so embedded text can never close the script element.
     let json = serde_json::to_string(&value).map_err(|e| e.to_string())?.replace('<', "\\u003c");
@@ -177,6 +223,8 @@ pub fn build(project: &Project, lms: Lms) -> Result<Vec<(String, Vec<u8>)>, Stri
 {font_css}html,body{{margin:0;height:100%;background:var(--p-body);overflow:hidden}}
 #stage{{position:absolute;left:50%;top:50%;transform-origin:center;background:#fff;overflow:hidden}}
 .slide,.layer{{position:absolute;inset:0}}
+#audio-captions{{position:absolute;left:50%;bottom:4%;transform:translateX(-50%);max-width:86%;width:max-content;box-sizing:border-box;padding:.25em .6em;border-radius:.25em;background:rgba(0,0,0,.78);color:#fff;font-family:Arial,Helvetica,sans-serif;line-height:1.35;text-align:center;white-space:pre-line;pointer-events:none;z-index:50}}
+#audio-captions[hidden]{{display:none}}
 .q{{position:absolute;inset:0;box-sizing:border-box;padding:110px 180px;background:#f4f6f9;font-family:"Open Sans",Arial,sans-serif;color:#1b2a3a;overflow:auto}}
 {qcss}
 .r-score{{font-size:200px;font-weight:800;color:#03539E;line-height:1.1}}
@@ -613,5 +661,10 @@ mod tests {
         assert!(html.contains("&lt;b&gt;x&lt;/b&gt;"));
         assert_eq!(html.matches("</script>").count(), 2);
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn caption_files_become_plain_cues() {
+        let src = "\u{feff}WEBVTT\r\n\r\nNOTE\r\nKind: captions\r\n00:00:09.000 --> 00:00:10.000\r\n\r\n00:00:00.050 --> 00:00:02.230\r\n<v Guide><i>Hello</i> &amp; welcome,\r\n\r\nid-2\r\n01:02.5 --> 01:04.000 align:start line:0\r\nline one\r\nline two\r\n\r\n00:00:05.000 --> 00:00:04.000\r\nbackwards\r\n";
+        assert_eq!(super::vtt_cues(src), vec![(50, 2230, "Hello & welcome,".to_string()), (62500, 64000, "line one\nline two".to_string())]);
     }
 }

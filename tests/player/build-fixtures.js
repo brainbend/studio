@@ -41,6 +41,7 @@ cargo('stateshapes', [path.join(out, 'stateshapes')]);
 cargo('clicks', [path.join(out, 'clicks')]);
 cargo('tabs', [path.join(out, 'tabs')]);
 cargo('pause', [path.join(out, 'pause')]);
+cargo('narration', [path.join(out, 'narration')]);
 cargo('playerui', [path.join(out, 'playerui')]);
 cargo('playerui', [path.join(out, 'playerui-right'), 'right']);
 cargo('playerui', [path.join(out, 'playerui-icons'), 'off', 'icons']);

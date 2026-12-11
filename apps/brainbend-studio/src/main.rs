@@ -2119,10 +2119,10 @@ impl App {
                     }
                 });
             }
-            // How the object is described to assistive technology: its alt text, whether it is decorative, how it is read, and a video's captions.
+            // How the object is described to assistive technology: its alt text, whether it is decorative, how it is read, and the captions of a video or sound.
             let role_applies = !matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Path(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_)) && obj.equation.is_none() && obj.marker.is_none();
             let alt_use = obj.alt_use(clickable, group_role);
-            if !matches!(alt_use, AltUse::Hidden) || role_applies || matches!(obj.kind, Kind::Video) {
+            if !matches!(alt_use, AltUse::Hidden) || role_applies || matches!(obj.kind, Kind::Video | Kind::Audio) {
                 ribbon::format_panel::section(ui, "accessibility", "Accessibility", false, |ui| {
                     match alt_use {
                         AltUse::Hidden => {}
@@ -2153,7 +2153,7 @@ impl App {
                             });
                         });
                     }
-                    if matches!(obj.kind, Kind::Video) {
+                    if matches!(obj.kind, Kind::Video | Kind::Audio) {
                         let name = if obj.captions.is_some() { "Captions Attached" } else { "Choose Captions (.vtt)…" };
                         panel::row(ui, "Captions", "", |ui, _| { if panel::button(ui, name, "").clicked() { w.want_captions = Some((li, oi)); } });
                         if obj.captions.is_some() { panel::row(ui, "", "", |ui, _| { if panel::button(ui, "Remove Captions", "").clicked() { obj.captions = None; changed = true; } }); }

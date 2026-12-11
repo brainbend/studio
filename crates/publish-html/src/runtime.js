@@ -314,6 +314,11 @@
               if (t.event === 'MediaEnded' && t.owner.Object === o.id) runTrigger(t);
             });
           });
+          // A sound's captions come with the page as cues (an audio element draws none) and show in the slide's caption strip.
+          if (o.kind === 'Audio' && o.captions && P.captionCues && P.captionCues[o.captions]) {
+            media._cues = P.captionCues[o.captions];
+            ['play', 'pause', 'timeupdate', 'seeked', 'ended'].forEach(function (ev) { media.addEventListener(ev, refreshCaptions); });
+          }
           if (o.kind === 'Video') {
             media.setAttribute('playsinline', '');
             if (o.captions && P.assetUrls[o.captions]) {
@@ -1665,6 +1670,7 @@
         if (t.event === 'LayerStart' && t.owner.Layer === id) runTrigger(t);
       });
     }
+    refreshCaptions();
   }
   // A layer with "pause the base layer" stops the slide's timeline and its media while it shows (an interactive video's
   // questions), and everything runs on from where it stopped once the last such layer hides.
@@ -1682,6 +1688,7 @@
       startLayer(slides[si].layers[0].id, base.pausedAt - base.startedAt);
       (base.wasPlaying || []).forEach(function (m) { try { var pr = m.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} });
     }
+    refreshCaptions();
   }
   // Base-layer objects that a layer hides while it shows ("hide objects on base layer").
   function hideBaseFor(layerId, on) {
@@ -1695,8 +1702,44 @@
     });
   }
   function pauseMedia(root) {
-    Array.prototype.forEach.call(root.querySelectorAll('video,audio'), function (m) { try { m.pause(); } catch (e) {} });
+    Array.prototype.forEach.call(root.querySelectorAll('video,audio'), function (m) { m._capLive = false; try { m.pause(); } catch (e) {} });
+    refreshCaptions();
   }
+  // The caption strip for sounds. It shows the cues of every captioned sound that is playing on what is on screen, one
+  // line each, in the order they started. A sound paused by the learner keeps its line; one paused because a layer
+  // opened over the slide gives way to that layer's own sounds; leaving the slide or layer clears it.
+  var capStrip = null, captionsShown = true, capOrder = 0;
+  function refreshCaptions() {
+    if (!P.captionCues) return;
+    var lines = [];
+    if (captionsShown && cur >= 0) {
+      Array.prototype.forEach.call(slideEls[cur].querySelectorAll('audio'), function (m) {
+        if (!m._cues || !m._capLive || m.ended) return;
+        var layerEl = m.closest('.layer');
+        if (layerEl && layerEl.style.display === 'none') return;
+        var base = layers[slides[cur].layers[0].id];
+        var heldByLayer = base && base.paused && Object.keys(pausing[cur] || {}).some(function (k) { return k !== '__user'; });
+        if (heldByLayer && base.el.contains(m)) return;
+        var ms = m.currentTime * 1000;
+        var text = m._cues.filter(function (c) { return ms >= c[0] && ms < c[1]; }).map(function (c) { return c[2]; }).join('\n');
+        if (text) lines.push([m._capOrder || 0, text]);
+      });
+    }
+    lines.sort(function (a, b) { return a[0] - b[0]; });
+    var text = lines.map(function (l) { return l[1]; }).join('\n');
+    if (!capStrip) {
+      if (!text) return;
+      capStrip = el('div'); capStrip.id = 'audio-captions'; capStrip.setAttribute('aria-hidden', 'true');
+      capStrip.style.fontSize = Math.round(slides[0].height * 0.04) + 'px';
+      stage.appendChild(capStrip);
+    }
+    if (capStrip.textContent !== text) capStrip.textContent = text;
+    capStrip.hidden = !text;
+  }
+  document.addEventListener('play', function (ev) {
+    var m = ev.target;
+    if (m && m._cues) { m._capLive = true; m._capOrder = ++capOrder; }
+  }, true);
   function hideLayer(id) {
     var l = layers[id]; if (!l || l.base) return;
     pauseMedia(l.el);
@@ -1711,6 +1754,7 @@
     l.layer.objects.forEach(function (o) {
       var e = objects[o.id]; e.state = o.initial_state; draw(e);
     });
+    refreshCaptions();
   }
   function resetSlide(si) {
     slides[si].layers.forEach(function (layer, li) {
@@ -2214,7 +2258,7 @@
       });
     }
     var setSpeed = function (i) { speedAt = i; medias().forEach(applyMedia); };
-    var setCaptions = function (on) { captionsOn = on; medias().forEach(applyMedia); };
+    var setCaptions = function (on) { captionsOn = captionsShown = on; medias().forEach(applyMedia); refreshCaptions(); };
     if (PC.captions && PC.speed) {
       // With both on, they share one settings menu so the bar stays short.
       var gb = control('settings', 'Settings', 'settings'); gb.setAttribute('aria-haspopup', 'menu'); gb.setAttribute('aria-expanded', 'false');
@@ -2431,6 +2475,7 @@
     slide.triggers.forEach(function (t) { if (t.event === 'SlideStart') runTrigger(t); });
     reportProgress();
     stage.dataset.slide = String(i);
+    refreshCaptions();
   }
 
   // ---- key presses: triggers owned by the slide, a visible layer, or a visible object ---------

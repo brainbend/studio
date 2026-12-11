@@ -1565,6 +1565,47 @@ test('a layer that pauses the base layer stops its timeline while it shows, and 
   assert.deepEqual(errors, []);
 });
 
+test('the captions of a sound show in a strip on the slide while it plays, follow the Captions control, and give way to a layer\'s sound', async () => {
+  const { w, errors } = boot(fixture('narration'));
+  await sleep(100);
+  // jsdom plays nothing: set where each sound is and send the events a browser would.
+  const at = (m, s, ev) => { Object.defineProperty(m, 'currentTime', { configurable: true, writable: true, value: s }); m.dispatchEvent(new w.Event(ev)); };
+  const strip = () => $(w, '#audio-captions');
+  const showing = () => (strip() && !strip().hidden ? strip().textContent : '');
+  const [narr, tip] = $$(w, 'audio');
+  assert.ok(narr && tip, 'both sounds are on the page');
+  at(narr, 0, 'play');
+  assert.equal(showing(), '', 'nothing is said yet');
+  at(narr, 1, 'timeupdate');
+  assert.equal(showing(), 'Welcome to the course.', 'tags are dropped');
+  assert.equal(strip().getAttribute('aria-hidden'), 'true', 'screen readers hear the sound itself');
+  assert.equal(strip().parentElement.id, 'stage', 'the strip is on the slide and scales with it');
+  at(narr, 3, 'timeupdate');
+  assert.equal(showing(), 'Safety & you,\nline two.', 'both lines of the cue, with the entity decoded');
+  at(narr, 2.2, 'timeupdate');
+  assert.equal(showing(), '', 'between cues the strip goes away');
+  at(narr, 3, 'pause');
+  assert.equal(showing(), 'Safety & you,\nline two.', 'paused by the learner, the line stays');
+  // The Captions control turns it off and on.
+  const cc = $(w, '#nav .ctl-captions');
+  click(w, cc);
+  assert.equal(cc.getAttribute('aria-pressed'), 'false');
+  assert.equal(showing(), '', 'captions off');
+  click(w, cc);
+  assert.equal(showing(), 'Safety & you,\nline two.', 'captions on again');
+  // A layer that pauses the base layer opens: the narration's line gives way to the layer's own sound.
+  click(w, $$(w, '.obj').find((o) => o.textContent === 'Open'));
+  assert.equal(showing(), '', 'the paused narration shows nothing over the layer');
+  at(tip, 0, 'play');
+  at(tip, 2, 'timeupdate');
+  assert.equal(showing(), 'A tip on the layer.');
+  // Leaving the slide clears it.
+  click(w, $$(w, '#nav button').find((b) => b.getAttribute('aria-label') === 'Next'));
+  assert.equal(currentSlide(w), 1);
+  assert.equal(showing(), '', 'nothing carries over to the next slide');
+  assert.deepEqual(errors, []);
+});
+
 // jsdom does no layout, so say how big the sidebar and the top bar are.
 const sidebarSizes = (w) => {
   Object.defineProperty(w.HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return this.id === 'menu' ? 280 : 0; } });
