@@ -15,6 +15,7 @@ pub(super) fn kind_icon(o: &Object) -> char {
         Kind::Slider(_) => ribbon::SLIDERS,
         Kind::Web(_) => ribbon::GLOBE,
         Kind::Pano(_) => ribbon::PANORAMA,
+        Kind::Panel(_) => ribbon::SCROLL,
         Kind::Input(_) => ribbon::TEXTBOX,
         _ => if o.check.is_some() { ribbon::CHECK } else if o.has_button_states() { ribbon::CLICK } else { ribbon::RECT },
     }

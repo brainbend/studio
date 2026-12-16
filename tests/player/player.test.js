@@ -1276,6 +1276,29 @@ test('a web object is a titled frame for an http(s) address only', () => {
   assert.deepEqual(errors, []);
 });
 
+test('a scrolling panel holds its members in a scrolling box, keeping their places and order', () => {
+  const { w, errors } = boot(fixture('panel'));
+  const panel = $$(w, '.obj.panel');
+  assert.equal(panel.length, 1);
+  const box = panel[0].querySelector('.panel-scroll');
+  assert.ok(box, 'the panel has a scrolling box');
+  assert.equal(box.getAttribute('role'), 'region');
+  assert.equal(box.getAttribute('aria-label'), 'Quote', 'named by its alt text');
+  assert.equal(box.tabIndex, 0, 'it can be scrolled from the keyboard');
+  assert.equal(panel[0].style.overflow, 'hidden', 'the panel clips what it holds');
+  const inside = [...box.querySelectorAll('.obj')].map((n) => n.textContent.trim().split('\n')[0]);
+  assert.deepEqual(inside, ['Host', 'Line 1 of a long quote.'], 'the members, in their order on the layer');
+  // Members keep their slide coordinates; the content is shifted back by the panel's corner and its 2px outline.
+  const content = box.querySelector('.panel-content');
+  assert.equal(content.style.left, '-702px');
+  assert.equal(content.style.top, '-202px');
+  assert.equal(box.querySelector('.obj').style.top, '210px');
+  // Next is not a member, so it stays on the layer.
+  const next = $$(w, '.obj').find((n) => n.textContent.trim() === 'Next');
+  assert.ok(!next.closest('.panel'));
+  assert.deepEqual(errors, []);
+});
+
 test('slide number text shows each slide its own place in the lesson', () => {
   const { w, errors } = boot(fixture('slidenum'));
   const texts = $$(w, '.slide .obj .label').map((l) => l.textContent);

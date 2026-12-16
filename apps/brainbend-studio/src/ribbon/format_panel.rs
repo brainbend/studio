@@ -207,7 +207,7 @@ impl App {
         let mut changed = false;
         let is_media = matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Web(_) | Kind::Pano(_) | Kind::Unsupported(_));
         let is_line = matches!(obj.kind, Kind::Line | Kind::LineUp);
-        let has_text = !is_media && !is_line && !matches!(obj.kind, Kind::Path(_) | Kind::Hotspot);
+        let has_text = !is_media && !is_line && !matches!(obj.kind, Kind::Path(_) | Kind::Hotspot | Kind::Panel(_));
         let draws = !matches!(obj.kind, Kind::Video | Kind::Audio | Kind::Web(_) | Kind::Pano(_) | Kind::Unsupported(_) | Kind::Hotspot);
         // What belongs to this kind of object comes first (a picture's crop, a table's rows, a button's styles).
         if self.format_title().is_some() {

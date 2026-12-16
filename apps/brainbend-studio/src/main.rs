@@ -17,6 +17,7 @@ mod native_menu;
 #[cfg(target_os = "macos")]
 mod mac_window;
 mod panos;
+mod scroll_panels;
 mod icons;
 mod markers;
 mod backstage;
@@ -848,6 +849,8 @@ struct SideWants {
     want_captions: Option<(usize, usize)>,
     want_equation: Option<(usize, usize)>,
     want_pano: Option<(usize, usize)>,
+    /// Put an object (layer, object) in a scrolling panel (its id), or take it out of one.
+    want_panel: Option<(usize, usize, Option<String>)>,
     want_thumb: Option<(usize, usize)>,
     restore_ratio: bool,
     want_poster: Option<(usize, usize, PosterWant)>,
@@ -1994,6 +1997,7 @@ impl App {
                 s.layers.get(li).and_then(|l| l.objects.get(oi)).is_some_and(|o| s.has_click_trigger(&o.id))
             };
             let group_role = proj.slide(slide_idx).group_role(li, oi);
+            let layer_now = proj.slide(slide_idx).layers.get(li).cloned();
             let Some(obj) = proj.slide_mut(slide_idx).layers.get_mut(li).and_then(|l| l.objects.get_mut(oi)) else { return; };
             let mut changed = false;
             // What is selected, in the main color, with the Format Painter beside it.
@@ -2049,6 +2053,7 @@ impl App {
                 ui.weak("Some sites refuse to be shown inside another page. Add alt text above: it names the frame for screen readers.");
             }
             }); }
+            if let Some((k, panel)) = layer_now.as_ref().and_then(|l| App::panel_properties(ui, l, oi)) { w.want_panel = Some((li, k, panel)); }
             if matches!(obj.kind, Kind::Video | Kind::Audio) {
                 ribbon::format_panel::section(ui, "playback", "Playback", true, |ui| {
                     let m = &mut obj.media;
@@ -2102,7 +2107,7 @@ impl App {
             }
             // A check box or a dial: an object is one or the other, chosen in one bar.
             let can_check = matches!(obj.kind, Kind::Text | Kind::Rect);
-            let can_dial = !matches!(obj.kind, Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Slider(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_));
+            let can_dial = !matches!(obj.kind, Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Slider(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Panel(_) | Kind::Input(_) | Kind::Unsupported(_));
             if can_check || can_dial {
                 let on = obj.check.is_some() || obj.dial.is_some();
                 ribbon::format_panel::section(ui, &format!("interactive-{}", obj.id), "Make Interactive", on, |ui| { changed |= controls::interactive_editor(ui, obj, &num_vars, can_check, can_dial); });
@@ -2120,7 +2125,7 @@ impl App {
                 });
             }
             // How the object is described to assistive technology: its alt text, whether it is decorative, how it is read, and the captions of a video or sound.
-            let role_applies = !matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Path(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_)) && obj.equation.is_none() && obj.marker.is_none();
+            let role_applies = !matches!(obj.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Path(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Panel(_) | Kind::Input(_) | Kind::Slider(_)) && obj.equation.is_none() && obj.marker.is_none();
             let alt_use = obj.alt_use(clickable, group_role);
             if !matches!(alt_use, AltUse::Hidden) || role_applies || matches!(obj.kind, Kind::Video | Kind::Audio) {
                 ribbon::format_panel::section(ui, "accessibility", "Accessibility", false, |ui| {
@@ -2445,10 +2450,12 @@ fn gradient_t(rect: egui::Rect, angle: f32, p: egui::Pos2) -> f32 {
     (p - rect.center()).dot(dir) / len.max(1.0) + 0.5
 }
 
-/// The topmost visible object at `p` (slide coordinates), as (layer, object) indices.
-fn hit_object(slide: &Slide, shown: &[usize], p: egui::Vec2, scale: f32) -> Option<(usize, usize)> {
+/// The topmost visible object at `p` (slide coordinates), as (layer, object) indices. `selected` is the selection: a
+/// scrolling panel's objects can be picked outside its frame only while it is being edited.
+fn hit_object(slide: &Slide, shown: &[usize], p: egui::Vec2, scale: f32, selected: Option<(usize, usize)>) -> Option<(usize, usize)> {
     for &li in shown.iter().rev() {
-        for (oi, o) in slide.layers[li].objects.iter().enumerate().rev() {
+        let sel = selected.filter(|s| s.0 == li).map(|s| s.1);
+        let test = |o: &Object, p: egui::Vec2| -> bool {
             // Lines are thin (or zero-width): give them a few pixels of grab area.
             let pad = if matches!(o.kind, Kind::Line | Kind::LineUp) { 6.0 / scale } else { 0.0 };
             // Turned objects are tested in their own frame.
@@ -2460,11 +2467,13 @@ fn hit_object(slide: &Slide, shown: &[usize], p: egui::Vec2, scale: f32) -> Opti
             if p.x >= o.x - pad && p.x <= o.x + o.w + pad && p.y >= o.y - pad && p.y <= o.y + o.h + pad {
                 // A hotspot with an outline is picked only inside it, so the ones under its bounding box stay reachable.
                 if let (Kind::Hotspot, Some(area)) = (&o.kind, o.hit_area.as_ref().filter(|a| a.len() > 2)) {
-                    if !outline::contains(area, ((p.x - o.x) / o.w.max(1.0), (p.y - o.y) / o.h.max(1.0))) { continue; }
+                    if !outline::contains(area, ((p.x - o.x) / o.w.max(1.0), (p.y - o.y) / o.h.max(1.0))) { return false; }
                 }
-                return Some((li, oi));
+                return true;
             }
-        }
+            false
+        };
+        if let Some(oi) = scroll_panels::hit_in(&slide.layers[li].objects, sel, p, &test) { return Some((li, oi)); }
     }
     None
 }
@@ -4765,7 +4774,7 @@ impl App {
         let slide = self.view.slide;
         let mut at = 0;
         if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(slide).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) {
-            if matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_) | Kind::Unsupported(_)) { return; }
+            if matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Web(_) | Kind::Pano(_) | Kind::Panel(_) | Kind::Input(_) | Kind::Slider(_) | Kind::Unsupported(_)) { return; }
             let chars: Vec<char> = o.text.chars().collect();
             let n = chars.len();
             let (a, b) = match (part, caret) {
@@ -5623,6 +5632,8 @@ impl App {
             let id = slide.layers[li].objects.remove(oi).id;
             slide.triggers.retain(|t| !matches!(&t.owner, Owner::Object(o) if *o == id));
         }
+        // A deleted object leaves the panel that held it; what a deleted panel held stays on the slide.
+        slide.tidy_panels();
         self.view.selected = None;
         self.view.multi.clear();
     }
@@ -5676,6 +5687,12 @@ impl App {
             o.y += 24.0;
             copies.push(o);
         }
+        // A copied panel holds the copies of what it held that were copied with it.
+        let olds: Vec<String> = sel.iter().map(|&(l, k)| self.project.as_ref().unwrap().slide(self.view.slide).layers[l].objects[k].id.clone()).collect();
+        let renamed: HashMap<String, String> = olds.into_iter().zip(copies.iter().map(|c| c.id.clone())).collect();
+        for c in copies.iter_mut() {
+            if let Kind::Panel(p) = &mut c.kind { p.members = p.members.iter().filter_map(|m| renamed.get(m).cloned()).collect(); }
+        }
         self.snapshot();
         let layer = &mut self.project.as_mut().unwrap().slide_mut(self.view.slide).layers[li];
         let first = layer.objects.len();
@@ -5698,6 +5715,8 @@ impl App {
         if self.project.is_none() { return; }
         o.id = self.new_id("obj");
         o.group = None;
+        // A pasted panel starts empty: what it held stays with the panel it was copied from.
+        if let Kind::Panel(p) = &mut o.kind { p.members.clear(); }
         o.x += 24.0;
         o.y += 24.0;
         self.clipboard = Some(o.clone());
@@ -5726,9 +5745,11 @@ impl App {
     }
 
     fn nudge_selected(&mut self, dx: f32, dy: f32) {
-        let sel = self.selection();
+        let mut sel = self.selection();
         if sel.is_empty() { return; }
         self.snapshot_if_new_edit();
+        // A scrolling panel takes what it holds with it.
+        sel.extend(self.panel_passengers(self.view.slide, &sel));
         for (li, oi) in sel {
             if let Some(o) = self.project.as_mut().and_then(|p| p.slide_mut(self.view.slide).layers.get_mut(li)).and_then(|l| l.objects.get_mut(oi)) {
                 o.x += dx;
@@ -6785,7 +6806,16 @@ impl App {
         let to_screen = |x: f32, y: f32, w: f32, h: f32| {
             egui::Rect::from_min_size(origin + egui::vec2(x, y) * scale, egui::vec2(w, h) * scale)
         };
-        for (oi, o) in objects.iter().enumerate() {
+        // Back to front, a scrolling panel's objects straight after it and clipped to it (see `scroll_panels`).
+        let sel_here = selected.filter(|s| s.0 == li).map(|s| s.1);
+        let plan = scroll_panels::paint_plan(objects, sel_here, &|o| to_screen(o.x, o.y, o.w, o.h));
+        for (oi, clip, faded) in plan {
+            let o = &objects[oi];
+            let clipped;
+            let painter: &egui::Painter = match clip {
+                Some(c) => { let mut p = painter.with_clip_rect(c); if faded { p.multiply_opacity(scroll_panels::FADED); } clipped = p; &clipped }
+                None => painter,
+            };
             let r = to_screen(o.x, o.y, o.w, o.h);
             if o.hidden {
                 // Hidden objects are not part of the published lesson: outline only, and only on request.
@@ -8065,6 +8095,7 @@ fn kind_name(k: &Kind) -> &'static str {
         Kind::Slider(_) => "Slider",
         Kind::Web(_) => "Web object",
         Kind::Pano(_) => "360° image",
+        Kind::Panel(_) => "Scrolling panel",
         Kind::Input(f) => if f.numeric { "Number entry" } else { "Text entry" },
         Kind::Unsupported(_) => "Unsupported object",
     }
@@ -8275,6 +8306,7 @@ impl App {
         }
         if let Some(t) = wants.want_equation { self.open_equation_dialog(Some(t)); }
         if let Some(t) = wants.want_pano { self.open_pano_dialog(t); }
+        if let Some((li, k, panel)) = wants.want_panel { self.set_object_panel(slide_idx, li, k, panel.as_deref()); }
         if let Some((li, oi, want)) = wants.want_poster {
             let key = match want {
                 PosterWant::Picture => self.load_image_asset_titled("Choose Poster Frame").map(|(k, _, _, _)| k),
@@ -8989,7 +9021,7 @@ impl App {
                     _ => egui::CursorIcon::ResizeHorizontal,
                 });
             } else if !drawing && !outlining && !cropping && !rotate_at(hp) && path_at(hp).is_none() && border_at(hp).is_none()
-                && (hit_object(&slide, &shown, to_slide(hp), scale).is_some() || sel_rect.is_some_and(|r| inside_frame(r, sel_rot, hp))) {
+                && (hit_object(&slide, &shown, to_slide(hp), scale, self.view.selected).is_some() || sel_rect.is_some_and(|r| inside_frame(r, sel_rot, hp))) {
                 // Anywhere else on an object: it can be dragged.
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
             }
@@ -9001,7 +9033,7 @@ impl App {
             ctx.data_mut(|d| d.insert_temp(egui::Id::new("spell-canvas-pick"), word.map(|(_, w, l, o)| (w, l, o))));
             // Right-clicking an object outside the selection selects it (or clears the selection on empty canvas).
             if let Some(pos) = resp.interact_pointer_pos() {
-                match hit_object(&slide, &shown, to_slide(pos), scale) {
+                match hit_object(&slide, &shown, to_slide(pos), scale, self.view.selected) {
                     Some(h) if sel_all.contains(&h) && self.view.selected != Some(h) && slide.layers[h.0].objects[h.1].table.is_some() && self.selected_object().is_some_and(|s| s.group == slide.layers[h.0].objects[h.1].group) => {
                         // Right-clicking another cell of the selected table: table commands act on that cell.
                         self.view.selected = Some(h);
@@ -9104,7 +9136,7 @@ impl App {
                     self.view.drag = Some(if sel_all.len() > 1 { DragMode::ResizeGroup(hx, hy) } else { DragMode::Resize(hx, hy) });
                 } else {
                     let p = to_slide(pos);
-                    let hit = hit_object(&slide, &shown, p, scale);
+                    let hit = hit_object(&slide, &shown, p, scale, self.view.selected);
                     let shift = ctx.input(|i| i.modifiers.shift);
                     let in_sel = hit.is_some_and(|h| sel_all.contains(&h));
                     let same_table = hit.and_then(|(hl, ho)| {
@@ -9165,7 +9197,7 @@ impl App {
                         self.open_pano_dialog((li, oi));
                     } else if matches!(o.kind, Kind::Hotspot) {
                         if !outlining && !drawing { self.begin_outline(); }
-                    } else if o.icon.is_none() && !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Unsupported(_)) {
+                    } else if o.icon.is_none() && !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Web(_) | Kind::Pano(_) | Kind::Panel(_) | Kind::Input(_) | Kind::Unsupported(_)) {
                         self.view.editing = Some((li, oi));
                         self.view.editing_old = o.text.clone();
                         self.snapshot();
@@ -9333,7 +9365,9 @@ impl App {
                     }
                 }
                 if let Some((dx, dy)) = group_delta {
-                    for &(l, k) in sel_all.iter().filter(|s| **s != (li, oi)) {
+                    // A scrolling panel takes what it holds with it.
+                    let riders = self.panel_passengers(slide_idx, &sel_all);
+                    for &(l, k) in sel_all.iter().filter(|s| **s != (li, oi)).chain(riders.iter()) {
                         if let Some(o) = self.project.as_mut().unwrap().slide_mut(slide_idx).layers.get_mut(l).and_then(|ly| ly.objects.get_mut(k)) {
                             o.x += dx;
                             o.y += dy;
@@ -10902,6 +10936,22 @@ mod tests {
         let mut h = harness(a);
         h.run_steps(4);
         { use egui_kittest::kittest::Queryable; assert_eq!(h.get_all_by_label("H2").count(), 1, "the heading shows its level; the ordinary text keeps its icon"); assert!(h.query_by_label("H1").is_none()); }
+    }
+
+    #[test]
+    fn gui_a_panel_clips_what_it_holds_and_shows_the_rest_faded_while_selected() {
+        let mut a = crate::scroll_panels::tests::studio_with_quote();
+        a.insert_scroll_panel();
+        // Make the panel shorter than the quote, so most of it is hidden.
+        a.project.as_mut().unwrap().slides[0].layers[0].objects[0].h = 260.0;
+        a.view.selected = None;
+        let mut h = harness(a);
+        h.run_steps(4);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("scroll-panel.png")).unwrap(); }
+        h.state_mut().view.selected = Some((0, 0));
+        h.run_steps(4);
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::Path::new(&dir).join("scroll-panel-selected.png")).unwrap(); }
+        { use egui_kittest::kittest::Queryable; assert!(h.query_by_label("Take Out").is_some(), "Properties lists what the panel holds"); }
     }
 
     #[test]
@@ -12716,7 +12766,7 @@ mod tests {
         let labels = App::insert_leaf_labels();
         let count = |a: &App| a.project.as_ref().unwrap().slides[0].layers[li].objects.len();
         let before = count(&a);
-        for (n, l) in labels.iter().enumerate() { if ["Button", "Slider", "Video", "Audio", "Web Object", "360° Image"].contains(l) { a.insert_leaf_act(n); } }
+        for (n, l) in labels.iter().enumerate() { if ["Button", "Slider", "Video", "Audio", "Web Object", "360° Image", "Scrolling Panel"].contains(l) { a.insert_leaf_act(n); } }
         assert_eq!(count(&a), before, "nothing that a state cannot hold was added");
         let n = labels.iter().position(|l| *l == "Text Box").unwrap();
         a.insert_leaf_act(n);
@@ -14063,7 +14113,7 @@ mod tests {
 
     #[test]
     fn gui_the_insert_bar_shows_only_the_objects_chosen_and_the_rest_stay_in_the_menu_and_search() {
-        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
+        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Scrolling Panel", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
         let hidden = ["Hyperlink", "Slider", "Dial", "Video", "Audio"];
         let count = |show: bool, left_off: &[&str]| {
             let mut a = app();
@@ -15509,7 +15559,7 @@ mod tests {
     #[test]
     fn the_insert_bar_has_a_button_for_every_object_and_one_click_adds_it() {
         use egui_kittest::kittest::Queryable;
-        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
+        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Scrolling Panel", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
         let count = |show: bool| {
             let mut a = app();
             a.show_insert_bar = show;
@@ -19782,8 +19832,8 @@ mod tests {
         spot.hit_area = Some(vec![(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]);
         let mut slide = Slide::new("s", "S", 1920.0, 1080.0);
         slide.layers[0].objects = vec![under, spot];
-        assert_eq!(hit_object(&slide, &[0], egui::vec2(100.0, 100.0), 1.0), Some((0, 1)), "inside the triangle: the hotspot");
-        assert_eq!(hit_object(&slide, &[0], egui::vec2(350.0, 350.0), 1.0), Some((0, 0)), "in its box but outside the triangle: what is under it");
+        assert_eq!(hit_object(&slide, &[0], egui::vec2(100.0, 100.0), 1.0, None), Some((0, 1)), "inside the triangle: the hotspot");
+        assert_eq!(hit_object(&slide, &[0], egui::vec2(350.0, 350.0), 1.0, None), Some((0, 0)), "in its box but outside the triangle: what is under it");
     }
 
     #[test]

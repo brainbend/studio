@@ -247,6 +247,25 @@ fn object_html(o: &Object, p: &Project) -> String {
     format!("<div class=\"obj\" style=\"{style}\">{inner}</div>")
 }
 
+/// A slide's objects, back to front. A scrolling panel shows what it holds clipped to its frame, scrolled to the top,
+/// as the learner first sees it.
+fn objects_html(objects: &[Object], p: &Project) -> String {
+    let mut out = String::new();
+    let order = stacking_order(objects);
+    let mut k = 0;
+    while k < order.len() {
+        let o = &objects[order[k]];
+        out.push_str(&object_html(o, p));
+        k += 1;
+        let Kind::Panel(sp) = &o.kind else { continue };
+        let mut inner = String::new();
+        while k < order.len() && sp.members.contains(&objects[order[k]].id) { inner.push_str(&object_html(&objects[order[k]], p)); k += 1; }
+        if o.hidden || inner.is_empty() { continue; }
+        let _ = write!(out, "<div style=\"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;overflow:hidden\"><div style=\"position:absolute;left:{}px;top:{}px\">{inner}</div></div>", o.x, o.y, o.w, o.h, -o.x, -o.y);
+    }
+    out
+}
+
 /// The question as a handout shows it. With `answers` the correct answers are shown (ticked, outlined, listed); without,
 /// it is a blank worksheet, and anything that would give an answer away by its order is put in alphabetical order.
 fn question_html(q: &Question, project: &Project, answers: bool) -> String {
@@ -446,7 +465,7 @@ pub fn print_html_with(project: &Project, options: &HandoutOptions) -> String {
     let p = &flat;
     let per_page = options.per_page.clamp(1, 3) as usize;
     let portrait = options.orientation == HandoutOrientation::Portrait;
-    let has_notes_area = options.note_lines || options.slide_notes || options.alt_text;
+    let has_notes_area = options.note_lines || options.slide_notes || options.alt_text || p.has_overflowing_panels();
     // The page, as a grid of cells: portrait stacks the slides, landscape puts them side by side. A slide that has notes
     // area to itself either sits above it (stacked) or beside it (when the cell is wide and short, or a column of three).
     let (page_w, page_h): (f32, f32) = if portrait { (180.0, 248.0) } else { (265.0, 178.0) };
@@ -460,7 +479,7 @@ pub fn print_html_with(project: &Project, options: &HandoutOptions) -> String {
         let bg = bg_css(slide.background.as_ref(), p, slide.width, slide.height);
         let objects = slide.layers.first().map(|l| l.objects.as_slice()).unwrap_or(&[]);
         let body = match &slide.kind {
-            SlideKind::Normal => objects.iter().map(|o| object_html(o, p)).collect::<String>(),
+            SlideKind::Normal => objects_html(objects, p),
             SlideKind::Question(q) => question_html(q, p, options.correct_answers),
             SlideKind::Results => "<div class=\"qa\"><h2>Results</h2><p>The player shows the learner's score, pass or fail, and a Retry button here.</p></div>".to_string(),
         };
@@ -477,6 +496,11 @@ pub fn print_html_with(project: &Project, options: &HandoutOptions) -> String {
         let mut extras = String::new();
         if options.slide_notes && !slide.notes.trim().is_empty() {
             let _ = write!(extras, "<div class=\"x\"><strong>Notes</strong> {}</div>", esc(slide.notes.trim()));
+        }
+        // Paper cannot scroll: what a scrolling panel holds beyond its frame is printed in full.
+        for (panel, paras) in overflowing_panels(objects) {
+            let text: String = paras.iter().map(|t| format!("<div>{}</div>", esc(t))).collect();
+            let _ = write!(extras, "<div class=\"x\"><strong>{} (scrolls)</strong>{text}</div>", esc(&panel.name));
         }
         if options.alt_text {
             let items: String = objects.iter().filter(|o| !o.decorative && !o.alt.trim().is_empty()).map(|o| format!("<li>{}: {}</li>", esc(&o.name), esc(o.alt.trim()))).collect();
@@ -535,6 +559,23 @@ body{{font-family:'Open Sans',Arial,sans-serif;margin:0;color:#222}}\
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handout_clips_a_scrolling_panel_and_prints_what_it_hides_beside_the_slide() {
+        let mut p = Project::new("t");
+        let mut s = Slide::new("s", "Quote", 1920.0, 1080.0);
+        let mut quote = Object::new("q", "Quote", Kind::Text, 110.0, 110.0, 600.0, 900.0);
+        quote.text = "First line\nLast line".into();
+        let panel = Object::new("p", "Quote panel", Kind::Panel(ScrollPanel { members: vec!["q".into()] }), 100.0, 100.0, 620.0, 300.0);
+        s.layers[0].objects = vec![quote, panel];
+        p.slides = vec![s];
+        let html = print_html(&p);
+        assert!(html.contains("left:100px;top:100px;width:620px;height:300px;overflow:hidden"), "the quote is clipped to the panel");
+        assert!(html.contains("<strong>Quote panel (scrolls)</strong><div>First line</div><div>Last line</div>"), "and printed in full");
+        // A panel whose content fits prints as it is.
+        p.slides[0].layers[0].objects[0].h = 200.0;
+        assert!(!print_html(&p).contains("(scrolls)"));
+    }
 
     #[test]
     fn base64_matches_known_vectors() {

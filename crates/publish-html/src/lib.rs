@@ -309,6 +309,9 @@ body.side-anim #stage{{transition:transform .22s ease,left .22s ease}}
 @keyframes mk-in{{from{{opacity:0;transform:scale(.88) translateY(6px)}}to{{opacity:1;transform:none}}}}
 @media (prefers-reduced-motion:reduce){{.marker-card.mk-show{{animation:none}}}}
 .obj .label{{margin:0;position:absolute;inset:0;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;white-space:pre-wrap}}
+.obj.panel>.panel-scroll{{position:absolute;inset:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain}}
+.obj.panel>.panel-scroll:focus-visible{{outline:3px solid #1a1a1a;outline-offset:-3px}}
+.panel-content{{position:absolute;width:0;height:0}}
 </style></head>
 <body><main id="stage" aria-label="{title}"></main>
 {pano_tags}<script>window.__BRAINBEND__={json};</script>

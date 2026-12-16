@@ -5,12 +5,12 @@
 //! Converted: scenes and slides with their layers; the colors and backgrounds slides take
 //! from their layout and master; text with its formatting and links; shapes (rectangles,
 //! ovals, lines, freeforms and preset outlines), pictures (EMF vector pictures among them),
-//! tables, videos and sounds with their captions, hotspots, check boxes, sliders and dials;
-//! object states, entrance and exit effects and timeline timing; variables and triggers.
+//! tables, videos and sounds with their captions, hotspots, check boxes, sliders, dials and
+//! scrolling panels; object states, entrance and exit effects and timeline timing; variables
+//! and triggers.
 //!
-//! Anything else, such as a scrolling panel (what it holds is kept, but does not scroll),
-//! another kind of object not handled yet, or a trigger whose layer was deleted in the
-//! source app, is left out and listed in the import report.
+//! Anything else, such as another kind of object not handled yet, or a trigger whose layer was
+//! deleted in the source app, is left out and listed in the import report.
 pub mod emf;
 
 use md5::{Digest, Md5};
@@ -502,6 +502,9 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
             // A sound on the timeline (narration, an effect). Its frame is the small speaker icon the source app keeps
             // beside the slide; it stays there, off the slide, so it is not seen.
             "sound" => Kind::Audio,
+            // A scrolling panel lists what it holds by reference, like a group; the members are converted where they
+            // stand in the slide's shape list.
+            "dragDropPnl" => Kind::Panel(ScrollPanel { members: panel_members(n) }),
             other => {
                 ctx.notes.push(format!("<{other}> not supported yet"));
                 Kind::Unsupported(other.into())
@@ -587,6 +590,27 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
             initial_state,
             placeholder: None, gradient: None, rotation: rotation_of(n), line_spacing: 0.0, group: None, table: None, table_span: None, table_borders: None, emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop, dial, icon: None, icon_src: None, check, hit_area, mask: None, dash: dash_of(n), media: media_of(n), hide_on_layers: hidden_on_layers(n), button_set: n.attribute("grpId").filter(|g| !g.trim().is_empty()).map(String::from), poster: (tag == "video").then(|| n.attribute("thumbG")).flatten().filter(|g| ctx.assets.contains_key(*g)).map(String::from),
         });
+    }
+    out
+}
+
+/// The objects a scrolling panel holds: its `<childLst><g>id</g></childLst>` references, with a referenced group
+/// standing for its members (groups are not objects here, so their parts are listed in their place).
+fn panel_members(n: Node) -> Vec<String> {
+    fn refs(n: Node) -> Vec<String> {
+        child(n, "childLst").map(|l| l.children().filter(|c| c.has_tag_name("g")).filter_map(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()).unwrap_or_default()
+    }
+    let doc = n.document();
+    let mut out = vec![];
+    let mut todo: Vec<String> = refs(n);
+    todo.reverse();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id.clone()) { continue; }
+        match doc.descendants().find(|d| d.is_element() && d.attribute("g") == Some(id.as_str()) && d.has_tag_name("group")) {
+            Some(g) => { let mut inner = refs(g); inner.reverse(); todo.extend(inner); }
+            None => out.push(id),
+        }
     }
     out
 }
@@ -2123,6 +2147,25 @@ mod tests {
         let p = slide_with(&format!(r#"<rect g="a" name="A" rot="90">{LOC}</rect><rect g="b" name="B" rot="-1">{LOC}</rect>"#), "");
         let o = objects(&p);
         assert_eq!((o[0].rotation, o[1].rotation), (90.0, 0.0));
+    }
+
+    #[test]
+    fn a_scrolling_panel_becomes_a_panel_holding_its_members() {
+        // As Storyline keeps it: the members are in the slide's flat list, a group stands for its parts, and the panel
+        // lists them by reference after them in the stacking order.
+        let p = slide_with(r#"<textBox g="q" name="Quote" parentG="G"><loc l="120" t="120" r="500" b="900"/><plain>A long quote</plain></textBox>
+            <textBox g="h" name="Host" parentG="G"><loc l="120" t="100" r="500" b="118"/></textBox>
+            <group g="G" name="Group"><loc l="120" t="100" r="500" b="900"/><childLst><g>h</g><g>q</g></childLst></group>
+            <rect g="x" name="Outside"><loc l="0" t="0" r="10" b="10"/></rect>
+            <dragDropPnl g="P" name="Scroll" hScroll="false"><childLst><g>G</g></childLst><loc l="100" t="90" r="520" b="400"/></dragDropPnl>"#, "");
+        assert!(p.notes.iter().all(|n| !n.contains("dragDropPnl")), "{:?}", p.notes);
+        let objs = objects(&p);
+        let panel = objs.iter().find(|o| o.id == "P").expect("the panel is an object");
+        assert!(matches!(&panel.kind, Kind::Panel(sp) if sp.members == ["h", "q"]), "{:?}", panel.kind);
+        assert_eq!((panel.x, panel.y, panel.w, panel.h, panel.name.as_str()), (100.0, 90.0, 420.0, 310.0, "Scroll"));
+        let li = 0;
+        let pi = p.slides[0].layers[li].objects.iter().position(|o| o.id == "P").unwrap();
+        assert_eq!(p.slides[0].panel_members(li, pi).len(), 2, "both parts of the group, and not the rectangle outside it");
     }
 
     #[test]

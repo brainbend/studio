@@ -203,6 +203,14 @@ fn note_paras(slide: &Slide, options: &HandoutOptions) -> Vec<NotePara> {
         out.push(NotePara { text: "Notes".into(), bold: true, indent: 0.0, after: 0.0 });
         out.push(NotePara { text: slide.notes.trim().to_string(), bold: false, indent: 0.0, after: 4.0 });
     }
+    // Paper cannot scroll: what a scrolling panel holds beyond its frame is printed in full.
+    if matches!(slide.kind, SlideKind::Normal) {
+        for (panel, paras) in overflowing_panels(slide.layers.first().map(|l| l.objects.as_slice()).unwrap_or(&[])) {
+            out.push(NotePara { text: format!("{} (scrolls)", panel.name), bold: true, indent: 0.0, after: 0.0 });
+            let last = paras.len() - 1;
+            for (n, t) in paras.into_iter().enumerate() { out.push(NotePara { text: t, bold: false, indent: 0.0, after: if n == last { 4.0 } else { 2.0 } }); }
+        }
+    }
     if options.alt_text {
         let objects = slide.layers.first().map(|l| l.objects.as_slice()).unwrap_or(&[]);
         let items: Vec<String> = objects.iter().filter(|o| !o.decorative && !o.alt.trim().is_empty()).map(|o| format!("{}: {}", o.name, o.alt.trim())).collect();
@@ -256,7 +264,7 @@ pub fn export(project: &Project, slides: &[usize], options: &HandoutOptions, pic
     let portrait = options.orientation == HandoutOrientation::Portrait;
     let (page_w, page_h) = if portrait { A4 } else { (A4.1, A4.0) };
     let (area_w, area_h) = (page_w - 2.0 * MARGIN, page_h - 2.0 * MARGIN);
-    let has_notes_area = options.note_lines || options.slide_notes || options.alt_text;
+    let has_notes_area = options.note_lines || options.slide_notes || options.alt_text || p.has_overflowing_panels();
     let (cols, rows) = if portrait { (1, per_page) } else { (per_page, 1) };
     let beside = if portrait { per_page == 3 } else { per_page == 1 && has_notes_area };
     let cell_w = (area_w - GAP * (cols as f32 - 1.0)) / cols as f32;

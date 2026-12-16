@@ -30,6 +30,8 @@ pub const STAR: char = '\u{e46a}';
 pub const CHAT: char = '\u{e15c}';
 pub const GLOBE: char = '\u{e288}';
 pub const PANORAMA: char = '\u{eaa2}';
+/// Phosphor's "scroll": a scrolling panel.
+pub const SCROLL: char = '\u{eb7a}';
 pub const STRIKE: char = '\u{e5c2}';
 pub const INDENT_OUT: char = '\u{e062}';
 pub const INDENT_IN: char = '\u{e064}';
@@ -1069,7 +1071,7 @@ impl InsertEntry {
 /// What cannot be added to a state: things with states or values of their own, and media. A state holds decoration (shapes, icons,
 /// pictures, text, equations), because those are what the player can show and hide with the state.
 fn blocked_in_state(label: &str) -> bool {
-    matches!(label, "Button" | "Slider" | "Hotspot" | "Dial" | "Input" | "Marker" | "Video" | "Audio" | "360° Image" | "Web Object")
+    matches!(label, "Button" | "Slider" | "Hotspot" | "Dial" | "Input" | "Marker" | "Video" | "Audio" | "360° Image" | "Web Object" | "Scrolling Panel")
 }
 
 const BLOCKED_TIP: &str = "A state can hold shapes, icons, pictures, text and equations. Press Done to add this to the slide.";
@@ -1151,6 +1153,7 @@ fn insert_sections(layouts: bool) -> [(&'static str, Vec<InsertEntry>); 3] {
             L((PANORAMA, "360° Image", "A panoramic picture to look around, with annotations", |a| a.insert_pano())),
             L((FUNCTION, "Equation", "Type an equation in LaTeX", |a| a.open_equation_dialog(None))),
             L((GLOBE, "Web Object", "A web page inside the slide", |a| a.insert_web_object())),
+            L((SCROLL, "Scrolling Panel", "A box whose content scrolls when it is longer than the box. Select objects first to put them in it", |a| a.insert_scroll_panel())),
         ]),
         ("Interactive", vec![
             L((CLICK, "Button", "A button with hover and click looks", |a| a.insert_button())),
@@ -2107,7 +2110,7 @@ impl App {
 
     /// Whether the selection can hold a symbol or a link: with nothing selected they start a new text box; only a picture-like object has no text.
     pub(crate) fn can_take_text(&self) -> bool {
-        self.selected_object().is_none_or(|o| o.icon.is_none() && !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Web(_) | Kind::Pano(_) | Kind::Input(_) | Kind::Slider(_) | Kind::Unsupported(_)))
+        self.selected_object().is_none_or(|o| o.icon.is_none() && !matches!(o.kind, Kind::Image | Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Web(_) | Kind::Pano(_) | Kind::Panel(_) | Kind::Input(_) | Kind::Slider(_) | Kind::Unsupported(_)))
     }
 
     /// The Hyperlink form as a menu shows it: the address (and, with no text to link, the words to show) and Apply or Insert.

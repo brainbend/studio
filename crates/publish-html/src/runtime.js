@@ -252,6 +252,8 @@
         node.style.width = o.w + 'px'; node.style.height = o.h + 'px';
         if (o.hidden) node.style.display = 'none';
         if (o.kind === 'Ellipse') { node.style.borderRadius = '50%'; node.style.overflow = 'hidden'; }
+        // A scrolling panel clips what it holds; its members are moved into it once the layer is built (see below).
+        if (o.kind && o.kind.Panel) { node.classList.add('panel'); node.style.overflow = 'hidden'; }
         else if (o.radius) { node.style.borderRadius = o.radius + 'px'; node.style.overflow = 'hidden'; }
         if (o.kind === 'Image' && o.asset && P.assetUrls[o.asset]) {
           var img = el('img');
@@ -497,6 +499,29 @@
         layer.objects.forEach(function (o, n) { if (!seen[o.id]) order.push(n); });
         order.forEach(function (n) { if (nodes[n]) lEl.appendChild(nodes[n]); });
       }
+      // Scrolling panels: each panel's members are moved into a scrolling box inside it, keeping their order on the layer
+      // (so what is in front stays in front, and keyboard and screen-reader order are unchanged). The members keep their
+      // places on the slide: the box's content is shifted back by the panel's corner, so nothing is measured again.
+      // What reaches past the panel's bottom is scrolled to with the scroll bar, the mouse wheel or the keyboard.
+      layer.objects.forEach(function (o) {
+        var pe = o.kind && o.kind.Panel && objects[o.id];
+        if (!pe) return;
+        var ids = o.kind.Panel.members || [], bw = o.stroke ? o.stroke.width : 0;
+        var scroller = el('div', 'panel-scroll'), content = el('div', 'panel-content');
+        content.style.left = -(o.x + bw) + 'px'; content.style.top = -(o.y + bw) + 'px';
+        scroller.appendChild(content);
+        pe.node.appendChild(scroller);
+        pe.scroller = scroller;
+        var nodes = [];
+        layer.objects.forEach(function (m) { if (m.id !== o.id && ids.indexOf(m.id) >= 0 && objects[m.id]) nodes.push(objects[m.id].node); });
+        nodes.sort(function (a, b) { return a.compareDocumentPosition(b) & 4 ? -1 : 1; });
+        nodes.forEach(function (n) { content.appendChild(n); });
+        // The box can be scrolled from the keyboard, and screen readers announce it by the panel's alt text or name.
+        scroller.tabIndex = 0;
+        scroller.setAttribute('role', 'region');
+        scroller.setAttribute('aria-label', o.alt || o.name || 'Scrolling panel');
+        if (!o.alt && !nodes.length) pe.node.setAttribute('aria-hidden', 'true');
+      });
     });
   });
 
@@ -1763,6 +1788,8 @@
       if (li > 0) hideBaseFor(layer.id, false);
       if (li === 0) { pausing[si] = {}; layers[layer.id].paused = false; }
       layer.objects.forEach(function (o) { var e = objects[o.id]; e.state = o.initial_state; e.node.style.display = o.hidden ? 'none' : ''; draw(e); });
+      // A scrolling panel starts at its top again.
+      layer.objects.forEach(function (o) { var e = objects[o.id]; if (e.scroller) e.scroller.scrollTop = 0; });
     });
   }
 

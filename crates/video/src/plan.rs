@@ -157,6 +157,11 @@ pub fn left_out(project: &Project, slides: &[usize], settings: &Settings, info: 
         if hidden > 0 {
             out.push(format!("{name}: {} {} hidden and a trigger shows {}, so {} not in the video.", plural(hidden, "object", "objects"), if hidden == 1 { "starts" } else { "start" }, if hidden == 1 { "it" } else { "them" }, if hidden == 1 { "it is" } else { "they are" }));
         }
+        for &li in &shown {
+            for (panel, _) in brainbend_doc::overflowing_panels(&slide.layers[li].objects) {
+                out.push(format!("{name}: the scrolling panel \"{}\" shows only its top; a video cannot be scrolled.", panel.name));
+            }
+        }
         let triggers = slide.triggers.iter().filter(|t| !matches!((&t.event, &t.action), (brainbend_doc::Event::SlideStart, brainbend_doc::Action::ShowLayer(_)))).count();
         if triggers > 0 { out.push(format!("{name}: {} (buttons, variables, conditions) {} nothing in a video.", plural(triggers, "trigger", "triggers"), if triggers == 1 { "does" } else { "do" })); }
         for o in objects().filter(|o| matches!(o.kind, Kind::Video | Kind::Audio) && o.asset.is_some() && !o.hidden) {
@@ -282,6 +287,20 @@ mod tests {
 
     fn t(start: u32, dur: Option<u32>) -> Option<Timing> { Some(Timing { start_ms: start, dur_ms: dur }) }
     fn no_media(_: &str) -> Option<MediaInfo> { None }
+
+    #[test]
+    fn a_scrolling_panel_that_holds_more_than_it_shows_is_reported() {
+        let mut s = Slide::new("s1", "S1", 1280.0, 720.0);
+        let mut quote = obj("q", Kind::Text, None);
+        quote.h = 900.0;
+        quote.text = "A long quote".into();
+        let mut panel = obj("p", Kind::Panel(brainbend_doc::ScrollPanel { members: vec!["q".into()] }), None);
+        panel.name = "Quote panel".into();
+        panel.h = 100.0;
+        s.layers[0].objects = vec![quote, panel];
+        let notes = left_out(&project(vec![s]), &[0], &Settings::default(), &no_media);
+        assert!(notes.iter().any(|n| n.contains("\"Quote panel\" shows only its top")), "{notes:?}");
+    }
 
     #[test]
     fn an_object_shows_during_its_turn() {

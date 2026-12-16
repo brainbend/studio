@@ -176,3 +176,23 @@ fn very_long_notes_and_alt_text_all_get_into_the_file() {
     }
     assert_eq!(xml.matches("<w:pageBreakBefore/>").count(), 2, "long notes run on below the slide; the next slide still starts a page");
 }
+
+fn panel_slide() -> Slide {
+    let mut s = Slide::new("s", "Quote", 1920.0, 1080.0);
+    let mut quote = Object::new("q", "Quote", Kind::Text, 110.0, 110.0, 600.0, 900.0);
+    quote.text = "First line of the quote\nLast line of the quote".into();
+    let mut panel = Object::new("p", "Quote panel", Kind::Panel(ScrollPanel { members: vec!["q".into()] }), 100.0, 100.0, 620.0, 300.0);
+    panel.fill = Some(Rgba(250, 250, 250, 255));
+    s.layers[0].objects = vec![quote, panel];
+    s
+}
+
+#[test]
+fn a_scrolling_panel_that_holds_more_than_it_shows_is_printed_in_full() {
+    let mut p = Project::new("Panel");
+    p.slides = vec![panel_slide()];
+    let mut pics = BTreeMap::new();
+    pics.insert(0usize, png(400, 225));
+    let doc = document(&export(&p, &[0], &HandoutOptions::default(), &pics).unwrap());
+    assert!(doc.contains("Quote panel (scrolls)") && doc.contains("Last line of the quote"), "{doc}");
+}

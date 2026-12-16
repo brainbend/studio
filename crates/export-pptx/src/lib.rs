@@ -508,6 +508,12 @@ impl Part<'_> {
     }
 
     fn tree(&mut self, objects: &[Object], template: bool) -> String {
+        // A scrolling panel is a box here: what it holds is drawn just above it, all of it, as PowerPoint cannot scroll.
+        let stacked: Vec<Object> = stacking_order(objects).into_iter().map(|k| objects[k].clone()).collect();
+        let objects = &stacked[..];
+        if objects.iter().any(|o| matches!(o.kind, Kind::Panel(_))) {
+            self.notes.add("Scrolling panels are plain boxes in PowerPoint, which cannot scroll: what they hold is shown in full and can reach past the box.");
+        }
         let mut s = String::from("<p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>");
         let mut i = 0;
         while i < objects.len() {

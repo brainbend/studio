@@ -76,6 +76,12 @@ use std::fmt::Write as _;
 struct Picture { rid: String, w_emu: i64, h_emu: i64, name: String, descr: String, id: usize }
 
 /// What each picture or shape on the slide is described as, for the alt text list.
+/// The scrolling panels of a slide that hold more than they show, by name, with their words.
+fn panel_text(slide: &Slide) -> Vec<(String, Vec<String>)> {
+    if !matches!(slide.kind, SlideKind::Normal) { return vec![]; }
+    overflowing_panels(slide.layers.first().map(|l| l.objects.as_slice()).unwrap_or(&[])).into_iter().map(|(p, t)| (p.name.clone(), t)).collect()
+}
+
 fn alt_items(slide: &Slide) -> Vec<String> {
     let objects = slide.layers.first().map(|l| l.objects.as_slice()).unwrap_or(&[]);
     objects.iter().filter(|o| !o.decorative && !o.alt.trim().is_empty()).map(|o| format!("{}: {}", o.name, o.alt.trim())).collect()
@@ -161,6 +167,7 @@ pub fn export(project: &Project, slides: &[usize], options: &HandoutOptions, pic
         if options.slide_notes && !slide.notes.trim().is_empty() {
             h += slide.notes.trim().lines().enumerate().map(|(n, l)| rows(l.chars().count() + if n == 0 { 7 } else { 0 }, cpl) * 300).sum::<i64>() + 120;
         }
+        for (_, paras) in panel_text(slide) { h += 300 + paras.iter().map(|t| rows(t.chars().count(), cpl) * 300).sum::<i64>(); }
         if options.alt_text {
             let items = alt_items(slide);
             if !items.is_empty() { h += 300 + items.iter().map(|t| rows(t.chars().count() + 2, cpl.saturating_sub(3)) * 300).sum::<i64>(); }
@@ -207,6 +214,11 @@ pub fn export(project: &Project, slides: &[usize], options: &HandoutOptions, pic
             (SlideKind::Results, _) => {
                 body.push_str(&Para::new().text("The player shows the learner's score, pass or fail, and a Retry button here.", false, true).xml());
             }
+        }
+        // Paper cannot scroll: what a scrolling panel holds beyond its frame is printed in full.
+        for (name, paras) in panel_text(slide) {
+            body.push_str(&Para::new().text(&format!("{name} (scrolls)"), true, false).xml());
+            for t in paras { body.push_str(&Para::new().text(&t, false, false).xml()); }
         }
         if options.slide_notes && !slide.notes.trim().is_empty() {
             let mut para = Para::new();

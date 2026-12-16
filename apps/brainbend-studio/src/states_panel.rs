@@ -6,7 +6,7 @@ use brainbend_doc::{Gradient, Kind, Object, ObjectState, Paragraph, Rgba, Shadow
 
 /// Objects that can have states. Media, hotspots, lines and sliders keep to their own controls.
 pub fn supports_states(o: &Object) -> bool {
-    !matches!(o.kind, Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Slider(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Unsupported(_))
+    !matches!(o.kind, Kind::Video | Kind::Audio | Kind::Hotspot | Kind::Line | Kind::LineUp | Kind::Slider(_) | Kind::Web(_) | Kind::Pano(_) | Kind::Panel(_) | Kind::Unsupported(_))
 }
 
 /// The parts of an object a state restyles.

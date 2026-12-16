@@ -374,7 +374,7 @@ fn kind_label(o: &Object) -> &'static str {
     match &o.kind {
         Kind::Rect => "rectangle", Kind::Ellipse => "ellipse", Kind::Text => "text", Kind::Image => "picture", Kind::Video => "video", Kind::Audio => "audio",
         Kind::Hotspot => "hotspot", Kind::Path(_) => "vector shape", Kind::Line | Kind::LineUp => "line", Kind::Slider(_) => "slider", Kind::Web(_) => "web object",
-        Kind::Pano(_) => "360 image", Kind::Input(_) => "input", _ => "other",
+        Kind::Pano(_) => "360 image", Kind::Panel(_) => "scrolling panel", Kind::Input(_) => "input", _ => "other",
     }
 }
 

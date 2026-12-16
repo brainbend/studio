@@ -484,3 +484,24 @@ fn every_slide_transition_survives_export_and_import() {
         }
     }
 }
+
+fn panel_slide() -> Slide {
+    let mut s = Slide::new("s", "Quote", 1920.0, 1080.0);
+    let mut quote = Object::new("q", "Quote", Kind::Text, 110.0, 110.0, 600.0, 900.0);
+    quote.text = "First line of the quote\nLast line of the quote".into();
+    let mut panel = Object::new("p", "Quote panel", Kind::Panel(ScrollPanel { members: vec!["q".into()] }), 100.0, 100.0, 620.0, 300.0);
+    panel.fill = Some(Rgba(250, 250, 250, 255));
+    s.layers[0].objects = vec![quote, panel];
+    s
+}
+
+#[test]
+fn a_scrolling_panel_is_a_box_drawn_behind_what_it_holds() {
+    let mut p = Project::new("Panel");
+    p.slides = vec![panel_slide()];
+    let (bytes, notes) = brainbend_export_pptx::export(&p).unwrap();
+    assert!(notes.iter().any(|n| n.contains("Scrolling panels")), "{notes:?}");
+    let slide = parts(&bytes).into_iter().find(|(n, _)| n == "ppt/slides/slide1.xml").map(|(_, b)| String::from_utf8(b).unwrap()).unwrap();
+    let (box_at, quote_at) = (slide.find("name=\"Quote panel\"").expect("the panel is a shape"), slide.find("Last line of the quote").expect("the quote is there in full"));
+    assert!(box_at < quote_at, "the panel is behind the quote, though it came after it");
+}

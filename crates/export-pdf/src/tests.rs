@@ -213,3 +213,18 @@ fn short_notes_stay_on_the_slides_page() {
     let bytes = export(&p, &[0, 1, 2, 3, 4], &o, &BTreeMap::new()).unwrap();
     assert_eq!(pages(&bytes), 3, "five slides, two to a page, no continuation pages");
 }
+
+#[test]
+fn a_scrolling_panel_that_holds_more_than_it_shows_gives_the_slide_a_notes_area() {
+    let mut p = Project::new("Panel");
+    let mut s = Slide::new("s", "Quote", 1920.0, 1080.0);
+    let mut quote = Object::new("q", "Quote", Kind::Text, 110.0, 110.0, 600.0, 900.0);
+    quote.text = "First line of the quote\nLast line of the quote".into();
+    s.layers[0].objects = vec![quote, Object::new("p", "Quote panel", Kind::Panel(ScrollPanel { members: vec!["q".into()] }), 100.0, 100.0, 620.0, 300.0)];
+    p.slides = vec![s];
+    assert!(p.has_overflowing_panels());
+    let none = HandoutOptions { slide_notes: false, alt_text: false, note_lines: false, ..Default::default() };
+    let notes = note_paras(&p.slides[0], &none);
+    assert_eq!(notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(), ["Quote panel (scrolls)", "First line of the quote", "Last line of the quote"]);
+    export(&p, &[0], &none, &BTreeMap::new()).unwrap();
+}

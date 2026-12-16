@@ -287,6 +287,9 @@ impl Project {
                         else if u.starts_with("http://") { out.push(Issue { severity: Severity::Warning, at: at.clone(), message: format!("Web object \"{}\" uses http://, which most browsers block inside an https:// course. Use an https:// address.", o.name) }); }
                         if o.alt.trim().is_empty() && !o.decorative { out.push(Issue { severity: Severity::Warning, at: at.clone(), message: format!("Web object \"{}\" has no title for screen readers. Describe it in its alt text.", o.name) }); }
                     }
+                    if matches!(o.kind, Kind::Panel(_)) && slide.panel_members(li, oi).is_empty() {
+                        out.push(Issue { severity: Severity::Warning, at: at.clone(), message: format!("Scrolling panel \"{}\" holds nothing. Put objects in it, or delete it.", o.name) });
+                    }
                     if let Kind::Pano(p) = &o.kind {
                         if o.asset.is_none() { out.push(Issue { severity: Severity::Warning, at: at.clone(), message: format!("360° image \"{}\" has no picture.", o.name) }); }
                         if o.alt.trim().is_empty() && !o.decorative { out.push(Issue { severity: Severity::Warning, at: at.clone(), message: format!("360° image \"{}\" has no description for screen readers. Describe the scene in its alt text.", o.name) }); }

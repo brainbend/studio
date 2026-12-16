@@ -603,6 +603,9 @@ pub enum Kind {
     Input(InputField),
     /// A 360° image: the equirectangular picture is the object's `asset`; the learner looks around by dragging.
     Pano(pano::Pano),
+    /// A scrolling panel: a box (with the object's own fill, outline and name) that holds other objects of its layer
+    /// and clips them to its frame. When they reach past its bottom the learner scrolls them with a scroll bar.
+    Panel(ScrollPanel),
     /// A source object the importer could not convert yet; kept for diagnostics.
     Unsupported(String),
 }
@@ -702,6 +705,17 @@ pub struct WebObject {
     /// Whether the learner can scroll the page inside the frame.
     #[serde(default = "yes")]
     pub scroll: bool,
+}
+
+/// What a scrolling panel holds. Its members stay ordinary objects of the same layer, at their own places on the slide;
+/// the panel only lists them by id, the way a Storyline scrolling panel does, so they keep their triggers, states and
+/// timing. A member that is no longer on the layer is ignored.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ScrollPanel {
+    /// Ids of the objects in the panel.
+    #[serde(default)]
+    pub members: Vec<String>,
 }
 
 impl WebObject {
@@ -1043,6 +1057,7 @@ impl Object {
             Kind::Input(_) | Kind::Slider(_) => AltUse::Field("Label", "what it is for, such as Your name"),
             Kind::Web(_) => AltUse::Field("Title", "what the page is"),
             Kind::Pano(_) => AltUse::Field("Description", "what the 360 degree image shows"),
+            Kind::Panel(_) => AltUse::Field("Label", "what the panel holds, such as Quote"),
             _ if button => AltUse::Field("Label", "what pressing it does, such as Go to the home slide"),
             _ => AltUse::Field("Alt text", "describe it for screen readers"),
         }
@@ -1746,7 +1761,74 @@ impl Default for SlideNav {
     fn default() -> Self { SlideNav { next: NextRule::Always, previous_allowed: true, revisit: Revisit::Reset } }
 }
 
+/// Back-to-front order of a layer's `objects` as the published lesson stacks them: each scrolling panel's members come
+/// straight after the panel (they are drawn inside it), everything else in its own place.
+pub fn stacking_order(objects: &[Object]) -> Vec<usize> {
+    let mut held: std::collections::HashMap<usize, usize> = Default::default();
+    for (pi, p) in objects.iter().enumerate() {
+        let Kind::Panel(sp) = &p.kind else { continue };
+        for (k, o) in objects.iter().enumerate() {
+            if k != pi && sp.members.contains(&o.id) && !matches!(o.kind, Kind::Panel(_)) { held.entry(k).or_insert(pi); }
+        }
+    }
+    let mut out = vec![];
+    for k in 0..objects.len() {
+        if held.contains_key(&k) { continue; }
+        out.push(k);
+        out.extend((0..objects.len()).filter(|m| held.get(m) == Some(&k)));
+    }
+    out
+}
+
+/// The scrolling panels among `objects` that hold more than their frame shows, each with the words of what it holds,
+/// top to bottom. A handout cannot be scrolled, so it prints these in full beside the slide.
+pub fn overflowing_panels(objects: &[Object]) -> Vec<(&Object, Vec<String>)> {
+    let mut out = vec![];
+    for p in objects {
+        let Kind::Panel(sp) = &p.kind else { continue };
+        let mut held: Vec<&Object> = objects.iter().filter(|o| o.id != p.id && sp.members.contains(&o.id)).collect();
+        let past = held.iter().any(|o| o.y + o.h > p.y + p.h + 0.5 || o.y < p.y - 0.5 || o.x < p.x - 0.5 || o.x + o.w > p.x + p.w + 0.5);
+        if !past || p.hidden { continue; }
+        held.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+        let paras: Vec<String> = held.iter().flat_map(|o| o.text.lines()).map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+        if !paras.is_empty() { out.push((p, paras)); }
+    }
+    out
+}
+
+impl Project {
+    /// Whether a slide's base layer has a scrolling panel that holds more than it shows: handouts then print its words
+    /// beside the slide.
+    pub fn has_overflowing_panels(&self) -> bool {
+        self.slides.iter().any(|s| matches!(s.kind, SlideKind::Normal) && s.layers.first().is_some_and(|l| !overflowing_panels(&l.objects).is_empty()))
+    }
+}
+
 impl Slide {
+    /// The scrolling panel on layer `li` that holds the object with id `id`, as its index on the layer.
+    pub fn panel_of(&self, li: usize, id: &str) -> Option<usize> {
+        self.layers.get(li)?.objects.iter().position(|o| matches!(&o.kind, Kind::Panel(p) if p.members.iter().any(|m| m == id)))
+    }
+
+    /// The objects held by the scrolling panel at `pi` on layer `li`, as indices on the layer in stacking order. Ids no
+    /// longer on the layer, and the panel itself, are skipped.
+    pub fn panel_members(&self, li: usize, pi: usize) -> Vec<usize> {
+        let Some(layer) = self.layers.get(li) else { return vec![] };
+        let Some(Kind::Panel(p)) = layer.objects.get(pi).map(|o| &o.kind) else { return vec![] };
+        layer.objects.iter().enumerate().filter(|&(k, o)| k != pi && p.members.contains(&o.id)).map(|(k, _)| k).collect()
+    }
+
+    /// Drop the ids panels list that are no longer objects of their layer (after a delete or a move to another layer).
+    pub fn tidy_panels(&mut self) {
+        for layer in &mut self.layers {
+            let ids: std::collections::HashSet<String> = layer.objects.iter().map(|o| o.id.clone()).collect();
+            for o in &mut layer.objects {
+                let own = o.id.clone();
+                if let Kind::Panel(p) = &mut o.kind { p.members.retain(|m| ids.contains(m) && *m != own); }
+            }
+        }
+    }
+
     /// The objects on layer `li` that are parts of group `gid` (table cells share a group id too, and are not a control).
     pub fn group_members(&self, li: usize, gid: &str) -> Vec<usize> {
         self.layers.get(li).map(|l| l.objects.iter().enumerate().filter(|(_, o)| o.table.is_none() && o.group.as_deref() == Some(gid)).map(|(k, _)| k).collect()).unwrap_or_default()
@@ -2462,6 +2544,28 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn panels_stack_their_members_and_report_what_does_not_fit() {
+        let quote = { let mut o = Object::new("q", "Quote", Kind::Text, 10.0, 10.0, 80.0, 300.0); o.text = "One\n\nTwo".into(); o };
+        let panel = Object::new("p", "Panel", Kind::Panel(ScrollPanel { members: vec!["q".into()] }), 0.0, 0.0, 100.0, 100.0);
+        let other = Object::new("o", "Other", Kind::Rect, 0.0, 0.0, 10.0, 10.0);
+        let objs = vec![quote, other, panel];
+        assert_eq!(stacking_order(&objs), vec![1, 2, 0], "the quote is drawn in its panel");
+        let over = overflowing_panels(&objs);
+        assert_eq!(over.len(), 1);
+        assert_eq!(over[0].1, vec!["One".to_string(), "Two".to_string()]);
+        let mut fits = objs.clone();
+        fits[0].h = 50.0;
+        assert!(overflowing_panels(&fits).is_empty(), "a panel whose content fits prints as it is");
+        let mut slide = Slide::new("s", "S", 100.0, 100.0);
+        slide.layers[0].objects = objs;
+        assert_eq!(slide.panel_of(0, "q"), Some(2));
+        assert_eq!(slide.panel_members(0, 2), vec![0]);
+        slide.layers[0].objects.remove(0);
+        slide.tidy_panels();
+        assert!(matches!(&slide.layers[0].objects[1].kind, Kind::Panel(p) if p.members.is_empty()));
+    }
+
     #[test]
     fn the_fingerprint_moves_with_any_change_and_ignores_the_bytes_of_files_but_not_their_size() {
         let mut p = super::Project::new("t");
