@@ -42,6 +42,8 @@ cargo('clicks', [path.join(out, 'clicks')]);
 cargo('tabs', [path.join(out, 'tabs')]);
 cargo('pause', [path.join(out, 'pause')]);
 cargo('narration', [path.join(out, 'narration')]);
+cargo('narration', [path.join(out, 'narration-top'), 'top']);
+cargo('narration', [path.join(out, 'narration-speed'), 'speed']);
 cargo('playerui', [path.join(out, 'playerui')]);
 cargo('playerui', [path.join(out, 'playerui-right'), 'right']);
 cargo('playerui', [path.join(out, 'playerui-icons'), 'off', 'icons']);

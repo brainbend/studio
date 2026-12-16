@@ -1,5 +1,7 @@
-// Narration with captions, for the player tests: narration <out_dir>
+// Narration with captions, for the player tests: narration <out_dir> [top] [speed]
 //
+// `top` makes the author's caption position Top; `speed` adds the Playback Speed control, so Captions and Speed share
+// the settings menu.
 // Slide 1 has a narration sound with captions on its base layer and a button that opens a layer which pauses the base
 // layer and has its own captioned sound; slide 2 is empty. The player bar has the Captions control.
 use brainbend_doc::*;
@@ -30,6 +32,8 @@ fn main() {
     a.layers.push(Layer { id: "tip".into(), name: "Tip".into(), objects: vec![sound("tipsound", "cc2")], duration_ms: None, modal: false, hide_others: false, pause_base: true, group_names: Default::default(), focus_order: vec![] });
     a.triggers = vec![Trigger { id: "t".into(), owner: Owner::Object("open".into()), event: Event::Click, action: Action::ShowLayer("tip".into()), conditions: vec![] }];
     p.slides = vec![a, Slide::new("b", "B", 1280.0, 720.0)];
-    p.player.controls = PlayerControls { captions: true, ..Default::default() };
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    p.player.controls = PlayerControls { captions: true, speed: args.iter().any(|a| a == "speed"), ..Default::default() };
+    if args.iter().any(|a| a == "top") { p.player.caption_position = CaptionPosition::Top; }
     brainbend_publish_html::export(&p, std::path::Path::new(&out)).unwrap();
 }

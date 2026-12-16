@@ -1587,11 +1587,10 @@ test('the captions of a sound show in a strip on the slide while it plays, follo
   at(narr, 3, 'pause');
   assert.equal(showing(), 'Safety & you,\nline two.', 'paused by the learner, the line stays');
   // The Captions control turns it off and on.
-  const cc = $(w, '#nav .ctl-captions');
-  click(w, cc);
-  assert.equal(cc.getAttribute('aria-pressed'), 'false');
+  const pick = (v) => click(w, $(w, `#nav .ctl-cap[data-cap="${v}"]`));
+  pick('off');
   assert.equal(showing(), '', 'captions off');
-  click(w, cc);
+  pick('bottom');
   assert.equal(showing(), 'Safety & you,\nline two.', 'captions on again');
   // A layer that pauses the base layer opens: the narration's line gives way to the layer's own sound.
   click(w, $$(w, '.obj').find((o) => o.textContent === 'Open'));
@@ -1604,6 +1603,115 @@ test('the captions of a sound show in a strip on the slide while it plays, follo
   assert.equal(currentSlide(w), 1);
   assert.equal(showing(), '', 'nothing carries over to the next slide');
   assert.deepEqual(errors, []);
+});
+
+// A page's own localStorage, shared between loads of the same lesson (jsdom's blank page has none it will allow).
+const fakeStorage = (store) => (w) => {
+  Object.defineProperty(w, 'localStorage', { configurable: true, value: {
+    getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); },
+  } });
+};
+// Play the narration to a moment with words, and return the caption strip.
+const captionStrip = (w) => {
+  const [narr] = $$(w, 'audio');
+  Object.defineProperty(narr, 'currentTime', { configurable: true, writable: true, value: 1 });
+  narr.dispatchEvent(new w.Event('play'));
+  narr.dispatchEvent(new w.Event('timeupdate'));
+  return $(w, '#audio-captions');
+};
+
+test('the author chooses where a sound\'s captions show: at the bottom by default, or at the top', async () => {
+  for (const [name, top] of [['narration', false], ['narration-top', true]]) {
+    const { w, errors } = boot(fixture(name));
+    await sleep(50);
+    const strip = captionStrip(w);
+    assert.equal(strip.hidden, false);
+    assert.equal(strip.classList.contains('top'), top, name);
+    const checked = $$(w, '#nav .ctl-cap').find((b) => b.getAttribute('aria-checked') === 'true');
+    assert.equal(checked.dataset.cap, top ? 'top' : 'bottom', 'the menu shows the author\'s choice');
+    assert.deepEqual(errors, []);
+  }
+});
+
+test('the learner moves the captions from the CC button\'s menu: Off, Bottom or Top', async () => {
+  const { w, errors } = boot(fixture('narration'));
+  await sleep(50);
+  const strip = captionStrip(w);
+  const cc = $(w, '#nav .ctl-captions');
+  assert.equal(cc.getAttribute('aria-haspopup'), 'menu', 'one control, opening a menu');
+  const menu = $$(w, '#nav .ctl-menu').find((m) => m.getAttribute('aria-label') === 'Captions');
+  assert.ok(menu.hidden);
+  click(w, cc);
+  assert.equal(menu.hidden, false);
+  assert.equal(cc.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual($$(w, '#nav .ctl-cap').map((b) => b.textContent), ['Off', 'Bottom', 'Top']);
+  const pick = (v) => click(w, $(w, `#nav .ctl-cap[data-cap="${v}"]`));
+  pick('top');
+  assert.ok(strip.classList.contains('top') && !strip.hidden, 'moved to the top');
+  assert.equal($(w, '#nav .ctl-cap[data-cap="top"]').getAttribute('aria-checked'), 'true');
+  pick('off');
+  assert.ok(strip.hidden, 'off');
+  assert.equal($(w, '#nav .ctl-cap[data-cap="off"]').getAttribute('aria-checked'), 'true');
+  pick('bottom');
+  assert.ok(!strip.classList.contains('top') && !strip.hidden, 'back at the bottom');
+  // Escape closes the menu and returns to the button.
+  if (menu.hidden) click(w, cc);
+  menu.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.ok(menu.hidden);
+  assert.equal(w.document.activeElement, cc);
+  assert.deepEqual(errors, []);
+});
+
+test('with Playback Speed on too, the caption choice sits in the shared settings menu', async () => {
+  const { w, errors } = boot(fixture('narration-speed'));
+  await sleep(50);
+  assert.equal($(w, '#nav .ctl-captions'), null, 'no separate CC button');
+  const strip = captionStrip(w);
+  click(w, $(w, '#nav .ctl-settings'));
+  assert.deepEqual($$(w, '#nav .ctl-menu .ctl-cap').map((b) => b.dataset.cap), ['off', 'bottom', 'top']);
+  click(w, $(w, '#nav .ctl-cap[data-cap="top"]'));
+  assert.ok(strip.classList.contains('top'));
+  assert.equal($$(w, '#nav .ctl-speed').length, 5, 'speeds are still offered');
+  assert.deepEqual(errors, []);
+});
+
+test('the learner\'s caption choice is remembered for the lesson, and nothing breaks where storage is not allowed', async () => {
+  const store = {};
+  {
+    const { w, errors } = boot(fixture('narration-top'), null, {}, fakeStorage(store));
+    await sleep(50);
+    click(w, $(w, '#nav .ctl-cap[data-cap="bottom"]'));
+    assert.deepEqual(Object.values(store), ['bottom']);
+    assert.match(Object.keys(store)[0], /^brainbend-captions:Narration:/);
+    assert.deepEqual(errors, []);
+  }
+  {
+    // Opened again: the learner's Bottom wins over the author's Top.
+    const { w, errors } = boot(fixture('narration-top'), null, {}, fakeStorage(store));
+    await sleep(50);
+    assert.equal(captionStrip(w).classList.contains('top'), false);
+    assert.equal($(w, '#nav .ctl-cap[data-cap="bottom"]').getAttribute('aria-checked'), 'true');
+    click(w, $(w, '#nav .ctl-cap[data-cap="off"]'));
+    assert.deepEqual(errors, []);
+  }
+  {
+    // Off is remembered too.
+    const { w, errors } = boot(fixture('narration-top'), null, {}, fakeStorage(store));
+    await sleep(50);
+    assert.equal(captionStrip(w), null, 'no strip while captions are off');
+    assert.equal($(w, '#nav .ctl-cap[data-cap="off"]').getAttribute('aria-checked'), 'true');
+    assert.deepEqual(errors, []);
+  }
+  {
+    // A page that may not use storage throws on it; the choice still works and lasts as long as the page.
+    const blocked = (w) => Object.defineProperty(w, 'localStorage', { configurable: true, get() { throw new w.DOMException('denied', 'SecurityError'); } });
+    const { w, errors } = boot(fixture('narration'), null, {}, blocked);
+    await sleep(50);
+    const strip = captionStrip(w);
+    click(w, $(w, '#nav .ctl-cap[data-cap="top"]'));
+    assert.ok(strip.classList.contains('top'));
+    assert.deepEqual(errors, []);
+  }
 });
 
 // jsdom does no layout, so say how big the sidebar and the top bar are.

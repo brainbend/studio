@@ -17,7 +17,7 @@ pub mod richtext;
 pub mod rich;
 pub use rich::Rich;
 pub use master::{gradient_css, reflect_stops, Background, GradientGeom, GradientKind, Master, PlaceholderKind, SlideLayout, Theme};
-pub use player::{ButtonStyle, GlossaryTerm, PlayerControls, PlayerPalette, PlayerSettings, PlayerTheme, Resource, SidebarSide};
+pub use player::{ButtonStyle, CaptionPosition, GlossaryTerm, PlayerControls, PlayerPalette, PlayerSettings, PlayerTheme, Resource, SidebarSide};
 pub use richtext::{Attr, Fmt, ListStyle};
 
 use serde::{Deserialize, Serialize};

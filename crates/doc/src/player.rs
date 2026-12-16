@@ -35,6 +35,16 @@ pub enum ButtonStyle {
     Text,
 }
 
+/// Where the strip of a sound's captions sits on the slide.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptionPosition {
+    #[default]
+    Bottom,
+    /// For slides that keep their own buttons along the bottom.
+    Top,
+}
+
 /// Player controls beyond Previous / Next, each shown only when asked for.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +124,9 @@ pub struct PlayerSettings {
     #[serde(default)]
     pub banner: Option<String>,
     pub controls: PlayerControls,
+    /// Where a sound's captions show on the slide. Learners can change it from the Captions control.
+    #[serde(default)]
+    pub caption_position: CaptionPosition,
 }
 
 impl Default for PlayerSettings {
@@ -136,6 +149,7 @@ impl Default for PlayerSettings {
             logo: None,
             banner: None,
             controls: PlayerControls::default(),
+            caption_position: CaptionPosition::Bottom,
         }
     }
 }
@@ -269,6 +283,15 @@ mod tests {
         let s = PlayerSettings { sidebar: SidebarSide::Left, logo: Some("k".into()), banner: Some("b".into()), ..Default::default() };
         let back: PlayerSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn a_project_saved_before_caption_positions_shows_them_at_the_bottom() {
+        let mut v = serde_json::to_value(PlayerSettings { caption_position: CaptionPosition::Top, ..Default::default() }).unwrap();
+        assert_eq!(v["caption_position"], "Top");
+        v.as_object_mut().unwrap().remove("caption_position");
+        let old: PlayerSettings = serde_json::from_value(v).unwrap();
+        assert_eq!(old.caption_position, CaptionPosition::Bottom);
     }
 
     #[test]

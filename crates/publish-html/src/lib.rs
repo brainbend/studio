@@ -224,6 +224,7 @@ pub fn build(project: &Project, lms: Lms) -> Result<Vec<(String, Vec<u8>)>, Stri
 #stage{{position:absolute;left:50%;top:50%;transform-origin:center;background:#fff;overflow:hidden}}
 .slide,.layer{{position:absolute;inset:0}}
 #audio-captions{{position:absolute;left:50%;bottom:4%;transform:translateX(-50%);max-width:86%;width:max-content;box-sizing:border-box;padding:.25em .6em;border-radius:.25em;background:rgba(0,0,0,.78);color:#fff;font-family:Arial,Helvetica,sans-serif;line-height:1.35;text-align:center;white-space:pre-line;pointer-events:none;z-index:50}}
+#audio-captions.top{{top:4%;bottom:auto}}
 #audio-captions[hidden]{{display:none}}
 .q{{position:absolute;inset:0;box-sizing:border-box;padding:110px 180px;background:#f4f6f9;font-family:"Open Sans",Arial,sans-serif;color:#1b2a3a;overflow:auto}}
 {qcss}

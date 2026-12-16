@@ -1708,7 +1708,9 @@
   // The caption strip for sounds. It shows the cues of every captioned sound that is playing on what is on screen, one
   // line each, in the order they started. A sound paused by the learner keeps its line; one paused because a layer
   // opened over the slide gives way to that layer's own sounds; leaving the slide or layer clears it.
-  var capStrip = null, captionsShown = true, capOrder = 0;
+  // Where it sits is the author's choice (`caption_position`) until the learner picks another from the Captions control.
+  var capStrip = null, captionsShown = true, capOrder = 0, capPos = null;
+  function captionPlace() { return capPos || ((P.player || {}).caption_position === 'Top' ? 'top' : 'bottom'); }
   function refreshCaptions() {
     if (!P.captionCues) return;
     var lines = [];
@@ -1734,6 +1736,7 @@
       stage.appendChild(capStrip);
     }
     if (capStrip.textContent !== text) capStrip.textContent = text;
+    capStrip.classList.toggle('top', captionPlace() === 'top');
     capStrip.hidden = !text;
   }
   document.addEventListener('play', function (ev) {
@@ -2259,36 +2262,80 @@
     }
     var setSpeed = function (i) { speedAt = i; medias().forEach(applyMedia); };
     var setCaptions = function (on) { captionsOn = captionsShown = on; medias().forEach(applyMedia); refreshCaptions(); };
+    // A menu that opens from a button of the bar, kept to the keys of a menu: arrows, Home, End, Escape and Tab.
+    var popMenu = function (btn, label) {
+      btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false');
+      var m = el('div', 'ctl-menu'); m.setAttribute('role', 'menu'); m.setAttribute('aria-label', label); m.hidden = true; cbox.appendChild(m);
+      var items = function () { return Array.prototype.slice.call(m.querySelectorAll('[role^=menuitem]')); };
+      var close = function (back) { m.hidden = true; btn.setAttribute('aria-expanded', 'false'); if (back) btn.focus(); };
+      var open = function () { m.hidden = false; btn.setAttribute('aria-expanded', 'true'); var f = items()[0]; if (f) f.focus(); };
+      btn.addEventListener('click', function () { if (m.hidden) open(); else close(true); });
+      m.addEventListener('keydown', function (ev) {
+        var all = items(), at = all.indexOf(document.activeElement);
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(true); }
+        else if (ev.key === 'ArrowDown') { ev.preventDefault(); all[(at + 1) % all.length].focus(); }
+        else if (ev.key === 'ArrowUp') { ev.preventDefault(); all[(at - 1 + all.length) % all.length].focus(); }
+        else if (ev.key === 'Home') { ev.preventDefault(); all[0].focus(); }
+        else if (ev.key === 'End') { ev.preventDefault(); all[all.length - 1].focus(); }
+        else if (ev.key === 'Tab') close(false);
+      });
+      document.addEventListener('click', function (ev) { if (!m.hidden && !btn.contains(ev.target) && !m.contains(ev.target)) close(false); });
+      return m;
+    };
+    var gMark = function (b, on) { b.setAttribute('aria-checked', String(on)); };
+    // When the lesson has captioned sounds, the Captions control is Off / Bottom / Top, so the learner can also move the
+    // sounds' caption strip. The choice is kept in the browser for this lesson; where storage is not allowed (a private
+    // window, some LMS frames) it simply lasts until the page closes.
+    var capChoice = !!(PC.captions && P.captionCues && Object.keys(P.captionCues).length);
+    var capKey = 'brainbend-captions:' + (P.name || '') + ':' + location.pathname;
+    var capItems = [];
+    var capNow = function () { return captionsOn ? captionPlace() : 'off'; };
+    var capMarkAll = function () { capItems.forEach(function (b) { gMark(b, b.dataset.cap === capNow()); }); };
+    var setCapChoice = function (v) {
+      if (v !== 'off') capPos = v;
+      setCaptions(v !== 'off');
+      capMarkAll();
+      try { window.localStorage.setItem(capKey, v); } catch (e) {}
+    };
+    if (capChoice) {
+      var saved = null;
+      try { saved = window.localStorage.getItem(capKey); } catch (e) {}
+      if (saved === 'off' || saved === 'bottom' || saved === 'top') {
+        if (saved !== 'off') capPos = saved;
+        captionsOn = captionsShown = saved !== 'off';
+      }
+    }
+    var capChoiceItems = function (m) {
+      [['off', 'Off'], ['bottom', 'Bottom'], ['top', 'Top']].forEach(function (o) {
+        var b = el('button', 'ctl-item ctl-cap'); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.dataset.cap = o[0]; b.textContent = o[1];
+        b.setAttribute('aria-label', o[0] === 'off' ? 'Captions off' : 'Captions at the ' + o[0]);
+        b.addEventListener('click', function () { setCapChoice(o[0]); });
+        m.appendChild(b); capItems.push(b);
+      });
+      capMarkAll();
+    };
     if (PC.captions && PC.speed) {
       // With both on, they share one settings menu so the bar stays short.
-      var gb = control('settings', 'Settings', 'settings'); gb.setAttribute('aria-haspopup', 'menu'); gb.setAttribute('aria-expanded', 'false');
-      var gm = el('div', 'ctl-menu'); gm.setAttribute('role', 'menu'); gm.setAttribute('aria-label', 'Settings'); gm.hidden = true; cbox.appendChild(gm);
-      var gItems = function () { return Array.prototype.slice.call(gm.querySelectorAll('[role^=menuitem]')); };
-      var gMark = function (b, on) { b.setAttribute('aria-checked', String(on)); };
-      var capItem = el('button', 'ctl-item ctl-captions'); capItem.type = 'button'; capItem.setAttribute('role', 'menuitemcheckbox'); capItem.textContent = 'Captions'; gMark(capItem, true);
-      capItem.addEventListener('click', function () { setCaptions(!captionsOn); gMark(capItem, captionsOn); });
-      gm.appendChild(capItem);
+      var gm = popMenu(control('settings', 'Settings', 'settings'), 'Settings');
+      if (capChoice) {
+        gm.appendChild(el('div', 'ctl-menu-head', 'Captions'));
+        capChoiceItems(gm);
+      } else {
+        var capItem = el('button', 'ctl-item ctl-captions'); capItem.type = 'button'; capItem.setAttribute('role', 'menuitemcheckbox'); capItem.textContent = 'Captions'; gMark(capItem, true);
+        capItem.addEventListener('click', function () { setCaptions(!captionsOn); gMark(capItem, captionsOn); });
+        gm.appendChild(capItem);
+      }
       gm.appendChild(el('div', 'ctl-menu-head', 'Speed'));
       var speedItems = SPEEDS.map(function (v, i) {
         var b = el('button', 'ctl-item ctl-speed'); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.textContent = v + 'x'; b.setAttribute('aria-label', 'Playback speed ' + v + 'x'); gMark(b, i === speedAt);
         b.addEventListener('click', function () { setSpeed(i); speedItems.forEach(function (o, j) { gMark(o, j === i); }); });
         gm.appendChild(b); return b;
       });
-      var gClose = function (back) { gm.hidden = true; gb.setAttribute('aria-expanded', 'false'); if (back) gb.focus(); };
-      var gOpen = function () { gm.hidden = false; gb.setAttribute('aria-expanded', 'true'); var f = gItems()[0]; if (f) f.focus(); };
-      gb.addEventListener('click', function () { if (gm.hidden) gOpen(); else gClose(true); });
-      gm.addEventListener('keydown', function (ev) {
-        var items = gItems(), at = items.indexOf(document.activeElement);
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); gClose(true); }
-        else if (ev.key === 'ArrowDown') { ev.preventDefault(); items[(at + 1) % items.length].focus(); }
-        else if (ev.key === 'ArrowUp') { ev.preventDefault(); items[(at - 1 + items.length) % items.length].focus(); }
-        else if (ev.key === 'Home') { ev.preventDefault(); items[0].focus(); }
-        else if (ev.key === 'End') { ev.preventDefault(); items[items.length - 1].focus(); }
-        else if (ev.key === 'Tab') gClose(false);
-      });
-      document.addEventListener('click', function (ev) { if (!gm.hidden && !cbox.contains(ev.target)) gClose(false); });
     } else {
-      if (PC.captions) {
+      if (capChoice) {
+        // One control still: the CC button opens a small menu of Off, Bottom and Top.
+        capChoiceItems(popMenu(control('captions', 'Captions', 'captions'), 'Captions'));
+      } else if (PC.captions) {
         var cb = control('captions', 'Captions', 'captions'); cb.setAttribute('aria-pressed', 'true');
         cb.addEventListener('click', function () { setCaptions(!captionsOn); cb.setAttribute('aria-pressed', String(captionsOn)); });
       }
