@@ -1276,6 +1276,23 @@ test('a web object is a titled frame for an http(s) address only', () => {
   assert.deepEqual(errors, []);
 });
 
+test('text set to scroll stays in its box and can be scrolled from the keyboard', () => {
+  const { w, errors } = boot(fixture('scrolltext'));
+  const labels = $$(w, '.obj .label');
+  const quote = labels.find((l) => l.textContent.startsWith('Line 1'));
+  const short = labels.find((l) => l.textContent === 'Short');
+  assert.ok(quote.classList.contains('scroll'), 'the long quote scrolls');
+  assert.equal(quote.tabIndex, 0, 'it can be scrolled from the keyboard');
+  assert.equal(quote.style.justifyContent, 'safe center', 'text that does not fit starts at its top, so all of it can be reached');
+  const bar = quote.parentNode.querySelector('.sbar');
+  assert.ok(bar, 'it has a scroll bar of its own, which the system cannot hide');
+  assert.equal(bar.getAttribute('aria-hidden'), 'true');
+  assert.ok(!short.parentNode.querySelector('.sbar'), 'text not set to scroll has none');
+  assert.ok(!short.classList.contains('scroll'), 'text not set to scroll is unchanged');
+  assert.equal(short.style.justifyContent, 'center');
+  assert.deepEqual(errors, []);
+});
+
 test('slide number text shows each slide its own place in the lesson', () => {
   const { w, errors } = boot(fixture('slidenum'));
   const texts = $$(w, '.slide .obj .label').map((l) => l.textContent);

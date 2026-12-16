@@ -223,7 +223,9 @@ fn object_html(o: &Object, p: &Project) -> String {
     }
     if !o.text.is_empty() && !matches!(o.kind, Kind::Path(_) | Kind::Line | Kind::LineUp) {
         let st = &o.style;
-        let justify = match st.valign { VAlign::Top => "flex-start", VAlign::Middle => "center", VAlign::Bottom => "flex-end" };
+        // Scrolling text shows what the learner first sees: the top of it, cut at the box.
+        let scrolled = o.scroll && o.text_may_overflow();
+        let justify = match st.valign { _ if scrolled => "flex-start;overflow:hidden", VAlign::Top => "flex-start", VAlign::Middle => "center", VAlign::Bottom => "flex-end" };
         let tag = match o.role { TextRole::H1 => "h1", TextRole::H2 => "h2", TextRole::H3 => "h3", TextRole::H4 => "h4", TextRole::Normal => "div" };
         let _ = write!(
             inner,
@@ -446,7 +448,7 @@ pub fn print_html_with(project: &Project, options: &HandoutOptions) -> String {
     let p = &flat;
     let per_page = options.per_page.clamp(1, 3) as usize;
     let portrait = options.orientation == HandoutOrientation::Portrait;
-    let has_notes_area = options.note_lines || options.slide_notes || options.alt_text;
+    let has_notes_area = options.note_lines || options.slide_notes || options.alt_text || p.has_scrolling_text();
     // The page, as a grid of cells: portrait stacks the slides, landscape puts them side by side. A slide that has notes
     // area to itself either sits above it (stacked) or beside it (when the cell is wide and short, or a column of three).
     let (page_w, page_h): (f32, f32) = if portrait { (180.0, 248.0) } else { (265.0, 178.0) };
@@ -481,6 +483,13 @@ pub fn print_html_with(project: &Project, options: &HandoutOptions) -> String {
         if options.alt_text {
             let items: String = objects.iter().filter(|o| !o.decorative && !o.alt.trim().is_empty()).map(|o| format!("<li>{}: {}</li>", esc(&o.name), esc(o.alt.trim()))).collect();
             if !items.is_empty() { let _ = write!(extras, "<div class=\"x\"><strong>Alt text</strong><ul>{items}</ul></div>"); }
+        }
+        // Paper cannot scroll: scrolling text longer than its box is printed in full.
+        if matches!(slide.kind, SlideKind::Normal) {
+            for (o, paras) in scrolling_text(objects) {
+                let text: String = paras.iter().map(|t| format!("<div>{}</div>", esc(t))).collect();
+                let _ = write!(extras, "<div class=\"x\"><strong>{} (scrolls)</strong>{text}</div>", esc(&o.name));
+            }
         }
         let lines = if options.note_lines { "<div class=\"lines\"></div>" } else { "" };
         let slide_html = format!(
@@ -535,6 +544,23 @@ body{{font-family:'Open Sans',Arial,sans-serif;margin:0;color:#222}}\
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handout_cuts_scrolling_text_at_its_box_and_prints_all_of_it_beside_the_slide() {
+        let mut p = Project::new("t");
+        let mut s = Slide::new("s", "Quote", 1920.0, 1080.0);
+        let mut quote = Object::new("q", "Quote", Kind::Text, 100.0, 100.0, 600.0, 120.0);
+        quote.style.size = 40.0;
+        quote.text = "First line\nSecond line\nLast line".into();
+        quote.scroll = true;
+        s.layers[0].objects = vec![quote];
+        p.slides = vec![s];
+        let html = print_html(&p);
+        assert!(html.contains("justify-content:flex-start;overflow:hidden"), "the quote is cut at its box, from its top");
+        assert!(html.contains("<strong>Quote (scrolls)</strong><div>First line</div><div>Second line</div><div>Last line</div>"), "and printed in full");
+        p.slides[0].layers[0].objects[0].h = 400.0;
+        assert!(!print_html(&p).contains("(scrolls)"), "text that fits prints as it is");
+    }
 
     #[test]
     fn base64_matches_known_vectors() {

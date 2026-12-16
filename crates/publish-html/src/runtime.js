@@ -390,7 +390,13 @@
         var label = el({ H1: 'h1', H2: 'h2', H3: 'h3', H4: 'h4' }[o.role] || 'div', 'label');
         var m = o.margins || [0, 0, 0, 0];
         label.style.padding = m[1] + 'px ' + m[2] + 'px ' + m[3] + 'px ' + m[0] + 'px';
+        // Text that scrolls stays inside its box: the box scrolls with a scroll bar, the wheel or (once focused) the keyboard.
+        if (o.scroll) { label.classList.add('scroll'); label.tabIndex = 0; }
         node.appendChild(label);
+        // Its own slim scroll bar, always shown while there is more to read: the system's own (macOS hides it until
+        // the learner scrolls) would not tell anyone the text goes on. The last line fades out for the same reason.
+        var sbar = null;
+        if (o.scroll) { sbar = el('div', 'sbar'); sbar.setAttribute('aria-hidden', 'true'); sbar.appendChild(el('i')); node.appendChild(sbar); }
         if (o.decorative && !o.states.length && !slides[si].triggers.some(function (t) { return t.event === 'Click' && t.owner.Object === o.id; })) node.setAttribute('aria-hidden', 'true');
         // Plain decoration (words, a picture, a shape or an icon that nothing reacts to) lets a click through to what is
         // under it, so words or an icon laid on a button do not stop the button working. Links in its text still work.
@@ -398,8 +404,13 @@
         var plainKind = typeof o.kind === 'string' ? ['Rect', 'Ellipse', 'Text', 'Image', 'Line', 'LineUp'].indexOf(o.kind) >= 0 : !!(o.kind && o.kind.Path);
         if (plainKind && !grp && !o.states.length && !o.check && !o.dial && !o.marker && !o.button_set && !o.hit_area && !slides[si].triggers.some(function (t) { return t.owner.Object === o.id; })) node.style.pointerEvents = 'none';
         parent.appendChild(node);
-        var entry = { node: node, label: label, o: o, si: si, layerId: layer.id, state: o.initial_state, hover: false, down: false, extras: [] };
+        var entry = { node: node, label: label, sbar: sbar, o: o, si: si, layerId: layer.id, state: o.initial_state, hover: false, down: false, extras: [] };
         objects[o.id] = entry;
+        if (sbar) {
+          label.addEventListener('scroll', function () { scrollMarks(entry); });
+          // Web fonts can change how tall the text is once they arrive.
+          if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { scrollMarks(entry); });
+        }
         objectSlide[o.id] = si;
         if (/%[A-Za-z0-9_.]+%/.test(o.text) || o.states.some(function (x) { return /%[A-Za-z0-9_.]+%/.test(x.text); })) textVarEntries.push(entry);
         draw(entry);
@@ -1225,6 +1236,20 @@
   function dashCss(d) { return d === 'Dotted' ? 'dotted' : d === 'Dashed' ? 'dashed' : 'solid'; }
   function dashArray(d, w) { w = Math.max(1, w); return d === 'Dotted' ? w + ' ' + w * 1.5 : d === 'Dashed' ? w * 4 + ' ' + w * 2 : ''; }
   function has(o, n) { return o.states.some(function (s) { return s.name === n; }); }
+  // A scrolling text box's scroll bar and fade: shown only while its text is longer than the box, the thumb where the
+  // text is scrolled to, and the fade gone once the last line is reached.
+  function scrollMarks(entry) {
+    var l = entry.label, bar = entry.sbar, max = l.scrollHeight - l.clientHeight;
+    var over = max > 1;
+    bar.style.display = over ? '' : 'none';
+    l.classList.toggle('more', over && l.scrollTop < max - 1);
+    if (!over) return;
+    var track = bar.clientHeight || l.clientHeight, len = Math.max(20, track * l.clientHeight / l.scrollHeight);
+    var thumb = bar.firstChild;
+    thumb.style.height = Math.min(len, track) + 'px';
+    thumb.style.top = Math.max(0, track - len) * Math.min(1, l.scrollTop / max) + 'px';
+  }
+
   function draw(entry) {
     substSlide = entry.si;
     // The built-in Hidden state takes an object off the slide until another state is set.
@@ -1411,7 +1436,9 @@
       if (o.text_rotation === 270) { l.style.top = o.h + 'px'; l.style.transform = 'rotate(-90deg)'; }
       else { l.style.left = o.w + 'px'; l.style.transform = 'rotate(90deg)'; }
     }
-    l.style.justifyContent = st.valign === 'Top' ? 'flex-start' : st.valign === 'Bottom' ? 'flex-end' : 'center';
+    // Scrolling text that does not fit starts at its top whatever its alignment ("safe"), so all of it can be scrolled to.
+    if (entry.sbar) { entry.sbar.style.color = css(st.color); scrollMarks(entry); }
+    l.style.justifyContent = (o.scroll && st.valign !== 'Top' ? 'safe ' : '') + (st.valign === 'Top' ? 'flex-start' : st.valign === 'Bottom' ? 'flex-end' : 'center');
     entry.node.style.cursor = entry.cursor || ((buttonLike(o) || entry.clickable) && entry.state !== 'Disabled' ? 'pointer' : 'default');
   }
 
@@ -1766,6 +1793,8 @@
       if (li > 0) hideBaseFor(layer.id, false);
       if (li === 0) { pausing[si] = {}; layers[layer.id].paused = false; }
       layer.objects.forEach(function (o) { var e = objects[o.id]; e.state = o.initial_state; e.node.style.display = o.hidden ? 'none' : ''; draw(e); });
+      // Scrolling text starts at its top again.
+      layer.objects.forEach(function (o) { var e = objects[o.id]; if (o.scroll && e.label) { e.label.scrollTop = 0; if (e.sbar) scrollMarks(e); } });
     });
   }
 

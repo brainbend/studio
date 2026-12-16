@@ -8,8 +8,9 @@
 //! tables, videos and sounds with their captions, hotspots, check boxes, sliders and dials;
 //! object states, entrance and exit effects and timeline timing; variables and triggers.
 //!
-//! Anything else, such as a scrolling panel (what it holds is kept, but does not scroll),
-//! another kind of object not handled yet, or a trigger whose layer was deleted in the
+//! A scrolling panel comes in as the objects it holds, each on its own (and the panel's box, when
+//! it has a look); a panel holding one text box makes that text box scroll inside the panel's frame.
+//! Anything else, such as another kind of object not handled yet, or a trigger whose layer was deleted in the
 //! source app, is left out and listed in the import report.
 pub mod emf;
 
@@ -420,13 +421,70 @@ fn load_assets(
 }
 
 fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object> {
+    let mut out = convert_list(list, ctx, hidden);
+    if let Some(list) = list { settle_panels(list, &mut out, ctx); }
+    out
+}
+
+/// Scrolling panels (`<dragDropPnl>`): what a panel holds is already converted, object by object, where it stands in the
+/// shape list. A panel holding one text box makes that text box scroll: it is cut to the panel's frame and set to scroll,
+/// as the learner saw it. A panel holding more stays as its separate objects (they do not scroll), with a note. The
+/// panel's own box stays, behind what it holds, when it has a fill or an outline; an invisible one goes.
+fn settle_panels(list: Node, out: &mut Vec<Object>, ctx: &mut Ctx) {
+    for n in list.descendants().filter(|n| n.has_tag_name("dragDropPnl")) {
+        let Some(pid) = n.attribute("g") else { continue };
+        let Some(pi) = out.iter().position(|o| o.id == pid) else { continue };
+        let panel = out.remove(pi);
+        let members = panel_members(n);
+        let held: Vec<usize> = out.iter().enumerate().filter(|(_, o)| members.contains(&o.id)).map(|(k, _)| k).collect();
+        // What shows: an empty box with no fill or outline (such as the frame a group keeps) is nothing to see.
+        let seen: Vec<usize> = held.iter().copied().filter(|&k| { let o = &out[k]; !(o.text.trim().is_empty() && o.fill.is_none() && o.stroke.is_none() && o.gradient.is_none() && matches!(o.kind, Kind::Text | Kind::Rect)) }).collect();
+        let lone_text = match seen.as_slice() { [k] if matches!(out[*k].kind, Kind::Text | Kind::Rect) && !out[*k].text.trim().is_empty() => Some(*k), _ => None };
+        if let Some(k) = lone_text {
+            let o = &mut out[k];
+            let (x0, y0) = (o.x.max(panel.x), o.y.max(panel.y));
+            let (x1, y1) = ((o.x + o.w).min(panel.x + panel.w), (o.y + o.h).min(panel.y + panel.h));
+            if x1 > x0 && y1 > y0 { o.x = x0; o.y = y0; o.w = x1 - x0; o.h = y1 - y0; }
+            o.scroll = true;
+        } else if !held.is_empty() {
+            ctx.notes.push(format!("scrolling panel {:?} holds {} objects: they came in on their own and do not scroll", panel.name, held.len()));
+        }
+        if panel.fill.is_some() || panel.stroke.is_some() || panel.gradient.is_some() {
+            let at = held.first().copied().unwrap_or(pi).min(out.len());
+            out.insert(at, Object { kind: Kind::Rect, text: String::new(), rich: None, ..panel });
+        }
+    }
+}
+
+/// The objects a scrolling panel holds: its `<childLst><g>id</g></childLst>` references, with a referenced group
+/// standing for its members (groups are not objects here, so their parts are listed in their place).
+fn panel_members(n: Node) -> Vec<String> {
+    fn refs(n: Node) -> Vec<String> {
+        child(n, "childLst").map(|l| l.children().filter(|c| c.has_tag_name("g")).filter_map(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()).unwrap_or_default()
+    }
+    let doc = n.document();
+    let mut out = vec![];
+    let mut todo: Vec<String> = refs(n);
+    todo.reverse();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id.clone()) { continue; }
+        match doc.descendants().find(|d| d.is_element() && d.attribute("g") == Some(id.as_str()) && d.has_tag_name("group")) {
+            Some(g) => { let mut inner = refs(g); inner.reverse(); todo.extend(inner); }
+            None => out.push(id),
+        }
+    }
+    out
+}
+
+fn convert_list(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object> {
     let mut out = Vec::new();
     let Some(list) = list else { return out };
     for n in list.children().filter(|n| n.is_element()) {
         let tag = n.tag_name().name();
         if tag == "group" {
             // Assumption: child frames are in slide coordinates.
-            out.extend(convert_shapes(child(n, "childLst"), ctx, hidden || is_hidden(n)));
+            out.extend(convert_list(child(n, "childLst"), ctx, hidden || is_hidden(n)));
             continue;
         }
         // A group lists its members as `<g>id</g>` references; the members themselves are in the
@@ -469,6 +527,8 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
                 if tag == "textBox" { Kind::Text } else { Kind::Rect }
             }
             "oval" => Kind::Ellipse,
+            // A scrolling panel's box; `settle_panels` decides what becomes of it and of what it holds.
+            "dragDropPnl" => Kind::Rect,
             "checkBox" => Kind::Text,
             "importedVector" => match parse_path(n) {
                 Some(cmds) => Kind::Path(cmds),
@@ -576,6 +636,7 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
             },
             marker: None, equation: None,
             captions,
+            scroll: false,
             rich,
             entrance: effect_of(n, "entr", ctx),
             exit: effect_of(n, "exit", ctx),
@@ -633,7 +694,7 @@ fn table_cells(n: Node, left: f32, top: f32, hidden: bool, ctx: &mut Ctx) -> Vec
                     kind: Kind::Rect,
                     x, y, w: if span_w > 0.0 { span_w } else { w }, h: if span_h > 0.0 { span_h } else { heights.get(ri).copied().unwrap_or(40.0) },
                     fill, stroke: if all_alike { sides[0] } else { None }, shadow: None, glow: None, soft_edge: 0.0, reflection: None, hidden, margins, radius: 0.0,
-                    alt: String::new(), text_rotation: 0, role: TextRole::Normal, marker: None, equation: None, captions: None, rich, entrance: None, exit: None, timing: None,
+                    alt: String::new(), text_rotation: 0, role: TextRole::Normal, marker: None, equation: None, captions: None, scroll: false, rich, entrance: None, exit: None, timing: None,
                     text, style, asset: None, states: vec![], initial_state: String::new(), placeholder: None, gradient: None, rotation: 0.0, line_spacing: 0.0, group: Some(base_id.clone()), table: Some((ri as u16, ci as u16)), table_span: (span != (1, 1)).then_some(span), table_borders: (!all_alike).then_some(sides), emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, icon_src: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None,
                 });
             }
@@ -1848,6 +1909,35 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scrolling_panel_comes_in_as_its_objects_and_a_lone_text_box_scrolls() {
+        // As Storyline keeps it: the members are in the slide's flat list, a group stands for its parts, and the panel
+        // lists them by reference after them in the stacking order. The group's empty host box shows nothing.
+        let p = slide_with(r#"<textBox g="q" name="Quote" parentG="G"><loc l="120" t="120" r="500" b="900"/><text>&lt;Document&gt;&lt;Content&gt;&lt;Block&gt;&lt;Span Text="A long quote"/&gt;&lt;/Block&gt;&lt;/Content&gt;&lt;/Document&gt;</text></textBox>
+            <textBox g="h" name="Host" parentG="G"><loc l="120" t="100" r="500" b="118"/></textBox>
+            <group g="G" name="Group"><loc l="120" t="100" r="500" b="900"/><childLst><g>h</g><g>q</g></childLst></group>
+            <rect g="x" name="Outside"><loc l="0" t="0" r="10" b="10"/></rect>
+            <dragDropPnl g="P" name="Scroll" hScroll="false"><childLst><g>G</g></childLst><loc l="100" t="90" r="520" b="400"/></dragDropPnl>"#, "");
+        assert!(p.notes.iter().all(|n| !n.contains("dragDropPnl") && !n.contains("scrolling panel")), "{:?}", p.notes);
+        let objs = objects(&p);
+        assert!(objs.iter().all(|o| o.id != "P"), "an invisible panel leaves no box behind");
+        let quote = objs.iter().find(|o| o.id == "q").unwrap();
+        assert!(quote.scroll, "the quote scrolls");
+        assert_eq!((quote.x, quote.y, quote.w, quote.h), (120.0, 120.0, 380.0, 280.0), "inside the panel's frame");
+        assert!(!objs.iter().find(|o| o.id == "x").unwrap().scroll);
+
+        // A panel holding more than one thing to see: its objects come in as they are, with a note; its box (it has a
+        // fill) sits behind them.
+        let p = slide_with(r#"<textBox g="a" name="One"><loc l="120" t="120" r="500" b="300"/><text>&lt;Document&gt;&lt;Content&gt;&lt;Block&gt;&lt;Span Text="One"/&gt;&lt;/Block&gt;&lt;/Content&gt;&lt;/Document&gt;</text></textBox>
+            <textBox g="b" name="Two"><loc l="120" t="320" r="500" b="900"/><text>&lt;Document&gt;&lt;Content&gt;&lt;Block&gt;&lt;Span Text="Two"/&gt;&lt;/Block&gt;&lt;/Content&gt;&lt;/Document&gt;</text></textBox>
+            <dragDropPnl g="P" name="Scroll"><childLst><g>a</g><g>b</g></childLst><loc l="100" t="90" r="520" b="400"/><bG><solidFill><clr><srgbClr val="EEEEEE"/></clr></solidFill></bG></dragDropPnl>"#, "");
+        assert!(p.notes.iter().any(|n| n.contains("scrolling panel \"Scroll\" holds 2 objects")), "{:?}", p.notes);
+        let objs = objects(&p);
+        assert!(objs.iter().all(|o| !o.scroll));
+        let ids: Vec<&str> = objs.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids.iter().position(|i| *i == "P"), Some(0), "the panel's box is behind what it held: {ids:?}");
+    }
 
     #[test]
     fn italic_and_underline_runs_are_kept() {

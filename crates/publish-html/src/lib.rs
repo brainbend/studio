@@ -310,6 +310,13 @@ body.side-anim #stage{{transition:transform .22s ease,left .22s ease}}
 @keyframes mk-in{{from{{opacity:0;transform:scale(.88) translateY(6px)}}to{{opacity:1;transform:none}}}}
 @media (prefers-reduced-motion:reduce){{.marker-card.mk-show{{animation:none}}}}
 .obj .label{{margin:0;position:absolute;inset:0;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;white-space:pre-wrap}}
+.obj .label.scroll{{overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;pointer-events:auto;scrollbar-width:none}}
+.obj .label.scroll::-webkit-scrollbar{{display:none}}
+.obj .label.scroll.more{{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 1.5em),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 1.5em),transparent)}}
+.obj .sbar{{position:absolute;top:4px;bottom:4px;right:3px;width:6px;pointer-events:none}}
+.obj .sbar::before{{content:'';position:absolute;inset:0;border-radius:3px;background:currentColor;opacity:.15}}
+.obj .sbar>i{{position:absolute;left:0;right:0;border-radius:3px;background:currentColor;opacity:.55}}
+.obj .label.scroll:focus-visible{{outline:3px solid #1a1a1a;outline-offset:-3px}}
 </style></head>
 <body><main id="stage" aria-label="{title}"></main>
 {pano_tags}<script>window.__BRAINBEND__={json};</script>

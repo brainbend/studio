@@ -157,6 +157,9 @@ pub fn left_out(project: &Project, slides: &[usize], settings: &Settings, info: 
         if hidden > 0 {
             out.push(format!("{name}: {} {} hidden and a trigger shows {}, so {} not in the video.", plural(hidden, "object", "objects"), if hidden == 1 { "starts" } else { "start" }, if hidden == 1 { "it" } else { "them" }, if hidden == 1 { "it is" } else { "they are" }));
         }
+        for o in objects().filter(|o| o.scroll && !o.hidden && o.text_may_overflow()) {
+            out.push(format!("{name}: \"{}\" scrolls, and a video shows only the top of it.", o.name));
+        }
         let triggers = slide.triggers.iter().filter(|t| !matches!((&t.event, &t.action), (brainbend_doc::Event::SlideStart, brainbend_doc::Action::ShowLayer(_)))).count();
         if triggers > 0 { out.push(format!("{name}: {} (buttons, variables, conditions) {} nothing in a video.", plural(triggers, "trigger", "triggers"), if triggers == 1 { "does" } else { "do" })); }
         for o in objects().filter(|o| matches!(o.kind, Kind::Video | Kind::Audio) && o.asset.is_some() && !o.hidden) {

@@ -31,6 +31,7 @@ cargo('webcrop', [path.join(out, 'webcrop')]);
 cargo('richtext', [path.join(out, 'richtext')]);
 cargo('focusorder', [path.join(out, 'focusorder')]);
 cargo('webobject', [path.join(out, 'webobject')]);
+cargo('scrolltext', [path.join(out, 'scrolltext')]);
 cargo('slidenum', [path.join(out, 'slidenum')]);
 cargo('inputs', [path.join(out, 'inputs')]);
 cargo('markers', [path.join(out, 'markers')]);

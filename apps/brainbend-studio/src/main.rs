@@ -2446,6 +2446,27 @@ fn gradient_t(rect: egui::Rect, angle: f32, p: egui::Pos2) -> f32 {
 }
 
 /// The topmost visible object at `p` (slide coordinates), as (layer, object) indices.
+/// The scroll bar of a scrolling text box `r` whose text area is `view` tall and its text `full` tall, scrolled by `off`
+/// (all on screen): its track along the box's right edge, and the thumb in it.
+fn scroll_bar(r: egui::Rect, view: f32, full: f32, off: f32) -> (egui::Rect, egui::Rect) {
+    let w = (r.width() * 0.02).clamp(3.0, 7.0);
+    let track = egui::Rect::from_min_max(egui::pos2(r.right() - w - 2.0, r.top() + 2.0), egui::pos2(r.right() - 2.0, r.bottom() - 2.0));
+    // max then min, not clamp: in a small picture of the slide (a thumbnail) the track can be shorter than the least
+    // thumb, and clamp panics when its least is above its most.
+    let len = (track.height() * view / full.max(1.0)).max(w * 2.0).min(track.height().max(0.0));
+    let top = track.top() + (track.height() - len) * (off / (full - view).max(1.0)).clamp(0.0, 1.0);
+    (track, egui::Rect::from_min_size(egui::pos2(track.left(), top), egui::vec2(w, len)))
+}
+
+/// How much taller than its text area an object's text is at `scale`, on screen (0 when it fits).
+fn text_overflow(ctx: &egui::Context, o: &Object, scale: f32, link: egui::Color32) -> f32 {
+    if o.text.is_empty() || o.text_rotation != 0 { return 0.0; }
+    let (tw, th) = ((o.w - o.margins[0] - o.margins[2]) * scale, (o.h - o.margins[1] - o.margins[3]) * scale);
+    let job = text_job(o, scale, tw.max(1.0), link);
+    let galley = layout_indented(&|j| ctx.fonts_mut(|f| f.layout_job(j)), job, &indent_px(o, scale), ctx.pixels_per_point(), true);
+    (galley.size().y - th).max(0.0)
+}
+
 fn hit_object(slide: &Slide, shown: &[usize], p: egui::Vec2, scale: f32) -> Option<(usize, usize)> {
     for &li in shown.iter().rev() {
         for (oi, o) in slide.layers[li].objects.iter().enumerate().rev() {
@@ -6953,11 +6974,42 @@ impl App {
                     Align::Center => tr.center().x,
                     Align::Right => tr.right(),
                 };
-                // Text taller than its box overflows away from its anchor (top: down, middle: both, bottom: up) and is not clipped.
+                // Text taller than its box overflows away from its anchor (top: down, middle: both, bottom: up) and is not clipped,
+                // unless it scrolls: then it starts at the top of the box, is cut at the box's edge and shows a scroll bar.
                 let slack = tr.height() - galley.size().y;
-                let y = tr.top() + match o.style.valign { VAlign::Top => 0.0, VAlign::Middle => slack / 2.0, VAlign::Bottom => slack };
+                let mut y = tr.top() + match o.style.valign { VAlign::Top => 0.0, VAlign::Middle => slack / 2.0, VAlign::Bottom => slack };
+                let scrolls = o.scroll && slack < 0.0;
+                let clipped = painter.with_clip_rect(r.intersect(painter.clip_rect()));
+                let painter = if scrolls { &clipped } else { painter };
+                if scrolls {
+                    let off = (self.view.text_scroll.get(&o.id).copied().unwrap_or(0.0) * scale).clamp(0.0, -slack);
+                    y = tr.top() - off;
+                    // Always shown while there is more to read, in the text's own color, as the published lesson shows it.
+                    // A thumbnail is too small for a scroll bar to mean anything.
+                    if r.height() >= 24.0 {
+                        let (track, thumb) = scroll_bar(r, tr.height(), galley.size().y, off);
+                        let ink = color(o.style.color);
+                        painter.rect_filled(track, track.width() / 2.0, ink.gamma_multiply(0.15));
+                        painter.rect_filled(thumb, thumb.width() / 2.0, ink.gamma_multiply(0.55));
+                    }
+                }
                 let marked = (self.spell_marks && li != usize::MAX && self.view.editing != Some((li, oi))).then(|| galley.clone());
-                painter.galley(egui::pos2(x, y), galley, color(o.style.color));
+                // Until the last line is reached, the text fades out over the bottom of the box (about a line and a half),
+                // drawn in thin bands that each show the text a little fainter.
+                let fade = (scrolls && y + galley.size().y > r.bottom() + 1.0).then(|| (o.style.size * 1.5 * scale).min(r.height() / 2.0)).filter(|f| *f >= 2.0);
+                if let Some(f) = fade {
+                    let top = r.bottom() - f;
+                    let pos = egui::pos2(x, y);
+                    painter.with_clip_rect(painter.clip_rect().intersect(egui::Rect::from_min_max(r.min, egui::pos2(r.right(), top)))).galley(pos, galley.clone(), color(o.style.color));
+                    const BANDS: usize = 8;
+                    for k in 0..BANDS {
+                        let band = egui::Rect::from_min_max(egui::pos2(r.left(), top + f * k as f32 / BANDS as f32), egui::pos2(r.right(), top + f * (k + 1) as f32 / BANDS as f32));
+                        let shape = egui::epaint::TextShape::new(pos, galley.clone(), color(o.style.color)).with_opacity_factor(1.0 - (k as f32 + 0.5) / BANDS as f32);
+                        painter.with_clip_rect(painter.clip_rect().intersect(band)).add(shape);
+                    }
+                } else {
+                    painter.galley(egui::pos2(x, y), galley, color(o.style.color));
+                }
                 if let Some(g) = marked { self.spell_squiggles(ctx, painter, &g, egui::pos2(x, y), (li, oi)); }
                 }
             }
@@ -8630,7 +8682,21 @@ impl App {
                     self.view.pan = p - q * new_scale - area.center() + egui::vec2(slide.width, slide.height) * new_scale / 2.0;
                 }
             } else if scroll != egui::Vec2::ZERO {
-                self.view.pan += scroll;
+                // Over a scrolling text box with more text than shows, the wheel scrolls its text instead of the canvas.
+                let scale = fit * self.view.zoom;
+                let origin = area.center() - egui::vec2(slide.width, slide.height) * scale / 2.0 + self.view.pan;
+                let shown = self.shown_layers(slide.layers.len());
+                let over = pointer.and_then(|p| hit_object(&slide, &shown, (p - origin) / scale, scale))
+                    .map(|(li, oi)| &slide.layers[li].objects[oi])
+                    .filter(|o| o.scroll && self.view.editing.is_none_or(|(l, i)| slide.layers.get(l).and_then(|ly| ly.objects.get(i)).is_none_or(|e| e.id != o.id)));
+                let max = over.map(|o| text_overflow(ctx, o, scale, self.link_color())).unwrap_or(0.0);
+                match over {
+                    Some(o) if max > 0.0 && scroll.y != 0.0 => {
+                        let at = self.view.text_scroll.entry(o.id.clone()).or_insert(0.0);
+                        *at = ((*at * scale - scroll.y).clamp(0.0, max)) / scale;
+                    }
+                    _ => self.view.pan += scroll,
+                }
             }
         }
         if resp.dragged_by(egui::PointerButton::Middle) {
@@ -9429,7 +9495,9 @@ impl App {
                 let grown_id = egui::Id::new("inplace-grown");
                 let grown: f32 = ctx.data(|d| d.get_temp(grown_id)).unwrap_or(0.0);
                 let over = (grown - r.height()).max(0.0);
-                let lift = match o.style.valign { VAlign::Top => 0.0, VAlign::Middle => over / 2.0, VAlign::Bottom => over };
+                // Scrolling text is edited inside its box, which scrolls to follow the caret.
+                let scrolls = o.scroll;
+                let lift = if scrolls { 0.0 } else { match o.style.valign { VAlign::Top => 0.0, VAlign::Middle => over / 2.0, VAlign::Bottom => over } };
                 // A %Name% placeholder counts as one character: Backspace or Delete beside it removes all of it.
                 let (bs, del) = ctx.input(|i| (i.key_pressed(egui::Key::Backspace), i.key_pressed(egui::Key::Delete)));
                 if bs || del {
@@ -9447,7 +9515,7 @@ impl App {
                     // alignment, and an outline so it is clear where typing goes.
                     let m = |v: f32| (v * scale).round().clamp(0.0, 100.0) as i8;
                     ui.painter().rect_stroke(r, 0.0, egui::Stroke::new(1.5, ui.visuals().selection.bg_fill), egui::StrokeKind::Outside);
-                    let out = egui::TextEdit::multiline(&mut text)
+                    let edit = |ui: &mut egui::Ui| egui::TextEdit::multiline(&mut text)
                         .id(edit_id)
                         .font(font)
                         .frame(egui::Frame::NONE)
@@ -9460,6 +9528,10 @@ impl App {
                         .text_color(color(o.style.color))
                         .layouter(&mut layouter)
                         .show(ui);
+                    let out = if scrolls {
+                        ui.set_width(r.width());
+                        egui::ScrollArea::vertical().id_salt("inplace-scroll").max_height(r.height()).auto_shrink([false, true]).show(ui, edit).inner
+                    } else { edit(ui) };
                     ctx.data_mut(|d| d.insert_temp(grown_id, out.response.rect.height()));
                     if !out.response.has_focus() && !out.response.lost_focus() { out.response.request_focus(); }
                     if out.response.lost_focus() || ui.input(|i| i.key_pressed(egui::Key::Escape)) { done = true; }
@@ -9478,7 +9550,7 @@ impl App {
                         let mut up = false;
                         while x < x1 { pts.push(egui::pos2(x, if up { y - 2.0 } else { y })); x += 2.5; up = !up; }
                         pts.push(egui::pos2(x1, y));
-                        if pts.len() > 1 { ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(1.2, egui::Color32::from_rgb(230, 60, 50)))); }
+                        if pts.len() > 1 { ui.painter().with_clip_rect(if scrolls { r } else { ui.clip_rect() }).add(egui::Shape::line(pts, egui::Stroke::new(1.2, egui::Color32::from_rgb(230, 60, 50)))); }
                     }
                     let pick = egui::Id::new("spell-pick");
                     if out.response.secondary_clicked() {
@@ -11639,6 +11711,35 @@ mod tests {
             q.y = 40.0 + (i / 2) as f32 * 190.0;
         }
         brainbend_publish_html::export(a.project.as_ref().unwrap(), &std::path::Path::new(&dir).join("equations-site")).unwrap();
+    }
+
+    #[test]
+    fn gui_long_text_in_a_scrolling_box_draws_everywhere_without_crashing() {
+        // Pasting a long text into a small scrolling box: the canvas, the slide thumbnails and the edit box all draw it.
+        let mut a = App::default();
+        a.new_project();
+        a.insert_text();
+        let mut h = harness(a);
+        h.run_steps(3);
+        let long = (1..=200).map(|i| format!("Pasted line {i} of a long passage.")).collect::<Vec<_>>().join("\n");
+        {
+            let o = &mut h.state_mut().project.as_mut().unwrap().slide_mut(0).layers[0].objects[0];
+            o.scroll = true;
+            o.h = 40.0;
+            o.edit_text(&long);
+        }
+        h.state_mut().view.selected = Some((0, 0));
+        h.run_steps(3);
+        h.state_mut().view.editing = Some((0, 0));
+        h.state_mut().view.editing_old = long.clone();
+        h.run_steps(3);
+        assert!(h.state().project.as_ref().unwrap().slide(0).layers[0].objects[0].text.contains("line 200"));
+        // The thumb is never longer than its track, however small the box is drawn.
+        for hgt in [2.0, 10.0, 30.0, 300.0] {
+            let r = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, hgt));
+            let (track, thumb) = scroll_bar(r, hgt / 2.0, hgt * 4.0, 0.0);
+            assert!(thumb.height() <= track.height().max(0.0) + 0.01, "{hgt}");
+        }
     }
 
     #[test]
