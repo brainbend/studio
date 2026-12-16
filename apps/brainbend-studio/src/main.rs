@@ -14113,7 +14113,7 @@ mod tests {
 
     #[test]
     fn gui_the_insert_bar_shows_only_the_objects_chosen_and_the_rest_stay_in_the_menu_and_search() {
-        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Scrolling Panel", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
+        let names = ["Text Box", "Scrolling Panel", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
         let hidden = ["Hyperlink", "Slider", "Dial", "Video", "Audio"];
         let count = |show: bool, left_off: &[&str]| {
             let mut a = app();
@@ -15559,7 +15559,7 @@ mod tests {
     #[test]
     fn the_insert_bar_has_a_button_for_every_object_and_one_click_adds_it() {
         use egui_kittest::kittest::Queryable;
-        let names = ["Text Box", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Scrolling Panel", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
+        let names = ["Text Box", "Scrolling Panel", "Table", "Slide Number", "Symbol", "Hyperlink", "Picture", "Shapes", "Icons", "Video", "Audio", "360° Image", "Equation", "Web Object", "Button", "Slider", "Hotspot", "Dial", "Input", "Marker"];
         let count = |show: bool| {
             let mut a = app();
             a.show_insert_bar = show;

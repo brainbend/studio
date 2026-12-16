@@ -1136,6 +1136,7 @@ fn insert_sections(layouts: bool) -> [(&'static str, Vec<InsertEntry>); 3] {
     let mut sections = [
         ("Text", vec![
             L((TEXTBOX, "Text Box", "A box to type in", |a| a.insert_text())),
+            L((SCROLL, "Scrolling Panel", "A box whose content scrolls when it is longer than the box. Select objects first to put them in it", |a| a.insert_scroll_panel())),
             S((TABLE, "Table", "Rows and columns", |a, ui| { ui.set_min_width(0.0); if let Some((r, c)) = table_picker(ui) { a.insert_table(r, c); ui.close(); } })),
             S((HASH, "Slide Number", "A number that follows the slide", |a, ui| {
                 if menu_item(ui, HASH, "Slide Number").clicked() { a.insert_slide_number(false); ui.close(); }
@@ -1153,7 +1154,6 @@ fn insert_sections(layouts: bool) -> [(&'static str, Vec<InsertEntry>); 3] {
             L((PANORAMA, "360° Image", "A panoramic picture to look around, with annotations", |a| a.insert_pano())),
             L((FUNCTION, "Equation", "Type an equation in LaTeX", |a| a.open_equation_dialog(None))),
             L((GLOBE, "Web Object", "A web page inside the slide", |a| a.insert_web_object())),
-            L((SCROLL, "Scrolling Panel", "A box whose content scrolls when it is longer than the box. Select objects first to put them in it", |a| a.insert_scroll_panel())),
         ]),
         ("Interactive", vec![
             L((CLICK, "Button", "A button with hover and click looks", |a| a.insert_button())),
