@@ -1,7 +1,7 @@
 //! The Publish dialog: every way to publish a project in one place, in the style of Storyline's Publish window. A list of
 //! destinations on the left, the chosen destination's options on the right, Publish and Cancel along the bottom.
 //!
-//! Destinations that do not exist yet (BrainBend Review, BrainBend LMS) are listed and greyed with a Coming soon
+//! Destinations that do not exist yet (BrainBend Review) are listed and greyed with a Coming soon
 //! tag, so they show up as features to come.
 use super::*;
 use super::ribbon::{icons, on_primary, primary, tint, RIBBON_RADIUS};
@@ -24,7 +24,8 @@ pub enum HandoutRange {
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum PublishPage {
     Review,
-    BrainBendLms,
+    /// BrainBend BMS, signed in from Studio (see `bms.rs`).
+    BrainBendBms,
     OtherLms,
     Video,
     #[default]
@@ -37,12 +38,12 @@ pub enum PublishPage {
 
 impl PublishPage {
     /// In the order the list shows them.
-    pub const ALL: [PublishPage; 9] = [Self::Review, Self::BrainBendLms, Self::OtherLms, Self::Video, Self::Web, Self::Pdf, Self::Print, Self::Word, Self::PowerPoint];
+    pub const ALL: [PublishPage; 9] = [Self::Review, Self::BrainBendBms, Self::OtherLms, Self::Video, Self::Web, Self::Pdf, Self::Print, Self::Word, Self::PowerPoint];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Review => "BrainBend Review",
-            Self::BrainBendLms => "BrainBend LMS",
+            Self::BrainBendBms => "BrainBend BMS",
             Self::OtherLms => "Other LMS",
             Self::Video => "Video",
             Self::Web => "Web",
@@ -56,7 +57,7 @@ impl PublishPage {
     fn icon(self) -> char {
         match self {
             Self::Review => ribbon::CHAT,
-            Self::BrainBendLms => ribbon::BOOK_OPEN,
+            Self::BrainBendBms => ribbon::BOOK_OPEN,
             Self::OtherLms => ribbon::STACK,
             Self::Video => ribbon::FILM,
             Self::Web => ribbon::GLOBE,
@@ -69,14 +70,14 @@ impl PublishPage {
 
     /// Whether this version of BrainBend Studio can publish there.
     pub fn available(self) -> bool {
-        !matches!(self, Self::Review | Self::BrainBendLms)
+        !matches!(self, Self::Review)
     }
 
     /// What the destination is for.
     fn blurb(self) -> &'static str {
         match self {
             Self::Review => "Share a link so customers can review a project in their browser and leave comments, without installing anything. Projects are kept in BrainBend cloud storage.",
-            Self::BrainBendLms => "Publish straight to a BrainBend LMS, where learners take the course and their results are tracked.",
+            Self::BrainBendBms => "Publish straight to BrainBend BMS, where learners take the course and their results are tracked. The first publish makes the course; later ones add a new version of it.",
             Self::OtherLms => "Make a SCORM package for any learning management system. Upload the .zip file to your LMS.",
             Self::Video => "Turn the lesson into an MP4 video that plays anywhere. Each slide shows for the length of its timeline, or for as long as its sound plays, and the sound is mixed in. Slide transitions are blended in. Things appear and disappear at their times on the timeline; effects and motion paths are not played yet.",
             Self::Web => "Publish an HTML5 version of the project to a folder, ready to put on any web server or open from your computer.",
@@ -94,6 +95,7 @@ impl PublishPage {
             Self::OtherLms => "You choose where to save the .zip file when you press Publish.",
             Self::Pdf => "You choose where to save the .pdf file when you press Publish.",
             Self::Print => "The handout opens in your browser when you press Publish.",
+            Self::BrainBendBms => "Publish uploads the course to BrainBend BMS and follows it while BMS checks and unpacks it.",
             Self::PowerPoint | Self::Word => "You choose where to save the file when you press Publish.",
             Self::Video => "You choose where to save the .mp4 file when you press Publish. The window shows each slide as it is captured, so leave it alone until it finishes.",
             _ => "",
@@ -145,6 +147,9 @@ impl App {
         };
         let completion = crate::backstage::completion_summary(p);
         let mut go = false;
+        let mut bms_action: Option<crate::bms::Action> = None;
+        let bms_link = p.bms.clone();
+        let project_id = p.id.clone();
         ui.heading("Publish");
         ui.add_space(8.0);
         ui.separator();
@@ -178,6 +183,10 @@ impl App {
                         let refs: Vec<(HandoutRange, &str)> = opts.iter().map(|(r, l)| (*r, l.as_str())).collect();
                         panel::row(ui, "Slides to Include", "", |ui, w| { if let Some(r) = crate::ribbon::format_panel::pick(ui, "publish-range", w, &shown, &refs, Some(*range)) { *range = r; } });
                     };
+                    if page == PublishPage::BrainBendBms {
+                        bms_action = self.bms.publish_ui(ui, bms_link.as_ref(), &project_id);
+                        ui.add_space(12.0);
+                    }
                     if page == PublishPage::OtherLms {
                         panel::subhead(ui, "Standard");
                         let cur = if lms == Lms::Scorm12 { 0 } else { 1 };
@@ -273,7 +282,7 @@ impl App {
                             ui.end_row();
                         }
                     });
-                    if matches!(page, PublishPage::Web | PublishPage::OtherLms | PublishPage::Pdf | PublishPage::Print) {
+                    if matches!(page, PublishPage::Web | PublishPage::OtherLms | PublishPage::BrainBendBms | PublishPage::Pdf | PublishPage::Print) {
                         ui.add_space(14.0);
                         ui.label(egui::RichText::new("Fonts").strong());
                         ui.add_space(4.0);
@@ -291,17 +300,18 @@ impl App {
         ui.add_space(6.0);
         ui.separator();
         ui.add_space(6.0);
+        let enabled = page.available() && (page != PublishPage::BrainBendBms || self.bms.can_publish());
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let publish = egui::Button::new(egui::RichText::new("Publish").strong().color(on_primary(ui))).fill(primary(ui)).corner_radius(RIBBON_RADIUS as u8).min_size(egui::vec2(120.0, 34.0));
-            let enabled = page.available();
-            if ui.add_enabled(enabled, publish).on_disabled_hover_text("Coming soon").clicked() { go = true; }
+            let why = if !page.available() { "Coming soon" } else if self.bms.publishing() { "Publishing to BrainBend BMS…" } else { "Sign in to BrainBend BMS first" };
+            if ui.add_enabled(enabled, publish).on_disabled_hover_text(why).clicked() { go = true; }
         });
         self.publish_page = page;
         self.publish_lms = lms;
         self.handout = handout;
         self.handout_range = range;
         self.video_options = video;
-        PublishOutcome { go: go && page.available(), page, lms, fonts_id }
+        PublishOutcome { go: go && enabled, page, lms, fonts_id, bms: bms_action }
     }
 
     /// What the page decided: publish to the destination (when the button was pressed).
@@ -320,10 +330,11 @@ impl App {
             self.status = "Project Settings: the Completion group holds the rules".into();
         }
         if out.go { ctx.data_mut(|d| d.remove_temp::<brainbend_publish_html::FontsReport>(out.fonts_id)); }
-        if out.go { self.publish_run(out.page, out.lms); }
+        if let Some(a) = out.bms { self.bms_act(ctx, a); }
+        if out.go { self.publish_run(ctx, out.page, out.lms); }
     }
 
-    fn publish_run(&mut self, page: PublishPage, lms: Lms) {
+    fn publish_run(&mut self, ctx: &egui::Context, page: PublishPage, lms: Lms) {
         match page {
             PublishPage::Web => self.export_html(),
             PublishPage::OtherLms => self.export_scorm(lms),
@@ -332,15 +343,16 @@ impl App {
             PublishPage::PowerPoint => self.export_pptx(),
             PublishPage::Word => self.export_word(),
             PublishPage::Video => self.export_video(),
-            PublishPage::Review | PublishPage::BrainBendLms => {}
+            PublishPage::BrainBendBms => { if let Err(e) = self.bms_publish(ctx, None) { self.status = e; } }
+            PublishPage::Review => {}
         }
     }
 }
 
-struct PublishOutcome { go: bool, page: PublishPage, lms: Lms, fonts_id: egui::Id }
+struct PublishOutcome { go: bool, page: PublishPage, lms: Lms, fonts_id: egui::Id, bms: Option<crate::bms::Action> }
 
 impl Default for PublishOutcome {
-    fn default() -> Self { PublishOutcome { go: false, page: PublishPage::default(), lms: Lms::Scorm12, fonts_id: egui::Id::new("publish-fonts-report") } }
+    fn default() -> Self { PublishOutcome { go: false, page: PublishPage::default(), lms: Lms::Scorm12, fonts_id: egui::Id::new("publish-fonts-report"), bms: None } }
 }
 
 /// One destination in the list: its icon and name, with a Coming soon tag when it cannot be used yet.

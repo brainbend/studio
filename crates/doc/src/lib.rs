@@ -2199,6 +2199,22 @@ pub struct Project {
     /// The content of a Web Lesson (`None` for slide-based projects).
     #[serde(default)]
     pub lesson: Option<lesson::WebLesson>,
+    /// A lasting id for the project, made the first time it is published to BrainBend BMS (as the course's
+    /// `studioProjectId`). Empty until then.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// The BrainBend BMS course this project publishes to, once it has been published there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bms: Option<BmsLink>,
+}
+
+/// Where a project was published in BrainBend BMS: the course, and the workspace it is in.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BmsLink {
+    pub bms_course_id: String,
+    pub workspace_id: String,
 }
 
 fn default_pass_mark() -> u32 {

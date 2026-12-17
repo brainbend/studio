@@ -91,6 +91,7 @@ Parts can be grouped so a card made of a shape, an icon and some words works as 
 
 Press **Publish** to choose how the project goes out:
 
+- **BrainBend BMS**: sign in under **File > BrainBend Account** (your browser opens; where it can't, you enter a code in BMS instead) and Publish uploads the course to BrainBend BMS. The first publish makes a private course named after the project; later ones add a new version of it. Studio shows BMS checking and unpacking it, then offers **Open in BMS** and the share link once you have shared the course there. The server is set on the Account page (`http://localhost:3000` for a BMS running on your computer, or `BRAINBEND_BMS_URL`). An AI tool connected to Studio can publish too (`bms_publish`), and Studio asks you first every time.
 - **LMS**: a SCORM package (`.zip`) for SCORM 1.2 or SCORM 2004 4th Edition, reporting completion, score and pass/fail.
 - **Web**: an HTML5 folder named for the project, ready for any web server.
 - **PDF**: a PDF file saved directly (no print dialog): a handout in portrait or landscape, with 1, 2 or 3 slides per page, optional correct answers, space for notes, slide notes and alt text.

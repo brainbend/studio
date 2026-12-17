@@ -181,6 +181,8 @@ fn table() -> Vec<(Access, ToolDef)> {
             schema(json!({ "slide": slide_prop() }), &["slide"]), true),
         tool(Access::Read, "look_at_section", "For a Web Lesson: returns a picture of a section as a learner sees it in a browser (the title page when no section is given), so you can check your own work: spacing, crowded or empty areas, contrast, pictures that do not suit the words, corners and buttons. Look after you build or change a section, fix what is wrong, and look again; stop once it looks right (two rounds is usually enough). `width` is the window width in pixels (1280 by default; 500 shows the phone layout) and `height` how much of the page to show from the top (2600 by default, up to 8000). It needs Chrome, Edge or Brave installed.",
             schema(json!({ "section": { "type": "integer", "minimum": 1, "description": "The section's number, counting from 1. Leave out for the title page." }, "width": { "type": "integer", "minimum": 500, "maximum": 1920 }, "height": { "type": "integer", "minimum": 600, "maximum": 8000 } }), &[]), true),
+        tool(Access::Edit, "bms_publish", "Publishes the open project to BrainBend BMS as a SCORM 2004 course, in the workspace the author is signed in to. The first publish makes a private course named after the project; later ones add a new version of the same course (learners already in it stay on their version). BrainBend Studio always asks the author in its window first, and nothing is uploaded unless they choose Publish, so call it only when the author has asked to publish. It answers once the course is ready in BMS (this can take a minute or two), with the course's \"Open in BMS\" link and its share link (null while the course is private: the author shares it from its page in BMS). Save nothing first: the project is published as it is open now.",
+            schema(json!({}), &[]), false),
         tool(Access::Read, "check_accessibility", "Runs the editor's accessibility checker on the project (or one slide) and returns every error and warning: missing alt text or labels, low contrast, text laid over a clickable object, heading order, captions and more. Call it before you tell the author you are finished, and fix everything it lists.",
             schema(json!({ "slide": slide_prop() }), &[]), true),
         tool(Access::Edit, "delete_slide", "Deletes a slide. The last slide cannot be deleted.", schema(json!({ "slide": slide_prop() }), &["slide"]), false),
@@ -406,7 +408,7 @@ impl App {
     pub(super) fn mcp_run(&mut self, name: &str, a: &Value) -> Result<String, String> {
         let Some(p) = self.project.as_ref() else { return Err("No project is open. Ask the author to open or create one in BrainBend Studio.".into()) };
         // A Web Lesson has tools of its own (see mcp_lesson.rs); read, patch and undo work on any project.
-        if p.is_web() && !matches!(name, "read" | "patch" | "undo" | "redo" | "find_images" | "check_spelling" | "add_custom_words") { return self.mcp_run_lesson(name, a); }
+        if p.is_web() && !matches!(name, "read" | "patch" | "undo" | "redo" | "find_images" | "check_spelling" | "add_custom_words" | "bms_publish") { return self.mcp_run_lesson(name, a); }
         if !p.is_web() && crate::mcp_lesson::is_lesson_tool(name) && name != "get_project" { return Err(format!("{name} is for Web Lessons, and this project is made of slides. Use the slide tools (list_slides, get_slide, add_slide and the rest).")); }
         let editing = access(name) == Some(Access::Edit);
         if editing {
@@ -465,6 +467,7 @@ impl App {
             "add_trigger" => self.mcp_add_trigger(a, count),
             "remove_trigger" => self.mcp_remove_trigger(a, count),
             "animate" => self.mcp_animate(a, count),
+            "bms_publish" => Err("Publishing to BrainBend BMS needs an AI tool connected to Studio, which asks the author first. The author can publish from File > Publish > BrainBend BMS.".into()),
             "look_at_slide" | "look_at_section" => Err("Looking at the work needs an AI tool connected to Studio (Help > Set up AI > Use a subscription); the built-in chat cannot see pictures yet.".into()),
             "group_objects" => self.mcp_group_objects(a, count),
             "add_slide" => {
@@ -770,7 +773,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_schema_a_description_and_an_access_level() {
         let t = tools();
-        assert_eq!(t.len(), 62);
+        assert_eq!(t.len(), 63);
         let mut names: Vec<_> = t.iter().map(|d| d.name).collect();
         names.sort_unstable();
         names.dedup();

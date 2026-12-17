@@ -11,6 +11,8 @@ Readers also accept the earlier ids `storyapp.project/1` and `storyapp.project/0
 ## Document model (see `crates/doc/src/lib.rs`)
 
 - `Project`: `name`, `slides[]`, `assets{}`, `variables[]`, `pass_mark` (percent), `show_nav`, `notes[]`.
+  Once published to BrainBend BMS it also has `id` (a lasting id, sent as the course's `studioProjectId`) and
+  `bms`: `{ "bmsCourseId", "workspaceId" }`, the course later publishes update. Both are left out until then.
 - `Slide`: `id`, `name`, `width`, `height`, `layers[]` (layer 0 is the base layer), `triggers[]`,
   `kind` (`Normal`, `Question{...}`, `Results`), `background`.
 - `Object`: frame (`x y w h`), `kind` (`Rect`, `Text`, `Image`, `Video`, `Audio`, `Unsupported`),

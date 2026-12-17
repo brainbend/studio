@@ -655,6 +655,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "brainbend-bms-client"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "brainbend-doc",
+ "brainbend-publish-html",
+ "form_urlencoded",
+ "getrandom 0.3.4",
+ "keyring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tiny_http",
+ "ureq",
+ "zip",
+]
+
+[[package]]
 name = "brainbend-doc"
 version = "0.1.0"
 dependencies = [
@@ -768,6 +786,7 @@ version = "0.5.1"
 dependencies = [
  "alacritty_terminal",
  "brainbend-assistant",
+ "brainbend-bms-client",
  "brainbend-doc",
  "brainbend-export-docx",
  "brainbend-export-pdf",

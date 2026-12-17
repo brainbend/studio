@@ -57,6 +57,7 @@ mod cdp;
 mod preview;
 mod look;
 mod mcp;
+mod bms;
 mod assistant;
 mod secrets;
 mod terminal;
@@ -114,6 +115,7 @@ fn main() -> eframe::Result {
             app.updater = update::Updater::load();
             if app.updater.on_launch { app.updater.start(&cc.egui_ctx); }
             app.mcp = mcp::Mcp::load();
+            app.bms = bms::Bms::load();
             app.assistant = assistant::Assistant::load();
             app.open_to_scene_view = true;
             // On a Mac the menus are at the top of the screen.
@@ -239,6 +241,8 @@ struct App {
     word_capture: Option<word_export::Capture>,
     /// AI tools connecting to the app through MCP: the controller's state and its window.
     mcp: mcp::Mcp,
+    /// The BrainBend BMS account and publishing to it.
+    bms: bms::Bms,
     /// The chat with Claude in the AI tab.
     assistant: assistant::Assistant,
     /// What the Video page of the Publish dialog is set to.
@@ -600,7 +604,7 @@ impl Default for App {
             guides: vec![], clipboard: None, clip_text: String::new(), clip_out: None, drop_path: None, find: None, spell: None, sec: 0, blk: None, lesson_settings: false, check_results: None, bottom_tab: P_TIMELINE, state_dim: true, last_media_path: None, button_corners: Default::default(), preview_browser: prefs::get_str("preview_browser").unwrap_or_default(), preview_app_window: prefs::get_bool("preview_app_window").unwrap_or(true), preview_device: prefs::get_str("preview_device").unwrap_or_default(), preview_emulate: prefs::get_bool("preview_emulate").unwrap_or(true), ui_theme: font_store::theme_choice(), ui_font: font_store::ui_font_choice(), tools_hidden: prefs::get_str("tools_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default(), preview_ids: vec![], preview_fp: 0, preview_seen: 0, preview_stable_at: 0.0, preview_checked: 0.0, preview_busy: Default::default(), swap: None, right_tab: 0, inspector_seen: None, trigger_select: false, trig_all: false, variables_open: false, var_query: String::new(), var_kind: 0, var_use: 0, var_rename: None, var_note: None, focus_open: false, eq_dialog: None, pano: Default::default(), scene_view: false, publish_page: Default::default(), publish_lms: brainbend_publish_html::Lms::Scorm12, handout: Default::default(), handout_range: Default::default(), player_pane: 0, tabs: vec![], active_tab: None, web_tabs: vec![], web_active: 0, toc_pick: Default::default(), svg_choice: None, palette: None, lesson_hidden: if cfg!(test) { vec![] } else { prefs::get_str("lesson_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, insert_hidden: if cfg!(test) { vec![] } else { prefs::get_str("insert_bar_hidden").map(|s| s.split('|').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default() }, open_to_scene_view: false, new_tab_request: false, new_tab_each: prefs::get_bool("slides_in_new_tabs").unwrap_or(false), strip_order: vec![], dock: load_dock(false), dock_alt: load_dock(true), dock_web: false, bottom_height_saved: 0.0, panel_sizes_saved: HashMap::new(), merged_bar: cfg!(not(target_os = "macos")) && !cfg!(test), caption: caption_bar::wanted() && !cfg!(test), app_icon: None, scene_tabs: None, scene_active: String::new(), scene_next: 0, scene_to_slide: false, menu_pick: None, scene_rename: None, slide_rename: None, slide_multi: vec![], outline_list: list_view::ListMode::load("outline"), slides_list: list_view::ListMode::load("slides"), slides_flow: !cfg!(test) && prefs::get_bool("slides_flow").unwrap_or(false), slides_focus: false, states_focus: false, states_hit: false, state_cmd: None, editor_windows: vec![], editor_window_next: 0, focus_window: None, editor_windows_saved: String::new(), scene_windows: vec![], web_windows: vec![], web_window_next: 0, focus_web: None, web_ctx: None, web_windows_saved: String::new(),
             #[cfg(target_os = "macos")]
             native_menu: None,
-            stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], script_notice: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
+            stashed_main: None, frame_layouts: vec![], ctx_copy: None, show_insert_bar: prefs::get_bool("show_insert_bar").unwrap_or(!cfg!(test)), show_menu_bar: prefs::get_bool("show_menu_bar").unwrap_or(!cfg!(any(test, target_os = "macos"))), tear: None, slide_hit: false, slide_clip: vec![], import_report: vec![], script_notice: vec![], export_report: vec![], export_report_for: "PowerPoint", dim_base: true, layer_edit: None, layer_drag: None, open_requested: false, recent: vec![], recent_file: None, file_view: true, file_page: backstage::FilePage::New, border_color: Rgba(0, 0, 0, 255), border_width: 2.0, table_style: brainbend_doc::tables::TableStyle::Accent, table_opts: Default::default(), tl_drag: None, tl_open: Default::default(), tl_gdrag: None, pending: None, allow_close: false, updater: Default::default(), one_section: prefs::get_bool("one_section_open").unwrap_or(true), panels: prefs::Panels::load(), docked: TOOLS.iter().copied().filter(|t| prefs::get_bool(t.key()).unwrap_or(false)).collect(), tools_seen: vec![], video_support: Default::default(), font_store: Default::default(), word_capture: None, mcp: Default::default(), bms: Default::default(), assistant: Default::default(), video_options: Default::default(), video_run: None, paint_clean: false, spell_marks: false,
             last_autosave: std::time::Instant::now(), recovery_offer: false, pending_delete: None, master_stash: None, layout_rename: None, layout_tab: false,
         }
     }
@@ -8542,6 +8546,7 @@ impl App {
         self.update_window(ctx);
         self.video_support_window(ctx);
         self.mcp_frame(ctx);
+        self.bms_frame(ctx);
         self.assistant_frame();
         self.word_export_frame(ctx);
         self.video_export_frame(ctx);
@@ -18040,7 +18045,7 @@ mod tests {
         h.get_by_label("Publish").click();
         h.run_steps(4);
         assert!(h.state().file_view && h.state().file_page == backstage::FilePage::Publish, "Publish opens its page of the File view");
-        for name in ["BrainBend Review (coming soon)", "BrainBend LMS (coming soon)", "Other LMS", "Video", "Web", "PDF", "Print", "Word", "PowerPoint"] {
+        for name in ["BrainBend Review (coming soon)", "BrainBend BMS", "Other LMS", "Video", "Web", "PDF", "Print", "Word", "PowerPoint"] {
             assert!(h.get_all_by_label(name).count() >= 1, "{name} is listed");
         }
         assert!(h.state().publish_page == publish_dialog::PublishPage::Web, "it opens on Web, the first one that works");
@@ -18073,6 +18078,56 @@ mod tests {
     }
 
     #[test]
+    fn brainbend_bms_asks_for_a_sign_in_then_shows_the_account_and_where_it_publishes() {
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let disabled_publish = |h: &egui_kittest::Harness<'_, App>| h.get_all_by_label("Publish").any(|n| n.accesskit_node().is_disabled());
+        let mut a = app();
+        a.file_view = false;
+        a.open_file_page(backstage::FilePage::Publish);
+        let mut h = harness(a);
+        h.run_steps(4);
+        h.get_by_label("BrainBend BMS").click();
+        h.run_steps(3);
+        assert!(h.state().publish_page == publish_dialog::PublishPage::BrainBendBms);
+        assert!(h.query_by_label("Not signed in.").is_some() && h.query_by_label("Sign In to BrainBend BMS").is_some(), "it asks for a sign-in");
+        assert!(disabled_publish(&h), "nothing to publish to until signed in");
+        let base = h.state().bms.settings.base_url.clone();
+        let account = brainbend_bms_client::Account { user: brainbend_bms_client::User { email: "ada@example.com".into(), name: Some("Ada".into()) }, workspace: brainbend_bms_client::Workspace { id: "w1".into(), name: "Acme Learning".into() } };
+        h.state_mut().bms.settings.accounts.insert(base, account);
+        h.run_steps(3);
+        assert!(h.query_by_label("Ada · Acme Learning").is_some() && h.query_by_label("Sign Out").is_some(), "Signed in as … · workspace, with Sign out");
+        assert!(h.query_by_label_contains("makes a private course in Acme Learning").is_some(), "the first publish makes a course");
+        assert!(!disabled_publish(&h), "and it can be published");
+        h.state_mut().project.as_mut().unwrap().bms = Some(brainbend_doc::BmsLink { bms_course_id: "c1".into(), workspace_id: "w1".into() });
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("new version of the course this project was published to before").is_some(), "later ones update it");
+        h.state_mut().project.as_mut().unwrap().bms = Some(brainbend_doc::BmsLink { bms_course_id: "c1".into(), workspace_id: "other".into() });
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("published to another workspace").is_some());
+    }
+
+    #[test]
+    fn an_ai_tool_cannot_publish_to_bms_without_a_sign_in_and_is_answered_no_when_the_author_declines() {
+        use egui_kittest::kittest::Queryable;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut a = app();
+        a.mcp_bms_publish(brainbend_mcp::ToolCall::new("bms_publish".into(), serde_json::json!({}), tx));
+        assert!(rx.try_recv().unwrap().unwrap_err().contains("not signed in"), "no sign-in: told so at once");
+        let base = a.bms.settings.base_url.clone();
+        a.bms.settings.accounts.insert(base, brainbend_bms_client::Account { user: brainbend_bms_client::User { email: "ada@example.com".into(), name: None }, workspace: brainbend_bms_client::Workspace { id: "w1".into(), name: "Acme".into() } });
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.mcp_bms_publish(brainbend_mcp::ToolCall::new("bms_publish".into(), serde_json::json!({}), tx));
+        assert!(rx.try_recv().is_err(), "it waits for the author");
+        let mut h = harness(a);
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("An AI tool wants to publish").is_some(), "the author is asked");
+        h.get_by_label("Don't Publish").click();
+        h.run_steps(3);
+        assert!(rx.try_recv().unwrap().unwrap_err().contains("chose not to publish"));
+        assert!(h.state().bms.run.is_none(), "nothing was uploaded");
+    }
+
+    #[test]
     fn a_destination_that_is_not_ready_cannot_be_published_to_and_other_lms_picks_the_scorm_version() {
         use egui_kittest::kittest::{NodeT, Queryable};
         let disabled_publish = |h: &egui_kittest::Harness<'_, App>| h.get_all_by_label("Publish").any(|n| n.accesskit_node().is_disabled());
@@ -18082,9 +18137,9 @@ mod tests {
         let mut h = harness(a);
         h.run_steps(4);
         assert!(!disabled_publish(&h), "Web can be published");
-        h.get_by_label("BrainBend LMS (coming soon)").click();
+        h.get_by_label("BrainBend Review (coming soon)").click();
         h.run_steps(3);
-        assert!(h.state().publish_page == publish_dialog::PublishPage::BrainBendLms, "clicking a destination shows it");
+        assert!(h.state().publish_page == publish_dialog::PublishPage::Review, "clicking a destination shows it");
         assert!(h.query_by_label("Coming soon").is_some(), "the page says so");
         assert!(disabled_publish(&h), "Publish is off for a destination that does not exist yet");
         h.get_by_label("Video").click();
@@ -18328,7 +18383,7 @@ mod tests {
     #[test]
     fn video_is_a_publish_destination_for_slide_lessons() {
         assert!(publish_dialog::PublishPage::Video.available());
-        assert!(!publish_dialog::PublishPage::Review.available() && !publish_dialog::PublishPage::BrainBendLms.available());
+        assert!(!publish_dialog::PublishPage::Review.available() && publish_dialog::PublishPage::BrainBendBms.available());
     }
 
     #[test]

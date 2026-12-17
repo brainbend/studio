@@ -352,26 +352,29 @@ pub fn export(project: &Project, out_dir: &Path) -> Result<(), String> {
 
 /// Write a SCORM package (ZIP with `imsmanifest.xml` at its root) to `zip_path`.
 pub fn export_scorm(project: &Project, version: Lms, zip_path: &Path) -> Result<(), String> {
+    let bytes = scorm_zip(project, version)?;
+    let tmp = zip_path.with_extension("zip.tmp");
+    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, zip_path).map_err(|e| e.to_string())
+}
+
+/// A SCORM package (ZIP with `imsmanifest.xml` at its root), made in memory: what is uploaded to BrainBend BMS.
+pub fn scorm_zip(project: &Project, version: Lms) -> Result<Vec<u8>, String> {
     use std::io::Write;
     if version == Lms::None {
         return Err("choose a SCORM version".into());
     }
     let files = build(project, version)?;
-    let tmp = zip_path.with_extension("zip.tmp");
-    {
-        let file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
-        let mut zip = zip::ZipWriter::new(file);
-        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        // Manifest first, as many LMS importers expect.
-        let mut ordered: Vec<&(String, Vec<u8>)> = files.iter().filter(|(p, _)| p == "imsmanifest.xml").collect();
-        ordered.extend(files.iter().filter(|(p, _)| p != "imsmanifest.xml"));
-        for (path, bytes) in ordered {
-            zip.start_file(path.as_str(), opts).map_err(|e| e.to_string())?;
-            zip.write_all(bytes).map_err(|e| e.to_string())?;
-        }
-        zip.finish().map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    // Manifest first, as many LMS importers expect.
+    let mut ordered: Vec<&(String, Vec<u8>)> = files.iter().filter(|(p, _)| p == "imsmanifest.xml").collect();
+    ordered.extend(files.iter().filter(|(p, _)| p != "imsmanifest.xml"));
+    for (path, bytes) in ordered {
+        zip.start_file(path.as_str(), opts).map_err(|e| e.to_string())?;
+        zip.write_all(bytes).map_err(|e| e.to_string())?;
     }
-    fs::rename(&tmp, zip_path).map_err(|e| e.to_string())
+    Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
 /// Single-SCO manifest: the whole course is one launchable resource.

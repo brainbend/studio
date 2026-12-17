@@ -13,6 +13,7 @@ const WEB: char = '\u{e0f6}';
 const CLOSE: char = '\u{e4f6}';
 const IMPORT: char = '\u{e20c}';
 const MEDIA: char = '\u{e656}';
+const USER_CIRCLE: char = '\u{e4c4}';
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum FilePage {
@@ -23,6 +24,8 @@ pub enum FilePage {
     /// Slide size, pass mark, fonts and colors of the whole project.
     Player,
     Publish,
+    /// The BrainBend BMS account.
+    Account,
     /// The app's own settings.
     Settings,
     Help,
@@ -113,7 +116,7 @@ impl App {
         let has_project = self.project.is_some();
         if has_project && ctx.input(|i| i.key_pressed(egui::Key::Escape)) { self.file_view = false; return false; }
         // With nothing open there is no Project Info to show.
-        if !has_project && !matches!(self.file_page, FilePage::New | FilePage::Open | FilePage::About | FilePage::Settings | FilePage::Help) { self.file_page = FilePage::New; }
+        if !has_project && !matches!(self.file_page, FilePage::New | FilePage::Open | FilePage::About | FilePage::Settings | FilePage::Help | FilePage::Account) { self.file_page = FilePage::New; }
         let mut choice: Option<Choice> = None;
         let mut create: Option<ProjectKind> = None;
         let mut open_action: Option<OpenAction> = None;
@@ -145,6 +148,7 @@ impl App {
                     if nav_row(ui, INFO, "About", true, self.file_page == FilePage::About) { choice = Some(Choice::Page(FilePage::About)); }
                     if nav_row(ui, ribbon::QUESTION, "Help", true, self.file_page == FilePage::Help) { choice = Some(Choice::Page(FilePage::Help)); }
                     if nav_row(ui, ribbon::GEAR, "Studio Settings", true, self.file_page == FilePage::Settings) { choice = Some(Choice::Page(FilePage::Settings)); }
+                    if nav_row(ui, USER_CIRCLE, "BrainBend Account", true, self.file_page == FilePage::Account) { choice = Some(Choice::Page(FilePage::Account)); }
                 });
             });
         // Every page shares one column: left-aligned, starting at the same place under its heading, up to 980px wide.
@@ -157,6 +161,7 @@ impl App {
                     FilePage::Player if has_project => self.player_page(ui, ctx),
                     FilePage::Publish if has_project => self.publish_page_ui(ui, ctx),
                     FilePage::Settings => self.settings_page(ui),
+                    FilePage::Account => self.account_page(ui),
                     FilePage::Help => self.help_page(ui),
                     FilePage::About => self.about_page(ui),
                     FilePage::Open => open_action = self.open_page(ui),

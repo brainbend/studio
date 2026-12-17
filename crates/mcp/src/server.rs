@@ -21,6 +21,8 @@ use crate::protocol::{self, Action, ToolDef};
 const MAX_BODY: usize = 1024 * 1024;
 /// How long to wait for the app to run a tool before telling the AI tool it is busy.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a slow tool (see [`Config::slow_tools`]) has to answer.
+pub const SLOW_CALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How long the app has to pick a call up.
 pub const PICKUP_MS: u64 = 5000;
 
@@ -61,6 +63,9 @@ pub struct Config {
     pub instructions: String,
     /// How long the app has to pick up a tool call before the AI tool is told the window is not showing, in milliseconds.
     pub pickup_ms: u64,
+    /// Tools that wait for the author (to confirm in the app) and for work that takes minutes, such as publishing to
+    /// BrainBend BMS: they are given [`SLOW_CALL_TIMEOUT`] to answer rather than [`CALL_TIMEOUT`].
+    pub slow_tools: Vec<String>,
 }
 
 /// A running server. It stops when this is dropped.
@@ -154,6 +159,7 @@ fn serve(mut req: tiny_http::Request, cfg: &Config, port: u16, tools: &[ToolDef]
         Action::Accepted => respond(req, 202, None),
         Action::Call { id, name, arguments } => {
             let (tx, rx) = channel();
+            let timeout = if cfg.slow_tools.contains(&name) { SLOW_CALL_TIMEOUT } else { CALL_TIMEOUT };
             let call = ToolCall::new(name, arguments, tx);
             let state = call.state.clone();
             let images = call.images.clone();
@@ -165,7 +171,7 @@ fn serve(mut req: tiny_http::Request, cfg: &Config, port: u16, tools: &[ToolDef]
             let answer = match rx.recv_timeout(Duration::from_millis(cfg.pickup_ms)) {
                 Ok(result) => result_of(id, result),
                 Err(_) if state.compare_exchange(QUEUED, ABANDONED, Ordering::AcqRel, Ordering::Acquire).is_ok() => protocol::error(id, -32000, NOT_SHOWN),
-                Err(_) => match rx.recv_timeout(CALL_TIMEOUT) {
+                Err(_) => match rx.recv_timeout(timeout) {
                     Ok(result) => result_of(id, result),
                     Err(_) => protocol::error(id, -32000, "BrainBend Studio did not answer in time; it may be waiting for you to close a window"),
                 },
@@ -246,7 +252,7 @@ mod tests {
     /// A server, with a stand-in for the app that answers tool calls (None when it cannot start, such as a port in use).
     fn try_running(port: u16) -> Option<(Handle, std::thread::JoinHandle<()>, String)> {
         let (tx, rx) = channel::<ToolCall>();
-        let cfg = Config { token: TOKEN.into(), port, version: "0.3.0".into(), instructions: "Use with care.".into(), pickup_ms: 5000 };
+        let cfg = Config { token: TOKEN.into(), port, version: "0.3.0".into(), instructions: "Use with care.".into(), pickup_ms: 5000, slow_tools: vec![] };
         let handle = start(cfg, tools(), tx, Arc::new(|| {})).ok()?;
         let app = std::thread::spawn(move || {
             while let Ok(call) = rx.recv() {
@@ -298,7 +304,7 @@ mod tests {
     #[test]
     fn a_call_the_app_does_not_pick_up_is_refused_with_a_hint_and_never_runs_later() {
         let (tx, rx) = channel::<ToolCall>();
-        let cfg = Config { token: TOKEN.into(), port: 0, version: "0.3.0".into(), instructions: String::new(), pickup_ms: 200 };
+        let cfg = Config { token: TOKEN.into(), port: 0, version: "0.3.0".into(), instructions: String::new(), pickup_ms: 200, slow_tools: vec![] };
         let handle = start(cfg, tools(), tx, Arc::new(|| {})).expect("the server starts");
         let began = std::time::Instant::now();
         let (status, body) = post(&handle.url(), Some("Bearer s3cret"), r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}}}"#);
@@ -315,7 +321,7 @@ mod tests {
     #[test]
     fn a_call_the_app_picks_up_in_time_can_take_longer_to_answer() {
         let (tx, rx) = channel::<ToolCall>();
-        let cfg = Config { token: TOKEN.into(), port: 0, version: "0.3.0".into(), instructions: String::new(), pickup_ms: 200 };
+        let cfg = Config { token: TOKEN.into(), port: 0, version: "0.3.0".into(), instructions: String::new(), pickup_ms: 200, slow_tools: vec![] };
         let handle = start(cfg, tools(), tx, Arc::new(|| {})).expect("the server starts");
         let app = std::thread::spawn(move || {
             let call = rx.recv().unwrap();

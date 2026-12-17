@@ -149,7 +149,7 @@ impl Mcp {
         let (tx, rx) = channel();
         let c = ctx.clone();
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || c.request_repaint());
-        let config = |port| mcp::Config { token: self.settings.token.clone(), port, version: env!("CARGO_PKG_VERSION").into(), instructions: format!("{}{}", mcp_tools::INSTRUCTIONS, mcp_lesson::LESSON_INSTRUCTIONS), pickup_ms: mcp::PICKUP_MS };
+        let config = |port| mcp::Config { token: self.settings.token.clone(), port, version: env!("CARGO_PKG_VERSION").into(), instructions: format!("{}{}", mcp_tools::INSTRUCTIONS, mcp_lesson::LESSON_INSTRUCTIONS), pickup_ms: mcp::PICKUP_MS, slow_tools: vec!["bms_publish".into()] };
         let wanted = self.settings.port;
         let handle = mcp::start(config(wanted), mcp_tools::tools(), tx.clone(), wake.clone()).or_else(|first| {
             mcp::start(config(0), mcp_tools::tools(), tx, wake).inspect(|_| {
@@ -209,6 +209,8 @@ impl App {
             if !call.claim() { continue; }
             // Looking at the work answers later (when the picture has been taken), so it does not go through the usual dispatch.
             if matches!(call.name.as_str(), "look_at_slide" | "look_at_section") { self.mcp_look(call); continue; }
+            // Publishing to BrainBend BMS asks the author first, and answers when the course is ready.
+            if call.name == "bms_publish" { self.mcp_bms_publish(call); continue; }
             let result = self.mcp_dispatch(&call.name, &call.arguments);
             self.mcp.note(&call.name, &result);
             let _ = call.reply.send(result);
