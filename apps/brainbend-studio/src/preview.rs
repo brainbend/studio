@@ -375,6 +375,8 @@ addEventListener('resize',apply);
 apply();
 // The lesson loads once the browser has been told which device this is (so it starts as a phone, not as a computer that is then changed).
 tell().then(function(){$('frame').src=LESSON});
+// The window is closing (or reloading): Studio quits the browser it started for it unless the page comes straight back.
+addEventListener('pagehide',function(){try{navigator.sendBeacon('__closed','')}catch(e){}});
 })();
 </script></body></html>"#;
 
@@ -449,6 +451,8 @@ pub struct Server {
     launch: Mutex<(String, bool, String, bool)>,
     /// Set when the lesson's frame is to act like the device (see `cdp`).
     emu: Option<Arc<crate::cdp::Shared>>,
+    /// The profile of the browser Studio started for an app window: that browser is quit when the window closes.
+    app: Arc<Mutex<Option<PathBuf>>>,
 }
 
 fn mime(path: &Path) -> &'static str {
@@ -540,14 +544,16 @@ impl Server {
         let token = brainbend_mcp::new_token().map_err(std::io::Error::other)?;
         let (version, seen, loads) = (Arc::new(AtomicU64::new(1)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
         let dir = Arc::new(Mutex::new(dir.to_path_buf()));
-        let (srv, d, t, v, s, l, e) = (server.clone(), dir.clone(), token.clone(), version.clone(), seen.clone(), loads.clone(), emu.clone());
+        let app: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+        let shells = Arc::new(AtomicU64::new(0));
+        let (srv, d, t, v, s, l, e, a) = (server.clone(), dir.clone(), token.clone(), version.clone(), seen.clone(), loads.clone(), emu.clone(), app.clone());
         std::thread::spawn(move || {
             for rq in srv.incoming_requests() {
-                let (d, t, v, s, l, e) = (d.clone(), t.clone(), v.clone(), s.clone(), l.clone(), e.clone());
-                std::thread::spawn(move || { let now = d.lock().unwrap_or_else(|x| x.into_inner()).clone(); handle(rq, port, &now, &t, &v, &s, &l, &e) });
+                let (d, t, v, s, l, e, a, sh) = (d.clone(), t.clone(), v.clone(), s.clone(), l.clone(), e.clone(), a.clone(), shells.clone());
+                std::thread::spawn(move || { let now = d.lock().unwrap_or_else(|x| x.into_inner()).clone(); handle(rq, port, &now, &t, &v, &s, &l, &e, &Window { app: a, shells: sh }) });
             }
         });
-        Ok(Server { server, dir, token, port, version, seen, loads, launch: Mutex::new((String::new(), true, String::new(), false)), emu })
+        Ok(Server { server, dir, token, port, version, seen, loads, launch: Mutex::new((String::new(), true, String::new(), false)), emu, app })
     }
 
     #[cfg(test)]
@@ -581,8 +587,14 @@ impl Server {
     pub fn page_loads(&self) -> u64 { self.loads.load(Ordering::SeqCst) }
 }
 
+/// The app window's browser, and how many times its page (the shell) has been asked for: a reload asks again, a closed window does not.
+struct Window { app: Arc<Mutex<Option<PathBuf>>>, shells: Arc<AtomicU64> }
+
+/// How long after the page says it is going away it must come back to count as a reload rather than a closed window.
+const CLOSE_GRACE: Duration = Duration::from_millis(2000);
+
 #[allow(clippy::too_many_arguments)]
-fn handle(rq: tiny_http::Request, port: u16, dir: &Path, token: &str, version: &AtomicU64, seen: &AtomicU64, loads: &AtomicU64, emu: &Option<Arc<crate::cdp::Shared>>) {
+fn handle(rq: tiny_http::Request, port: u16, dir: &Path, token: &str, version: &AtomicU64, seen: &AtomicU64, loads: &AtomicU64, emu: &Option<Arc<crate::cdp::Shared>>, win: &Window) {
     // Only requests addressed to this computer: a web page that points a name of its own at 127.0.0.1 sends that name.
     let host = rq.headers().iter().find(|h| h.field.equiv("Host")).map(|h| h.value.as_str().to_string());
     if !host.is_some_and(|h| brainbend_mcp::local_host(&h, port)) { return respond(rq, 403, vec![], b"Forbidden".to_vec()); }
@@ -607,7 +619,17 @@ fn handle(rq: tiny_http::Request, port: u16, dir: &Path, token: &str, version: &
         if let (Some(d), Some(o)) = (query_value(rest, "d"), query_value(rest, "o")) { remember_orientation(d, o == "l"); }
         return respond(rq, 200, vec![no_store, ("Content-Type", "text/plain".into())], b"ok".to_vec());
     }
-    if path_part == "shell.html" { return respond(rq, 200, vec![no_store, ("Content-Type", "text/html; charset=utf-8".into())], shell_html().into_bytes()); }
+    // The window is closing or reloading: when the page has not come back a moment later, the browser Studio started for it is quit.
+    if path_part == "__closed" {
+        respond(rq, 204, vec![no_store], Vec::new());
+        let before = win.shells.load(Ordering::SeqCst);
+        std::thread::sleep(CLOSE_GRACE);
+        if win.shells.load(Ordering::SeqCst) == before {
+            if let Some(profile) = win.app.lock().unwrap_or_else(|e| e.into_inner()).take() { quit_browser(&profile); }
+        }
+        return;
+    }
+    if path_part == "shell.html" { win.shells.fetch_add(1, Ordering::SeqCst); return respond(rq, 200, vec![no_store, ("Content-Type", "text/html; charset=utf-8".into())], shell_html().into_bytes()); }
     let rel = if path_part.is_empty() { "index.html" } else { path_part };
     let Some(file) = file_in(dir, rel) else { return respond(rq, 404, vec![no_store], b"Not found".to_vec()) };
     let Ok(mut f) = std::fs::File::open(&file) else { return respond(rq, 404, vec![no_store], b"Not found".to_vec()) };
@@ -692,6 +714,7 @@ pub fn show(dir: &Path, size: (u32, u32), choice: &str, app_window: bool, device
     *server.launch.lock().unwrap_or_else(|e| e.into_inner()) = (choice.to_string(), app_window, device.to_string(), emulate);
     let profile = next_profile();
     let (mut msg, as_app) = open_window(&server.url_for(device, can_emulate), window_size(size, device), &profile, choice, app_window, can_emulate);
+    if as_app { *server.app.lock().unwrap_or_else(|e| e.into_inner()) = Some(profile.clone()); }
     if let (Some(shared), true) = (shared, as_app) {
         let (port, token) = (server.port, server.token.clone());
         std::thread::spawn(move || { let _ = crate::cdp::run(&profile, port, &token, shared); });
@@ -699,6 +722,25 @@ pub fn show(dir: &Path, size: (u32, u32), choice: &str, app_window: bool, device
     }
     *cur = Some(server);
     msg
+}
+
+/// Quits the browser started with the profile `profile`. On macOS a browser stays open with no window (in the Dock) once its last window is
+/// closed, so the copy Studio started for an app window is ended here; elsewhere it ends by itself with its last window. Only the browser's
+/// main process is asked (its helpers carry `--type=`), and only one started with this profile, never the person's own browser.
+pub fn quit_browser(profile: &Path) {
+    if !cfg!(target_os = "macos") { return; }
+    let flag = format!("--user-data-dir={}", profile.display());
+    let Ok(out) = std::process::Command::new("ps").args(["-axww", "-o", "pid=,command="]).output() else { return };
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Some(pid) = main_process_of(line, &flag) { let _ = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).status(); }
+    }
+}
+
+/// The process id on a `ps` line, when that process is a browser's main process started with `flag` (its exact `--user-data-dir=`).
+fn main_process_of(line: &str, flag: &str) -> Option<u32> {
+    let (pid, command) = line.trim_start().split_once(' ')?;
+    let has_flag = command.split(' ').any(|a| a == flag);
+    (has_flag && !command.contains(" --type=")).then(|| pid.parse().ok()).flatten()
 }
 
 /// Whether a device is one the browser is made to act like (a phone or a tablet).
@@ -710,6 +752,15 @@ mod tests {
 
     /// The tests that open real windows share the one server and one profile, so they take turns.
     static ONE_WINDOW_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn only_the_main_process_of_the_browser_with_this_profile_is_quit() {
+        let flag = "--user-data-dir=/tmp/brainbend-preview-profile-1-0";
+        assert_eq!(main_process_of(" 4211 /Applications/Brave Browser.app/Contents/MacOS/Brave Browser --app=http://x --user-data-dir=/tmp/brainbend-preview-profile-1-0 --no-first-run", flag), Some(4211));
+        assert_eq!(main_process_of("4212 /Applications/Brave Browser.app/Contents/Frameworks/Helper --type=renderer --user-data-dir=/tmp/brainbend-preview-profile-1-0", flag), None);
+        assert_eq!(main_process_of("4213 /Applications/Brave Browser.app/Contents/MacOS/Brave Browser --user-data-dir=/tmp/brainbend-preview-profile-1-01", flag), None);
+        assert_eq!(main_process_of("300 /Applications/Brave Browser.app/Contents/MacOS/Brave Browser", flag), None);
+    }
 
     #[test]
     fn the_chrome_family_gets_an_app_window_and_the_rest_do_not() {
