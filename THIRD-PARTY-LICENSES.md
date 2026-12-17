@@ -11177,7 +11177,7 @@ limitations under the License.
 ## Apache License 2.0
 
 Used by:
-- brainbend-studio 0.5.0 (https://github.com/brainbend/studio)
+- brainbend-studio 0.5.1 (https://github.com/brainbend/studio)
 - brainbend-assistant 0.1.0 (https://github.com/brainbend/studio)
 - brainbend-doc 0.1.0 (https://github.com/brainbend/studio)
 - brainbend-export-docx 0.1.0 (https://github.com/brainbend/studio)
