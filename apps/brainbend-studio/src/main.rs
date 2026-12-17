@@ -8543,7 +8543,6 @@ impl App {
         self.video_support_window(ctx);
         self.mcp_frame(ctx);
         self.assistant_frame();
-        self.ai_setup_window(ctx);
         self.word_export_frame(ctx);
         self.video_export_frame(ctx);
         self.fonts_window(ctx);
@@ -10144,7 +10143,7 @@ mod tests {
         // Without a key of its own, GPT is not set up, whatever other keys there are.
         h.state_mut().assistant.settings.keys[1].clear();
         h.run_steps(3);
-        assert!(h.query_by_label("Set Up AI").is_some() && h.query_by_label("Send").is_none());
+        assert!(h.query_by_label("Save Key").is_some() && h.query_by_label("Send").is_none(), "the tab asks for its key right there");
         assert_eq!(h.state().assistant.settings.keys[0], "sk-ant-test", "and the Claude key is kept for when it is chosen again");
     }
 
@@ -10161,18 +10160,16 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         h.run_steps(3);
-        h.get_by_label("Set Up AI").click();
-        h.run_steps(3);
         h.get_by_label("Use a subscription").click();
         h.run_steps(3);
         // The plain shell stands in for a tool, which would be found on the author's PATH.
         h.state_mut().assistant.term_tool = 3;
         h.run_steps(2);
-        h.get_by_label("Open in the AI Tab").click();
+        h.get_by_label("Start Shell").click();
         h.run_steps(5);
         assert!(h.state().assistant.terminal.is_some(), "{:?}", h.state().assistant.terminal_error);
         assert!(h.state().mcp.running(), "the connection was turned on for it");
-        assert!(!h.state().assistant.setup_open, "and the window got out of the way");
+        assert!(!h.state().assistant.setup_open, "and the tab shows it in place of the settings");
         assert!(h.state().assistant.shows_terminal() && h.state().assistant.view_terminal);
         assert!(h.query_by_label("Restart").is_some() && h.query_by_label("Close").is_some());
         // Something colored, to look at.
@@ -10182,7 +10179,7 @@ mod tests {
         h.get_by_label("Close").click();
         h.run_steps(3);
         assert!(h.state().assistant.terminal.is_none() && !h.state().assistant.shows_terminal(), "closing it stops it");
-        assert!(h.query_by_label("Set Up AI").is_none(), "the connection is still on, so the tab is not the empty one");
+        assert!(h.query_by_label("Use an API key").is_none(), "the connection is still on, so the tab is not the setup");
     }
 
     #[test]
@@ -10249,7 +10246,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ai_tab_is_one_button_until_ai_is_set_up_and_then_only_the_chat() {
+    fn ai_is_set_up_in_the_ai_tab_itself_and_then_the_tab_is_the_chat() {
         use egui_kittest::kittest::Queryable;
         let _home_lock = HOME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _home = own_home("assistant-key");
@@ -10259,31 +10256,36 @@ mod tests {
         a.file_view = false;
         let mut h = harness(a);
         h.run_steps(4);
-        assert!(h.query_by_label("Set Up AI").is_some(), "one button to set it up");
-        assert!(h.query_by_label("Send").is_none() && h.query_by_label("Save Key").is_none() && h.query_by_label("What AI may do").is_none(), "and nothing else");
-        h.get_by_label("Set Up AI").click();
-        h.run_steps(3);
-        assert!(h.state().assistant.setup_open);
-        assert!(h.query_by_label("Use an API key").is_some() && h.query_by_label("Use a subscription").is_some(), "two ways to set up");
+        // Before anything is set up, the tab is the setup: no button to press first and no window.
+        assert!(h.query_by_label("Use an API key").is_some() && h.query_by_label("Use a subscription").is_some(), "two ways to set up, right in the tab");
         assert!(h.query_by_label("Save Key").is_some(), "the key comes first");
+        assert!(h.query_by_label("Send").is_none() && h.query_by_label("Done").is_none(), "no chat yet, and nothing to go back to");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-key.png")).unwrap(); }
         assert!(h.query_by_label_contains("goes to Anthropic and is billed to your key").is_some(), "it says where the lesson's content goes");
-        h.state_mut().assistant.settings.keys[0] = "sk-ant-test".into();
-        h.run_steps(3);
-        assert!(h.query_by_label_contains("✓ Key saved").is_some() && h.query_by_label("Save Key").is_none());
-        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-saved.png")).unwrap(); }
         h.get_by_label("Use a subscription").click();
         h.run_steps(3);
+        assert!(h.query_by_label("Start Claude Code").is_some(), "a subscription's tool starts in the tab");
         if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-subscription.png")).unwrap(); }
         h.get_by_label("Use an API key").click();
         h.run_steps(3);
-        h.get_by_label("Done").click();
+        // Saving a key goes straight to the chat.
+        h.state_mut().assistant.key_input = "sk-ant-test".into();
+        h.run_steps(2);
+        h.get_by_label("Save Key").click();
         h.run_steps(3);
-        assert!(!h.state().assistant.setup_open);
-        assert!(h.query_by_label("Set Up AI").is_none(), "once it is set up the button is gone from the tab");
+        assert_eq!(h.state().assistant.settings.keys[0], "sk-ant-test");
+        assert!(!h.state().assistant.setup_open && h.query_by_label("Save Key").is_none());
         assert!(h.query_by_label("Send").is_some() && h.query_by_label("New").is_some());
         assert!(h.query_by_label_contains("Make a title slide").is_some(), "it offers a few ways to start");
-        assert!(h.query_by_label("Settings").is_some(), "and the settings are one click away");
+        // Settings opens in the same place, and Done goes back to the chat.
+        h.get_by_label("Settings").click();
+        h.run_steps(3);
+        assert!(h.state().assistant.setup_open && h.query_by_label("AI Settings").is_some() && h.query_by_label("Send").is_none());
+        assert!(h.query_by_label_contains("✓ Key saved").is_some() && h.query_by_label("Activity").is_some());
+        if let Some(dir) = std::env::var_os("BRAINBEND_SHOT_DIR") { h.render().expect("renderer").save(std::path::PathBuf::from(dir).join("ai-setup-saved.png")).unwrap(); }
+        h.get_by_label("Done").click();
+        h.run_steps(3);
+        assert!(!h.state().assistant.setup_open && h.query_by_label("Send").is_some());
     }
 
     #[test]

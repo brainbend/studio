@@ -292,17 +292,17 @@ pub struct Assistant {
     pub key_input: String,
     /// The text box for a model id that is not in the list.
     pub model_input: String,
-    /// The Set up AI window is open.
+    /// The AI tab is showing its settings (where AI is set up) in place of the chat or terminal.
     pub setup_open: bool,
-    /// What the window is showing: 0 an API key, 1 a subscription's own tool.
+    /// What the settings are showing: 0 an API key, 1 a subscription's own tool.
     pub setup_mode: usize,
-    /// Which outside AI tool the window shows the command for.
+    /// Which outside AI tool the settings show the command for.
     pub connect_tool: usize,
     /// A tool running in a terminal in the AI tab.
     pub terminal: Option<crate::terminal::Terminal>,
     /// Why a terminal could not be started.
     pub terminal_error: Option<String>,
-    /// Which tool to start from the setup window, and which one is running.
+    /// Which tool to start from the settings, and which one is running.
     pub term_tool: usize,
     /// With both a chat and a terminal, the terminal is the one being shown.
     pub view_terminal: bool,
