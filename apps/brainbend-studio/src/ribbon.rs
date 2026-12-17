@@ -916,7 +916,7 @@ fn table_picker(ui: &mut egui::Ui) -> Option<(u16, u16)> {
 /// Copy the fields that differ between `a` (before) and `b` (after) onto `t`.
 fn apply_diff(a: &Object, b: &Object, t: &mut Object) {
     macro_rules! field { ($($f:ident),*) => { $( if a.$f != b.$f { t.$f = b.$f.clone(); } )* } }
-    field!(fill, stroke, dash, shadow, glow, soft_edge, reflection, radius, hidden, entrance, exit, emphasis, motion, click_steps, timing, alt, gradient, rotation, line_spacing, x, y, w, h, media, captions, text_rotation);
+    field!(fill, stroke, dash, shadow, glow, soft_edge, reflection, radius, hidden, entrance, exit, emphasis, motion, click_steps, timing, alt, gradient, rotation, line_spacing, x, y, w, h, media, captions, text_rotation, scroll);
     // Picking a flat color replaces a gradient.
     if a.fill != b.fill && a.gradient == b.gradient { t.gradient = None; }
     macro_rules! sfield { ($($f:ident),*) => { $( if a.style.$f != b.style.$f { t.style.$f = b.style.$f.clone(); } )* } }
@@ -1907,7 +1907,7 @@ impl App {
                     });
                 });
             });
-            if matches!(obj.kind, Kind::Video) {
+            if matches!(obj.kind, Kind::Video | Kind::Audio) {
                 group(ui, "Captions", |ui| {
                     ui.vertical(|ui| {
                         ui.label(if obj.captions.is_some() { "Captions: attached" } else { "Captions: none" });

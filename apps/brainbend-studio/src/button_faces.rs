@@ -1,7 +1,7 @@
 //! The looks of the Button Styles gallery, nine colors by four looks, each in its resting, hover and pressed face.
 //!
-//! These are Storyline's own values, read from the drawing data of a published Storyline project that had every gallery
-//! style applied to a button, so they match it exactly. Nothing here is calculated.
+//! Each face is set by hand (fill, gradient stops and outline) rather than worked out from the color, so every look can
+//! be tuned on its own. Nothing here is calculated.
 use crate::button_styles::{c, Face, Faces};
 use brainbend_doc::Rgba;
 

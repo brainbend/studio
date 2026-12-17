@@ -412,7 +412,14 @@ impl App {
         ui.add_space(14.0);
         ui.label(egui::RichText::new("AI").strong());
         ui.weak("Choose how to use AI to build your lesson: your own API key, or a tool that uses your subscription.");
-        if ui.button("Set Up AI").clicked() { self.set_panel_shown(2, true); self.show_panel_tab(2); if self.project.is_some() { self.file_view = false; } }
+        if ui.button("Set Up AI").clicked() {
+            self.set_panel_shown(2, true);
+            self.show_panel_tab(2);
+            if self.project.is_some() { self.file_view = false; }
+            // Once AI is set up, the tab opens on its settings; before, the tab is the setup.
+            self.assistant.settings.ensure_keys();
+            if self.assistant.settings.key().is_some() || self.mcp.running() || self.assistant.terminal.is_some() { self.assistant.setup_open = true; }
+        }
         ui.add_space(14.0);
         ui.label(egui::RichText::new("Updates").strong());
         self.update_controls(ui);

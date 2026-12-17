@@ -1,4 +1,4 @@
-//! The Button Styles gallery: ready-made looks for a button's states, laid out like Storyline's (nine colors across,
+//! The Button Styles gallery: ready-made looks for a button's states, laid out as a grid (nine colors across,
 //! four looks down, and a choice of square, rounded or pill corners).
 use super::*;
 use crate::button_faces::FACES;
@@ -52,7 +52,7 @@ pub(crate) const fn c(r: u8, g: u8, b: u8) -> Rgba { Rgba(r, g, b, 255) }
 const WHITE: Rgba = c(255, 255, 255);
 const BLACK: Rgba = c(0, 0, 0);
 
-/// Storyline's nine colors: black, light grey, its six theme accents and a bright blue.
+/// The gallery's nine colors: black, light grey, six accents and a bright blue.
 pub const HUES: [Hue; 9] = [
     Hue { name: "Black", fill: c(38, 38, 38), text: WHITE },
     Hue { name: "Grey", fill: c(217, 217, 217), text: BLACK },
@@ -100,7 +100,7 @@ pub struct Faces {
     pub down: Face,
 }
 
-/// The drop shadow of the shaded looks (4 px below, softly blurred), as Storyline draws it.
+/// The drop shadow of the shaded looks (4 px below, softly blurred).
 const DROP: Shadow = Shadow { dx: 0.0, dy: 4.0, blur: 3.5, spread: 0.0, color: Rgba(0, 0, 0, 74) };
 
 /// The gradient, outline and drop shadow that draw a state's face of a style.

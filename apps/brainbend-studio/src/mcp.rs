@@ -268,17 +268,17 @@ impl App {
         self.mcp_run(name, args)
     }
 
-    /// The AI tab of the side panel: one button to set AI up, and once it is set up, the chat or the terminal.
+    /// The AI tab of the side panel. Until AI is set up the tab is where it is set up, and once it is, the chat or the terminal,
+    /// with Settings opening the same setup in its place. Nothing opens in a window of its own.
     pub(super) fn ai_panel(&mut self, ui: &mut egui::Ui) {
+        self.assistant.settings.ensure_keys();
         let has_key = self.assistant.settings.key().is_some();
         let connected = self.mcp.running();
         let has_terminal = self.assistant.terminal.is_some();
-        if !has_key && !connected && !has_terminal {
-            ui.add_space(14.0);
-            crate::panel::subhead(ui, "AI Assistant");
-            crate::panel::note(ui, "Ask an AI to build and change your lesson while you watch. What it does is listed, and Undo takes it back.");
-            ui.add_space(8.0);
-            if crate::panel::button(ui, "Set Up AI", "Add a key, or connect an AI tool you already use").clicked() { self.assistant.setup_open = true; }
+        let set_up = has_key || connected || has_terminal;
+        if !set_up || self.assistant.setup_open {
+            self.ai_setup_ui(ui, set_up);
+            if connected || self.assistant.busy() { ui.ctx().request_repaint_after(Duration::from_secs(1)); }
             return;
         }
         if has_key && has_terminal {
@@ -308,30 +308,40 @@ impl App {
         }
     }
 
-    /// The Set up AI window: an API key, or a subscription's own tool; and what AI may do.
-    pub(super) fn ai_setup_window(&mut self, ctx: &egui::Context) {
-        if !self.assistant.setup_open { return; }
-        let mut open = true;
-        egui::Window::new("Set Up AI").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).default_width(400.0).show(ctx, |ui| {
-            ui.set_width(380.0);
+    /// Setting AI up, in the AI tab: an API key, or a subscription's own tool; and what AI may do. Before anything is set up
+    /// it is the whole tab, with a word on what the AI does; after, it is the tab's settings, and Done goes back to the chat.
+    fn ai_setup_ui(&mut self, ui: &mut egui::Ui, set_up: bool) {
+        let ctx = ui.ctx().clone();
+        ui.add_space(8.0);
+        if set_up {
+            let mut done = false;
+            egui::Sides::new().height(crate::panel::ROW_H).shrink_left().truncate().show(ui,
+                |ui| { ui.add(egui::Label::new(egui::RichText::new("AI Settings").strong()).truncate()); },
+                |ui| { done = ui.add(egui::Button::new(egui::RichText::new("Done").strong().color(egui::Color32::WHITE)).fill(crate::ribbon::ACCENT)).on_hover_text("Back to the AI tab").clicked(); });
+            if done { self.assistant.setup_open = false; }
+            ui.add_space(2.0);
+        } else {
+            crate::panel::subhead(ui, "AI Assistant");
+            crate::panel::note(ui, "Ask an AI to build and change your lesson while you watch. What it does is listed, and Undo takes it back. Choose how to use it:");
+            ui.add_space(2.0);
+        }
+        egui::ScrollArea::vertical().id_salt("ai-setup").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             if let Some(i) = crate::panel::choice(ui, &["Use an API key", "Use a subscription"], self.assistant.setup_mode) { self.assistant.setup_mode = i; }
-            if self.assistant.setup_mode == 0 { self.setup_key_ui(ui); } else { self.setup_connect_ui(ui, ctx); }
+            if self.assistant.setup_mode == 0 { self.setup_key_ui(ui); } else { self.setup_connect_ui(ui, &ctx); }
             ui.add_space(4.0);
             crate::panel::subhead(ui, "What AI may do");
             let mut changed = false;
             changed |= crate::panel::toggle(ui, &mut self.mcp.settings.allow_edit, "Change the Open Project", "Add, change and delete slides and objects. Undo takes it back.");
             changed |= crate::panel::toggle(ui, &mut self.mcp.settings.on_launch, "Let AI Tools Connect When BrainBend Studio Opens", "");
             if changed { self.mcp.settings.save(); }
-            egui::CollapsingHeader::new("Activity").show(ui, |ui| {
-                if self.mcp.log.is_empty() { crate::panel::note(ui, "Nothing yet."); }
-                self.activity_ui(ui);
-            });
-            ui.add_space(4.0);
-            if crate::panel::button(ui, "Done", "").clicked() { self.assistant.setup_open = false; }
+            if set_up {
+                egui::CollapsingHeader::new("Activity").show(ui, |ui| {
+                    if self.mcp.log.is_empty() { crate::panel::note(ui, "Nothing yet."); }
+                    self.activity_ui(ui);
+                });
+            }
         });
-        if !open { self.assistant.setup_open = false; }
-        if self.mcp.running() || self.assistant.busy() { ctx.request_repaint_after(Duration::from_secs(1)); }
         if !self.mcp.running() { self.mcp.show_token = false; }
     }
 
@@ -351,11 +361,13 @@ impl App {
             if remove && !self.assistant.busy() { self.assistant.settings.keys[idx].clear(); self.assistant.settings.save(); }
             crate::panel::row(ui, "Model", "", |ui, cw| self.model_picker_w(ui, Some(cw)));
             self.other_model_ui(ui);
-            crate::panel::note(ui, "Done. The chat is in the AI tab.");
+            crate::panel::note(ui, "Ready. Done takes you to the chat.");
         } else {
-            crate::panel::row(ui, "Key", "", |ui, cw| { ui.add_sized([cw, crate::panel::ROW_H], egui::TextEdit::singleline(&mut self.assistant.key_input).password(true).hint_text(provider.key_hint())); });
+            let field = crate::panel::row(ui, "Key", "", |ui, cw| ui.add_sized([cw, crate::panel::ROW_H], egui::TextEdit::singleline(&mut self.assistant.key_input).password(true).hint_text(provider.key_hint())));
             let ready = !self.assistant.key_input.trim().is_empty();
-            if ui.add_enabled_ui(ready, |ui| crate::panel::button(ui, "Save Key", "")).inner.clicked() {
+            // Enter in the box saves it, as the button does.
+            let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.add_enabled_ui(ready, |ui| crate::panel::button(ui, "Save Key", "")).inner.clicked() || (entered && ready) {
                 self.assistant.settings.keys[idx] = self.assistant.key_input.trim().to_string();
                 self.assistant.key_input.clear();
                 self.assistant.settings.save();
@@ -367,7 +379,7 @@ impl App {
 
     /// Setting up with a subscription: it cannot sign in here, but the company's own tool can connect.
     fn setup_connect_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        crate::panel::note(ui, "A subscription works in the company's own tool, not through this app. Run that tool in the AI tab, already connected to your lesson.");
+        crate::panel::note(ui, "A subscription works in the company's own tool, not through this app. Run that tool here, already connected to your lesson.");
         let shown = crate::terminal::TOOLS[self.assistant.term_tool.min(3)].name;
         crate::panel::row(ui, "Tool", "", |ui, cw| {
             crate::ribbon::format_panel::fit_combo(ui, "terminal-tool", cw, shown, |ui| {
@@ -375,10 +387,11 @@ impl App {
             });
         });
         crate::panel::note(ui, crate::terminal::TOOLS[self.assistant.term_tool.min(3)].note);
-        if crate::panel::button(ui, "Open in the AI Tab", "").clicked() {
+        let tool_name = crate::terminal::TOOLS[self.assistant.term_tool.min(3)].name;
+        if crate::panel::button(ui, &format!("Start {tool_name}"), "Runs it in this tab, connected to your lesson").clicked() {
             let tool = self.assistant.term_tool;
             self.start_terminal(tool, ctx);
-            if self.assistant.terminal.is_some() { self.assistant.setup_open = false; self.right_tab = crate::AI_TAB; }
+            if self.assistant.terminal.is_some() { self.assistant.setup_open = false; }
         }
         if let Some(e) = &self.assistant.terminal_error { error_card(ui, e); }
         egui::CollapsingHeader::new("From your own terminal").show(ui, |ui| self.setup_own_terminal_ui(ui, ctx));
@@ -419,12 +432,12 @@ impl App {
             });
             ui.label(egui::RichText::new(self.mcp.status_line()).strong());
             if self.mcp.last_call.is_none() {
-                crate::panel::note(ui, "Run the command, then start the tool in any folder and ask it about your lesson. Keep this window in view, for example beside the terminal: it cannot act while hidden or covered.");
+                crate::panel::note(ui, "Run the command, then start the tool in any folder and ask it about your lesson. Keep BrainBend Studio in view, for example beside the terminal: it cannot act while hidden or covered.");
             }
             crate::panel::note(ui, "Only this computer can reach it, and only with the token.");
         }
         if let Some(text) = copy { ctx.copy_text(text); }
-        if start { self.mcp.start(ctx); }
+        if start { self.mcp.start(ctx); self.assistant.setup_open = true; }
         if stop { self.mcp.stop(); self.mcp.error = None; }
         if new_token { self.mcp.new_token(ctx); }
     }

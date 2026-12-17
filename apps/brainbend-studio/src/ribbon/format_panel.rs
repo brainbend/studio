@@ -339,11 +339,19 @@ impl App {
             });
             if let Some(v) = ls_pick { obj.line_spacing = v; *changed = true; }
             if let Some(v) = va_pick { obj.style.valign = v; *changed = true; }
-            panel::pair(ui, ("Direction", ""), ("", ""), |ui, w, _| {
-                let opts = [(0i16, "Horizontal"), (90, "Rotated 90°"), (270, "Rotated 270°")];
-                let shown = opts.iter().find(|o| o.0 == obj.text_rotation).map(|o| o.1).unwrap_or("Horizontal");
-                if let Some(v) = pick(ui, "pf-direction", w, shown, &opts, Some(obj.text_rotation)) { obj.text_rotation = v; *changed = true; }
+            let ov_opts = [(false, "Show all"), (true, "Scroll")];
+            let ov_cur = obj.scroll;
+            let mut ov_pick = None;
+            panel::pair(ui, ("Direction", ""), ("Overflow", "Text longer than its box: shown running past it, or kept inside with a scroll bar"), |ui, w, i| {
+                if i == 0 {
+                    let opts = [(0i16, "Horizontal"), (90, "Rotated 90°"), (270, "Rotated 270°")];
+                    let shown = opts.iter().find(|o| o.0 == obj.text_rotation).map(|o| o.1).unwrap_or("Horizontal");
+                    if let Some(v) = pick(ui, "pf-direction", w, shown, &opts, Some(obj.text_rotation)) { obj.text_rotation = v; *changed = true; }
+                } else {
+                    ov_pick = pick(ui, "pf-overflow", w, if ov_cur { "Scroll" } else { "Show all" }, &ov_opts, Some(ov_cur));
+                }
             });
+            if let Some(v) = ov_pick { obj.scroll = v; if v { obj.text_rotation = 0; } *changed = true; }
         });
         if let Some(st) = list_click { self.set_list_selected(st); }
     }

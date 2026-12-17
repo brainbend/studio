@@ -1,7 +1,7 @@
 //! Player Properties: how the published player looks (colors, font, buttons) and what it offers (title, sidebar, logo,
 //! controls), with a small preview that follows the settings.
 use super::*;
-use brainbend_doc::{ButtonStyle, GlossaryTerm, PlayerSettings, PlayerTheme, Resource, SidebarSide};
+use brainbend_doc::{ButtonStyle, CaptionPosition, GlossaryTerm, PlayerSettings, PlayerTheme, Resource, SidebarSide};
 
 fn c32(c: Rgba) -> egui::Color32 {
     egui::Color32::from_rgb(c.0, c.1, c.2)
@@ -164,9 +164,15 @@ fn features_pane(ui: &mut egui::Ui, proj: &mut Project, project_name: &str, logo
         *changed |= panel::toggle(ui, &mut c.seekbar, "Seekbar", "Shows how far along the slide is, and lets learners move through it with the mouse or the arrow keys");
         *changed |= panel::toggle(ui, &mut c.replay, "Replay", "Start the slide again from the beginning");
         *changed |= panel::toggle(ui, &mut c.volume, "Volume", "Mute and unmute the slide's video and audio");
-        *changed |= panel::toggle(ui, &mut c.captions, "Captions", "Turn captions on and off");
-        *changed |= panel::toggle(ui, &mut c.speed, "Playback Speed", "Step through speeds for video and audio");
-        *changed |= panel::toggle(ui, &mut c.fullscreen, "Full-Screen", "");
+        *changed |= panel::toggle(ui, &mut c.captions, "Captions", "Turn captions on and off, and choose where a sound's captions show");
+        // Where a sound's captions show. It applies whether or not the Captions control is on; with it on, learners can change it.
+        let positions = [CaptionPosition::Bottom, CaptionPosition::Top];
+        let cur = positions.iter().position(|x| *x == proj.player.caption_position).unwrap_or(0);
+        panel::stack(ui, "Sound Captions", "Where the captions of narration and other sounds show on the slide. Choose Top when slides keep their own buttons along the bottom", |ui| {
+            if let Some(i) = panel::choice(ui, &["Bottom", "Top"], cur) { proj.player.caption_position = positions[i]; *changed = true; }
+        });
+        *changed |= panel::toggle(ui, &mut proj.player.controls.speed, "Playback Speed", "Step through speeds for video and audio");
+        *changed |= panel::toggle(ui, &mut proj.player.controls.fullscreen, "Full-Screen", "");
     });
 }
 

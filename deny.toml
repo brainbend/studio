@@ -1,0 +1,52 @@
+# cargo-deny: checks every crate in Cargo.lock for known security problems, licenses, banned or duplicated crates
+# and where crates come from. Run `cargo deny check`; CI runs it on every push.
+
+[graph]
+# What a download is built for, as in about.toml, so crates only used by other systems are left out.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+]
+
+[advisories]
+# Security advisories always fail. Each exception needs a reason.
+ignore = [
+    # ttf-parser is unmaintained (no security problem). The app reads font tables with it, and so do fontdb and
+    # rustybuzz, which it cannot drop until they move to its successors (read-fonts and skrifa, already in use).
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained, no fix yet; fontdb and rustybuzz still depend on it" },
+]
+
+[licenses]
+# Keep in step with about.toml.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "Unlicense",
+    "0BSD",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Two versions of one crate make the app bigger but are not wrong, so they are reported, not failed.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Crates come only from crates.io.
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -314,6 +314,11 @@
               if (t.event === 'MediaEnded' && t.owner.Object === o.id) runTrigger(t);
             });
           });
+          // A sound's captions come with the page as cues (an audio element draws none) and show in the slide's caption strip.
+          if (o.kind === 'Audio' && o.captions && P.captionCues && P.captionCues[o.captions]) {
+            media._cues = P.captionCues[o.captions];
+            ['play', 'pause', 'timeupdate', 'seeked', 'ended'].forEach(function (ev) { media.addEventListener(ev, refreshCaptions); });
+          }
           if (o.kind === 'Video') {
             media.setAttribute('playsinline', '');
             if (o.captions && P.assetUrls[o.captions]) {
@@ -385,7 +390,13 @@
         var label = el({ H1: 'h1', H2: 'h2', H3: 'h3', H4: 'h4' }[o.role] || 'div', 'label');
         var m = o.margins || [0, 0, 0, 0];
         label.style.padding = m[1] + 'px ' + m[2] + 'px ' + m[3] + 'px ' + m[0] + 'px';
+        // Text that scrolls stays inside its box: the box scrolls with a scroll bar, the wheel or (once focused) the keyboard.
+        if (o.scroll) { label.classList.add('scroll'); label.tabIndex = 0; }
         node.appendChild(label);
+        // Its own slim scroll bar, always shown while there is more to read: the system's own (macOS hides it until
+        // the learner scrolls) would not tell anyone the text goes on. The last line fades out for the same reason.
+        var sbar = null;
+        if (o.scroll) { sbar = el('div', 'sbar'); sbar.setAttribute('aria-hidden', 'true'); sbar.appendChild(el('i')); node.appendChild(sbar); }
         if (o.decorative && !o.states.length && !slides[si].triggers.some(function (t) { return t.event === 'Click' && t.owner.Object === o.id; })) node.setAttribute('aria-hidden', 'true');
         // Plain decoration (words, a picture, a shape or an icon that nothing reacts to) lets a click through to what is
         // under it, so words or an icon laid on a button do not stop the button working. Links in its text still work.
@@ -393,8 +404,13 @@
         var plainKind = typeof o.kind === 'string' ? ['Rect', 'Ellipse', 'Text', 'Image', 'Line', 'LineUp'].indexOf(o.kind) >= 0 : !!(o.kind && o.kind.Path);
         if (plainKind && !grp && !o.states.length && !o.check && !o.dial && !o.marker && !o.button_set && !o.hit_area && !slides[si].triggers.some(function (t) { return t.owner.Object === o.id; })) node.style.pointerEvents = 'none';
         parent.appendChild(node);
-        var entry = { node: node, label: label, o: o, si: si, layerId: layer.id, state: o.initial_state, hover: false, down: false, extras: [] };
+        var entry = { node: node, label: label, sbar: sbar, o: o, si: si, layerId: layer.id, state: o.initial_state, hover: false, down: false, extras: [] };
         objects[o.id] = entry;
+        if (sbar) {
+          label.addEventListener('scroll', function () { scrollMarks(entry); });
+          // Web fonts can change how tall the text is once they arrive.
+          if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { scrollMarks(entry); });
+        }
         objectSlide[o.id] = si;
         if (/%[A-Za-z0-9_.]+%/.test(o.text) || o.states.some(function (x) { return /%[A-Za-z0-9_.]+%/.test(x.text); })) textVarEntries.push(entry);
         draw(entry);
@@ -1220,6 +1236,20 @@
   function dashCss(d) { return d === 'Dotted' ? 'dotted' : d === 'Dashed' ? 'dashed' : 'solid'; }
   function dashArray(d, w) { w = Math.max(1, w); return d === 'Dotted' ? w + ' ' + w * 1.5 : d === 'Dashed' ? w * 4 + ' ' + w * 2 : ''; }
   function has(o, n) { return o.states.some(function (s) { return s.name === n; }); }
+  // A scrolling text box's scroll bar and fade: shown only while its text is longer than the box, the thumb where the
+  // text is scrolled to, and the fade gone once the last line is reached.
+  function scrollMarks(entry) {
+    var l = entry.label, bar = entry.sbar, max = l.scrollHeight - l.clientHeight;
+    var over = max > 1;
+    bar.style.display = over ? '' : 'none';
+    l.classList.toggle('more', over && l.scrollTop < max - 1);
+    if (!over) return;
+    var track = bar.clientHeight || l.clientHeight, len = Math.max(20, track * l.clientHeight / l.scrollHeight);
+    var thumb = bar.firstChild;
+    thumb.style.height = Math.min(len, track) + 'px';
+    thumb.style.top = Math.max(0, track - len) * Math.min(1, l.scrollTop / max) + 'px';
+  }
+
   function draw(entry) {
     substSlide = entry.si;
     // The built-in Hidden state takes an object off the slide until another state is set.
@@ -1406,7 +1436,9 @@
       if (o.text_rotation === 270) { l.style.top = o.h + 'px'; l.style.transform = 'rotate(-90deg)'; }
       else { l.style.left = o.w + 'px'; l.style.transform = 'rotate(90deg)'; }
     }
-    l.style.justifyContent = st.valign === 'Top' ? 'flex-start' : st.valign === 'Bottom' ? 'flex-end' : 'center';
+    // Scrolling text that does not fit starts at its top whatever its alignment ("safe"), so all of it can be scrolled to.
+    if (entry.sbar) { entry.sbar.style.color = css(st.color); scrollMarks(entry); }
+    l.style.justifyContent = (o.scroll && st.valign !== 'Top' ? 'safe ' : '') + (st.valign === 'Top' ? 'flex-start' : st.valign === 'Bottom' ? 'flex-end' : 'center');
     entry.node.style.cursor = entry.cursor || ((buttonLike(o) || entry.clickable) && entry.state !== 'Disabled' ? 'pointer' : 'default');
   }
 
@@ -1665,6 +1697,7 @@
         if (t.event === 'LayerStart' && t.owner.Layer === id) runTrigger(t);
       });
     }
+    refreshCaptions();
   }
   // A layer with "pause the base layer" stops the slide's timeline and its media while it shows (an interactive video's
   // questions), and everything runs on from where it stopped once the last such layer hides.
@@ -1682,6 +1715,7 @@
       startLayer(slides[si].layers[0].id, base.pausedAt - base.startedAt);
       (base.wasPlaying || []).forEach(function (m) { try { var pr = m.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} });
     }
+    refreshCaptions();
   }
   // Base-layer objects that a layer hides while it shows ("hide objects on base layer").
   function hideBaseFor(layerId, on) {
@@ -1695,8 +1729,47 @@
     });
   }
   function pauseMedia(root) {
-    Array.prototype.forEach.call(root.querySelectorAll('video,audio'), function (m) { try { m.pause(); } catch (e) {} });
+    Array.prototype.forEach.call(root.querySelectorAll('video,audio'), function (m) { m._capLive = false; try { m.pause(); } catch (e) {} });
+    refreshCaptions();
   }
+  // The caption strip for sounds. It shows the cues of every captioned sound that is playing on what is on screen, one
+  // line each, in the order they started. A sound paused by the learner keeps its line; one paused because a layer
+  // opened over the slide gives way to that layer's own sounds; leaving the slide or layer clears it.
+  // Where it sits is the author's choice (`caption_position`) until the learner picks another from the Captions control.
+  var capStrip = null, captionsShown = true, capOrder = 0, capPos = null;
+  function captionPlace() { return capPos || ((P.player || {}).caption_position === 'Top' ? 'top' : 'bottom'); }
+  function refreshCaptions() {
+    if (!P.captionCues) return;
+    var lines = [];
+    if (captionsShown && cur >= 0) {
+      Array.prototype.forEach.call(slideEls[cur].querySelectorAll('audio'), function (m) {
+        if (!m._cues || !m._capLive || m.ended) return;
+        var layerEl = m.closest('.layer');
+        if (layerEl && layerEl.style.display === 'none') return;
+        var base = layers[slides[cur].layers[0].id];
+        var heldByLayer = base && base.paused && Object.keys(pausing[cur] || {}).some(function (k) { return k !== '__user'; });
+        if (heldByLayer && base.el.contains(m)) return;
+        var ms = m.currentTime * 1000;
+        var text = m._cues.filter(function (c) { return ms >= c[0] && ms < c[1]; }).map(function (c) { return c[2]; }).join('\n');
+        if (text) lines.push([m._capOrder || 0, text]);
+      });
+    }
+    lines.sort(function (a, b) { return a[0] - b[0]; });
+    var text = lines.map(function (l) { return l[1]; }).join('\n');
+    if (!capStrip) {
+      if (!text) return;
+      capStrip = el('div'); capStrip.id = 'audio-captions'; capStrip.setAttribute('aria-hidden', 'true');
+      capStrip.style.fontSize = Math.round(slides[0].height * 0.04) + 'px';
+      stage.appendChild(capStrip);
+    }
+    if (capStrip.textContent !== text) capStrip.textContent = text;
+    capStrip.classList.toggle('top', captionPlace() === 'top');
+    capStrip.hidden = !text;
+  }
+  document.addEventListener('play', function (ev) {
+    var m = ev.target;
+    if (m && m._cues) { m._capLive = true; m._capOrder = ++capOrder; }
+  }, true);
   function hideLayer(id) {
     var l = layers[id]; if (!l || l.base) return;
     pauseMedia(l.el);
@@ -1711,6 +1784,7 @@
     l.layer.objects.forEach(function (o) {
       var e = objects[o.id]; e.state = o.initial_state; draw(e);
     });
+    refreshCaptions();
   }
   function resetSlide(si) {
     slides[si].layers.forEach(function (layer, li) {
@@ -1719,6 +1793,8 @@
       if (li > 0) hideBaseFor(layer.id, false);
       if (li === 0) { pausing[si] = {}; layers[layer.id].paused = false; }
       layer.objects.forEach(function (o) { var e = objects[o.id]; e.state = o.initial_state; e.node.style.display = o.hidden ? 'none' : ''; draw(e); });
+      // Scrolling text starts at its top again.
+      layer.objects.forEach(function (o) { var e = objects[o.id]; if (o.scroll && e.label) { e.label.scrollTop = 0; if (e.sbar) scrollMarks(e); } });
     });
   }
 
@@ -2214,37 +2290,81 @@
       });
     }
     var setSpeed = function (i) { speedAt = i; medias().forEach(applyMedia); };
-    var setCaptions = function (on) { captionsOn = on; medias().forEach(applyMedia); };
+    var setCaptions = function (on) { captionsOn = captionsShown = on; medias().forEach(applyMedia); refreshCaptions(); };
+    // A menu that opens from a button of the bar, kept to the keys of a menu: arrows, Home, End, Escape and Tab.
+    var popMenu = function (btn, label) {
+      btn.setAttribute('aria-haspopup', 'menu'); btn.setAttribute('aria-expanded', 'false');
+      var m = el('div', 'ctl-menu'); m.setAttribute('role', 'menu'); m.setAttribute('aria-label', label); m.hidden = true; cbox.appendChild(m);
+      var items = function () { return Array.prototype.slice.call(m.querySelectorAll('[role^=menuitem]')); };
+      var close = function (back) { m.hidden = true; btn.setAttribute('aria-expanded', 'false'); if (back) btn.focus(); };
+      var open = function () { m.hidden = false; btn.setAttribute('aria-expanded', 'true'); var f = items()[0]; if (f) f.focus(); };
+      btn.addEventListener('click', function () { if (m.hidden) open(); else close(true); });
+      m.addEventListener('keydown', function (ev) {
+        var all = items(), at = all.indexOf(document.activeElement);
+        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(true); }
+        else if (ev.key === 'ArrowDown') { ev.preventDefault(); all[(at + 1) % all.length].focus(); }
+        else if (ev.key === 'ArrowUp') { ev.preventDefault(); all[(at - 1 + all.length) % all.length].focus(); }
+        else if (ev.key === 'Home') { ev.preventDefault(); all[0].focus(); }
+        else if (ev.key === 'End') { ev.preventDefault(); all[all.length - 1].focus(); }
+        else if (ev.key === 'Tab') close(false);
+      });
+      document.addEventListener('click', function (ev) { if (!m.hidden && !btn.contains(ev.target) && !m.contains(ev.target)) close(false); });
+      return m;
+    };
+    var gMark = function (b, on) { b.setAttribute('aria-checked', String(on)); };
+    // When the lesson has captioned sounds, the Captions control is Off / Bottom / Top, so the learner can also move the
+    // sounds' caption strip. The choice is kept in the browser for this lesson; where storage is not allowed (a private
+    // window, some LMS frames) it simply lasts until the page closes.
+    var capChoice = !!(PC.captions && P.captionCues && Object.keys(P.captionCues).length);
+    var capKey = 'brainbend-captions:' + (P.name || '') + ':' + location.pathname;
+    var capItems = [];
+    var capNow = function () { return captionsOn ? captionPlace() : 'off'; };
+    var capMarkAll = function () { capItems.forEach(function (b) { gMark(b, b.dataset.cap === capNow()); }); };
+    var setCapChoice = function (v) {
+      if (v !== 'off') capPos = v;
+      setCaptions(v !== 'off');
+      capMarkAll();
+      try { window.localStorage.setItem(capKey, v); } catch (e) {}
+    };
+    if (capChoice) {
+      var saved = null;
+      try { saved = window.localStorage.getItem(capKey); } catch (e) {}
+      if (saved === 'off' || saved === 'bottom' || saved === 'top') {
+        if (saved !== 'off') capPos = saved;
+        captionsOn = captionsShown = saved !== 'off';
+      }
+    }
+    var capChoiceItems = function (m) {
+      [['off', 'Off'], ['bottom', 'Bottom'], ['top', 'Top']].forEach(function (o) {
+        var b = el('button', 'ctl-item ctl-cap'); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.dataset.cap = o[0]; b.textContent = o[1];
+        b.setAttribute('aria-label', o[0] === 'off' ? 'Captions off' : 'Captions at the ' + o[0]);
+        b.addEventListener('click', function () { setCapChoice(o[0]); });
+        m.appendChild(b); capItems.push(b);
+      });
+      capMarkAll();
+    };
     if (PC.captions && PC.speed) {
       // With both on, they share one settings menu so the bar stays short.
-      var gb = control('settings', 'Settings', 'settings'); gb.setAttribute('aria-haspopup', 'menu'); gb.setAttribute('aria-expanded', 'false');
-      var gm = el('div', 'ctl-menu'); gm.setAttribute('role', 'menu'); gm.setAttribute('aria-label', 'Settings'); gm.hidden = true; cbox.appendChild(gm);
-      var gItems = function () { return Array.prototype.slice.call(gm.querySelectorAll('[role^=menuitem]')); };
-      var gMark = function (b, on) { b.setAttribute('aria-checked', String(on)); };
-      var capItem = el('button', 'ctl-item ctl-captions'); capItem.type = 'button'; capItem.setAttribute('role', 'menuitemcheckbox'); capItem.textContent = 'Captions'; gMark(capItem, true);
-      capItem.addEventListener('click', function () { setCaptions(!captionsOn); gMark(capItem, captionsOn); });
-      gm.appendChild(capItem);
+      var gm = popMenu(control('settings', 'Settings', 'settings'), 'Settings');
+      if (capChoice) {
+        gm.appendChild(el('div', 'ctl-menu-head', 'Captions'));
+        capChoiceItems(gm);
+      } else {
+        var capItem = el('button', 'ctl-item ctl-captions'); capItem.type = 'button'; capItem.setAttribute('role', 'menuitemcheckbox'); capItem.textContent = 'Captions'; gMark(capItem, true);
+        capItem.addEventListener('click', function () { setCaptions(!captionsOn); gMark(capItem, captionsOn); });
+        gm.appendChild(capItem);
+      }
       gm.appendChild(el('div', 'ctl-menu-head', 'Speed'));
       var speedItems = SPEEDS.map(function (v, i) {
         var b = el('button', 'ctl-item ctl-speed'); b.type = 'button'; b.setAttribute('role', 'menuitemradio'); b.textContent = v + 'x'; b.setAttribute('aria-label', 'Playback speed ' + v + 'x'); gMark(b, i === speedAt);
         b.addEventListener('click', function () { setSpeed(i); speedItems.forEach(function (o, j) { gMark(o, j === i); }); });
         gm.appendChild(b); return b;
       });
-      var gClose = function (back) { gm.hidden = true; gb.setAttribute('aria-expanded', 'false'); if (back) gb.focus(); };
-      var gOpen = function () { gm.hidden = false; gb.setAttribute('aria-expanded', 'true'); var f = gItems()[0]; if (f) f.focus(); };
-      gb.addEventListener('click', function () { if (gm.hidden) gOpen(); else gClose(true); });
-      gm.addEventListener('keydown', function (ev) {
-        var items = gItems(), at = items.indexOf(document.activeElement);
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); gClose(true); }
-        else if (ev.key === 'ArrowDown') { ev.preventDefault(); items[(at + 1) % items.length].focus(); }
-        else if (ev.key === 'ArrowUp') { ev.preventDefault(); items[(at - 1 + items.length) % items.length].focus(); }
-        else if (ev.key === 'Home') { ev.preventDefault(); items[0].focus(); }
-        else if (ev.key === 'End') { ev.preventDefault(); items[items.length - 1].focus(); }
-        else if (ev.key === 'Tab') gClose(false);
-      });
-      document.addEventListener('click', function (ev) { if (!gm.hidden && !cbox.contains(ev.target)) gClose(false); });
     } else {
-      if (PC.captions) {
+      if (capChoice) {
+        // One control still: the CC button opens a small menu of Off, Bottom and Top.
+        capChoiceItems(popMenu(control('captions', 'Captions', 'captions'), 'Captions'));
+      } else if (PC.captions) {
         var cb = control('captions', 'Captions', 'captions'); cb.setAttribute('aria-pressed', 'true');
         cb.addEventListener('click', function () { setCaptions(!captionsOn); cb.setAttribute('aria-pressed', String(captionsOn)); });
       }
@@ -2431,6 +2551,7 @@
     slide.triggers.forEach(function (t) { if (t.event === 'SlideStart') runTrigger(t); });
     reportProgress();
     stage.dataset.slide = String(i);
+    refreshCaptions();
   }
 
   // ---- key presses: triggers owned by the slide, a visible layer, or a visible object ---------

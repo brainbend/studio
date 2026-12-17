@@ -396,6 +396,7 @@ impl Part<'_> {
             return;
         }
         let has_text = !o.text.is_empty() || template;
+        if o.scroll && o.text_may_overflow() { self.notes.add("Text set to scroll is a plain text box in PowerPoint, which cannot scroll: all of it shows and can reach past the box."); }
         if o.marker.is_some() { self.notes.add("Marker pop-ups (the title on hover and the description card) were left out; the marker itself is a plain shape."); }
         if o.check.is_some() { self.notes.add("Check boxes are exported as text; the box itself is left out."); }
         if o.dial.is_some() { self.notes.add("Dials are exported as ordinary objects; they do not turn in PowerPoint."); }

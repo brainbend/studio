@@ -17,7 +17,7 @@ pub mod richtext;
 pub mod rich;
 pub use rich::Rich;
 pub use master::{gradient_css, reflect_stops, Background, GradientGeom, GradientKind, Master, PlaceholderKind, SlideLayout, Theme};
-pub use player::{ButtonStyle, GlossaryTerm, PlayerControls, PlayerPalette, PlayerSettings, PlayerTheme, Resource, SidebarSide};
+pub use player::{ButtonStyle, CaptionPosition, GlossaryTerm, PlayerControls, PlayerPalette, PlayerSettings, PlayerTheme, Resource, SidebarSide};
 pub use richtext::{Attr, Fmt, ListStyle};
 
 use serde::{Deserialize, Serialize};
@@ -978,9 +978,13 @@ pub struct Object {
     /// The LaTeX behind a freeform shape that is an equation (the shape is the typeset result).
     #[serde(default)]
     pub equation: Option<EquationInfo>,
-    /// Key into `Project::assets` for a WebVTT caption file (video).
+    /// Key into `Project::assets` for a WebVTT caption file (video or audio).
     #[serde(default)]
     pub captions: Option<String>,
+    /// Text taller than its box stays inside it and scrolls (a scroll bar, the mouse wheel or the keyboard) instead of
+    /// running past the box. The box keeps its size; text that fits is placed as usual.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scroll: bool,
     #[serde(default)]
     pub entrance: Option<Entrance>,
     /// Played at the end of the object's time on screen (`delay_ms` is unused).
@@ -1077,6 +1081,7 @@ impl Object {
             marker: None,
             equation: None,
             captions: None,
+            scroll: false,
             rich: None,
             entrance: None,
             exit: None,
@@ -1744,6 +1749,35 @@ pub struct SlideNav {
 
 impl Default for SlideNav {
     fn default() -> Self { SlideNav { next: NextRule::Always, previous_allowed: true, revisit: Revisit::Reset } }
+}
+
+impl Object {
+    /// Whether this object's text probably needs more height than its box gives it, by a rough measure (an average letter
+    /// is about half as wide as it is tall). Renderers that can measure text, such as the player and Studio, do not use it.
+    pub fn text_may_overflow(&self) -> bool {
+        if self.text.trim().is_empty() { return false; }
+        let size = self.rich.as_ref().and_then(|ps| ps.iter().flat_map(|p| p.runs.iter()).filter_map(|r| r.size).reduce(f32::max)).unwrap_or(self.style.size).max(1.0);
+        let tw = (self.w - self.margins[0] - self.margins[2]).max(1.0);
+        let th = (self.h - self.margins[1] - self.margins[3]).max(1.0);
+        let per_line = (tw / (size * 0.5)).max(1.0);
+        let lines: f32 = self.text.split('\n').map(|l| (l.chars().count() as f32 / per_line).ceil().max(1.0)).sum();
+        lines * size * if self.line_spacing > 0.0 { self.line_spacing } else { 1.2 } > th + 0.5
+    }
+}
+
+/// The scrolling text boxes among `objects` whose text is longer than their box shows, each with its paragraphs. Paper and
+/// video cannot scroll, so handouts print these words in full beside the slide.
+pub fn scrolling_text(objects: &[Object]) -> Vec<(&Object, Vec<String>)> {
+    objects.iter().filter(|o| o.scroll && !o.hidden && o.text_may_overflow())
+        .map(|o| (o, o.text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect::<Vec<_>>()))
+        .filter(|(_, p)| !p.is_empty()).collect()
+}
+
+impl Project {
+    /// Whether a slide's base layer has scrolling text longer than its box: handouts then print its words beside the slide.
+    pub fn has_scrolling_text(&self) -> bool {
+        self.slides.iter().any(|s| matches!(s.kind, SlideKind::Normal) && s.layers.first().is_some_and(|l| !scrolling_text(&l.objects).is_empty()))
+    }
 }
 
 impl Slide {
@@ -2462,6 +2496,25 @@ impl Project {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scrolling_text_is_reported_only_when_it_is_longer_than_its_box() {
+        let mut quote = Object::new("q", "Quote", Kind::Text, 0.0, 0.0, 400.0, 100.0);
+        quote.style.size = 20.0;
+        quote.text = (1..=12).map(|i| format!("Line {i}")).collect::<Vec<_>>().join("\n");
+        assert!(quote.text_may_overflow());
+        assert!(scrolling_text(std::slice::from_ref(&quote)).is_empty(), "text not set to scroll is not listed");
+        quote.scroll = true;
+        let listed = scrolling_text(std::slice::from_ref(&quote));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].1.len(), 12);
+        quote.h = 400.0;
+        assert!(!quote.text_may_overflow() && scrolling_text(std::slice::from_ref(&quote)).is_empty(), "text that fits is printed as it is");
+        // Saved without the setting when it is off, so older projects and files read the same.
+        let plain = Object::new("p", "P", Kind::Text, 0.0, 0.0, 10.0, 10.0);
+        assert!(!serde_json::to_string(&plain).unwrap().contains("scroll"));
+        assert!(serde_json::to_string(&quote).unwrap().contains("\"scroll\":true"));
+    }
+
     #[test]
     fn the_fingerprint_moves_with_any_change_and_ignores_the_bytes_of_files_but_not_their_size() {
         let mut p = super::Project::new("t");

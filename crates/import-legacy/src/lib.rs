@@ -1,7 +1,17 @@
 //! Importer for `.story` course packages (OPC-style ZIP of XML parts).
 //!
-//! Based on observation of sample files; see docs/project-goals.md. Only text,
-//! rectangle-like shapes and pictures are converted. Everything else is reported.
+//! The format is not published; what is read here was worked out from sample files.
+//!
+//! Converted: scenes and slides with their layers; the colors and backgrounds slides take
+//! from their layout and master; text with its formatting and links; shapes (rectangles,
+//! ovals, lines, freeforms and preset outlines), pictures (EMF vector pictures among them),
+//! tables, videos and sounds with their captions, hotspots, check boxes, sliders and dials;
+//! object states, entrance and exit effects and timeline timing; variables and triggers.
+//!
+//! A scrolling panel comes in as the objects it holds, each on its own (and the panel's box, when
+//! it has a look); a panel holding one text box makes that text box scroll inside the panel's frame.
+//! Anything else, such as another kind of object not handled yet, or a trigger whose layer was deleted in the
+//! source app, is left out and listed in the import report.
 pub mod emf;
 
 use md5::{Digest, Md5};
@@ -225,7 +235,8 @@ fn scene_groups(parts: &HashMap<String, Vec<u8>>, story: Node) -> Vec<(String, V
 
 struct Ctx<'a> {
     notes: Vec<String>,
-    assets: &'a HashMap<String, ()>,
+    /// Asset id to the name of the file it came from, for every asset the package has.
+    assets: &'a HashMap<String, String>,
     /// Theme color name (`accent1`, `dk1`, ...) to color, from the slide's master.
     palette: HashMap<String, Rgba>,
     missing_scheme: usize,
@@ -339,26 +350,32 @@ fn load_assets(
     parts: &HashMap<String, Vec<u8>>,
     story: Node,
     project: &mut Project,
-) -> HashMap<String, ()> {
+) -> HashMap<String, String> {
     let mut by_md5: HashMap<String, &String> = HashMap::new();
     for (k, v) in parts.iter().filter(|(k, _)| k.starts_with("story/media/")) {
         by_md5.insert(hex(&Md5::digest(v)), k);
     }
     let mut known = HashMap::new();
-    // Videos and audio are listed as `<video>`/`<audio>` without checksums; match them to the
-    // package file of the same size when that is unambiguous.
+    // Videos and audio are listed as `<video>`/`<audio>`. Newer files give them a checksum too; older ones do not, and
+    // are matched to the package file of the same size when that is unambiguous.
     let mut by_size: HashMap<usize, Vec<&String>> = HashMap::new();
     for (k, v) in parts.iter().filter(|(k, _)| k.starts_with("story/media/")) {
         by_size.entry(v.len()).or_default().push(k);
     }
     for m in story.descendants().filter(|n| n.has_tag_name("video") || n.has_tag_name("audio")) {
-        let (Some(g), Some(bytes)) = (m.attribute("g"), m.attribute("bytes").and_then(|b| b.parse::<usize>().ok())) else { continue };
-        match by_size.get(&bytes).map(|v| v.as_slice()) {
-            Some([path]) => {
-                let data = parts[*path].clone();
+        let Some(g) = m.attribute("g") else { continue };
+        let by_sum = child(m, "md5Checksum").and_then(|c| child(c, "stream")).and_then(|s| s.text()).and_then(|sum| by_md5.get(sum)).copied();
+        let by_len = || match m.attribute("bytes").and_then(|b| b.parse::<usize>().ok()).and_then(|b| by_size.get(&b)).map(|v| v.as_slice()) {
+            Some([path]) => Some(*path),
+            _ => None,
+        };
+        if m.attribute("bytes").is_none() && by_sum.is_none() { continue; }
+        match by_sum.or_else(by_len) {
+            Some(path) => {
+                let data = parts[path].clone();
                 let name = m.attribute("displayName").unwrap_or("media").to_string();
+                known.insert(g.to_string(), name.clone());
                 project.assets.insert(g.to_string(), Asset { name, mime: sniff_mime(&data, path).into(), bytes: data, file: None });
-                known.insert(g.to_string(), ());
             }
             _ => project.notes.push(format!(
                 "media {:?} could not be matched to a packaged file",
@@ -376,19 +393,23 @@ fn load_assets(
         };
         match by_md5.get(sum) {
             Some(path) => {
-                let name = m.attribute("displayName").unwrap_or("media").to_string();
                 let mime = match path.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
                     "png" => "image/png",
                     "jpg" | "jpeg" => "image/jpeg",
                     "gif" => "image/gif",
                     "svg" => "image/svg+xml",
+                    // Captions of a sound or video.
+                    "vtt" => "text/vtt",
                     _ => "application/octet-stream",
                 };
+                // Captions often have no name of their own.
+                let unnamed = if mime == "text/vtt" { "captions.vtt" } else { "media" };
+                let name = m.attribute("displayName").filter(|s| !s.trim().is_empty()).unwrap_or(unnamed).to_string();
+                known.insert(g.to_string(), name.clone());
                 project.assets.insert(
                     g.to_string(),
                     Asset { name, mime: mime.into(), bytes: parts[*path].clone(), file: None },
                 );
-                known.insert(g.to_string(), ());
             }
             None => project.notes.push(format!(
                 "media {:?} has no packaged file matching its checksum",
@@ -400,13 +421,70 @@ fn load_assets(
 }
 
 fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object> {
+    let mut out = convert_list(list, ctx, hidden);
+    if let Some(list) = list { settle_panels(list, &mut out, ctx); }
+    out
+}
+
+/// Scrolling panels (`<dragDropPnl>`): what a panel holds is already converted, object by object, where it stands in the
+/// shape list. A panel holding one text box makes that text box scroll: it is cut to the panel's frame and set to scroll,
+/// as the learner saw it. A panel holding more stays as its separate objects (they do not scroll), with a note. The
+/// panel's own box stays, behind what it holds, when it has a fill or an outline; an invisible one goes.
+fn settle_panels(list: Node, out: &mut Vec<Object>, ctx: &mut Ctx) {
+    for n in list.descendants().filter(|n| n.has_tag_name("dragDropPnl")) {
+        let Some(pid) = n.attribute("g") else { continue };
+        let Some(pi) = out.iter().position(|o| o.id == pid) else { continue };
+        let panel = out.remove(pi);
+        let members = panel_members(n);
+        let held: Vec<usize> = out.iter().enumerate().filter(|(_, o)| members.contains(&o.id)).map(|(k, _)| k).collect();
+        // What shows: an empty box with no fill or outline (such as the frame a group keeps) is nothing to see.
+        let seen: Vec<usize> = held.iter().copied().filter(|&k| { let o = &out[k]; !(o.text.trim().is_empty() && o.fill.is_none() && o.stroke.is_none() && o.gradient.is_none() && matches!(o.kind, Kind::Text | Kind::Rect)) }).collect();
+        let lone_text = match seen.as_slice() { [k] if matches!(out[*k].kind, Kind::Text | Kind::Rect) && !out[*k].text.trim().is_empty() => Some(*k), _ => None };
+        if let Some(k) = lone_text {
+            let o = &mut out[k];
+            let (x0, y0) = (o.x.max(panel.x), o.y.max(panel.y));
+            let (x1, y1) = ((o.x + o.w).min(panel.x + panel.w), (o.y + o.h).min(panel.y + panel.h));
+            if x1 > x0 && y1 > y0 { o.x = x0; o.y = y0; o.w = x1 - x0; o.h = y1 - y0; }
+            o.scroll = true;
+        } else if !held.is_empty() {
+            ctx.notes.push(format!("scrolling panel {:?} holds {} objects: they came in on their own and do not scroll", panel.name, held.len()));
+        }
+        if panel.fill.is_some() || panel.stroke.is_some() || panel.gradient.is_some() {
+            let at = held.first().copied().unwrap_or(pi).min(out.len());
+            out.insert(at, Object { kind: Kind::Rect, text: String::new(), rich: None, ..panel });
+        }
+    }
+}
+
+/// The objects a scrolling panel holds: its `<childLst><g>id</g></childLst>` references, with a referenced group
+/// standing for its members (groups are not objects here, so their parts are listed in their place).
+fn panel_members(n: Node) -> Vec<String> {
+    fn refs(n: Node) -> Vec<String> {
+        child(n, "childLst").map(|l| l.children().filter(|c| c.has_tag_name("g")).filter_map(|c| c.text()).map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()).unwrap_or_default()
+    }
+    let doc = n.document();
+    let mut out = vec![];
+    let mut todo: Vec<String> = refs(n);
+    todo.reverse();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = todo.pop() {
+        if !seen.insert(id.clone()) { continue; }
+        match doc.descendants().find(|d| d.is_element() && d.attribute("g") == Some(id.as_str()) && d.has_tag_name("group")) {
+            Some(g) => { let mut inner = refs(g); inner.reverse(); todo.extend(inner); }
+            None => out.push(id),
+        }
+    }
+    out
+}
+
+fn convert_list(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object> {
     let mut out = Vec::new();
     let Some(list) = list else { return out };
     for n in list.children().filter(|n| n.is_element()) {
         let tag = n.tag_name().name();
         if tag == "group" {
             // Assumption: child frames are in slide coordinates.
-            out.extend(convert_shapes(child(n, "childLst"), ctx, hidden || is_hidden(n)));
+            out.extend(convert_list(child(n, "childLst"), ctx, hidden || is_hidden(n)));
             continue;
         }
         // A group lists its members as `<g>id</g>` references; the members themselves are in the
@@ -449,6 +527,8 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
                 if tag == "textBox" { Kind::Text } else { Kind::Rect }
             }
             "oval" => Kind::Ellipse,
+            // A scrolling panel's box; `settle_panels` decides what becomes of it and of what it holds.
+            "dragDropPnl" => Kind::Rect,
             "checkBox" => Kind::Text,
             "importedVector" => match parse_path(n) {
                 Some(cmds) => Kind::Path(cmds),
@@ -479,6 +559,9 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
             "pic" | "char" => Kind::Image,
             "slider" => Kind::Rect, // replaced by the real slider once the object is read
             "video" => Kind::Video,
+            // A sound on the timeline (narration, an effect). Its frame is the small speaker icon the source app keeps
+            // beside the slide; it stays there, off the slide, so it is not seen.
+            "sound" => Kind::Audio,
             other => {
                 ctx.notes.push(format!("<{other}> not supported yet"));
                 Kind::Unsupported(other.into())
@@ -488,7 +571,7 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
         // A character is a vector illustration (EMF) with no checksum of its own; it is drawn from the
         // metafile the slide lists for it.
         if tag == "char" && asset.is_none() { asset = ctx.draw_character(n); }
-        if matches!(kind, Kind::Image | Kind::Video) && asset.is_none() {
+        if matches!(kind, Kind::Image | Kind::Video | Kind::Audio) && asset.is_none() {
             if tag == "char" {
                 let who = child(n, "illConfig").and_then(|c| c.attribute("characterName")).unwrap_or("");
                 ctx.notes.push(format!("character {who:?} is a vector illustration (EMF) that could not be drawn"));
@@ -518,9 +601,16 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
         let asset = if matches!(kind, Kind::Image) { shown.and_then(|st| st.asset.clone()).or(asset) } else { asset };
         let dial = dial_of(n, ctx);
         let kind = if is_slider { Kind::Slider(slider_of(n, ctx)) } else { kind };
+        let is_sound = tag == "sound";
+        // A sound's own name is the source app's working copy (`5g8JX3xObVI.mp3`); the file it came from is the name its author knows.
+        let sound_name = is_sound.then(|| asset.as_deref().and_then(|a| ctx.assets.get(a)).cloned()).flatten().filter(|s| !s.is_empty());
+        if is_sound && child(n, "tmCtxLst").and_then(|l| l.children().find(|c| c.has_tag_name("sndTmCtx"))).is_some_and(|c| num(c, "audioStart", 0.0) > 0.0) {
+            ctx.notes.push(format!("{:?} starts partway into its sound file; it plays from the beginning here", sound_name.as_deref().unwrap_or("A sound")));
+        }
+        let captions = is_sound.then(|| child(n, "sndProps").and_then(|p| p.attribute("ccG"))).flatten().filter(|g| ctx.assets.contains_key(*g)).map(String::from);
         out.push(Object {
             id: obj_id,
-            name: n.attribute("typeName").filter(|s| !s.is_empty()).or(n.attribute("name")).unwrap_or(tag).into(),
+            name: sound_name.unwrap_or_else(|| n.attribute("typeName").filter(|s| !s.is_empty()).or(n.attribute("name")).unwrap_or(tag).into()),
             kind,
             x: l,
             y: t,
@@ -531,7 +621,8 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
             shadow, glow: None, soft_edge: 0.0, reflection: None,
             hidden: hidden || starts_hidden || is_hidden(n) || n.attribute("parentG").is_some_and(|g| ctx.hidden_groups.contains(g)),
             margins: if is_check { child(src, "margins").map(|m| [num(m, "l", 32.0), num(m, "t", 0.0), num(m, "r", 0.0), num(m, "b", 0.0)]).unwrap_or([32.0, 0.0, 0.0, 0.0]) } else { child(n, "textMargin")
-                .map(|m| [num(m, "l", 0.0), num(m, "t", 0.0), num(m, "r", 0.0), num(m, "b", 0.0)])
+                // -1 is "not set".
+                .map(|m| [num(m, "l", 0.0), num(m, "t", 0.0), num(m, "r", 0.0), num(m, "b", 0.0)].map(|v| v.max(0.0)))
                 .unwrap_or([0.0; 4]) },
             radius: corner_radius(n, tag, w_h(l, r, t, b)),
             alt: child(n, "alt").and_then(|a| a.text()).map(|a| a.trim()).filter(|a| !a.is_empty()).map(String::from)
@@ -544,11 +635,12 @@ fn convert_shapes(list: Option<Node>, ctx: &mut Ctx, hidden: bool) -> Vec<Object
                 _ => TextRole::Normal,
             },
             marker: None, equation: None,
-            captions: None,
+            captions,
+            scroll: false,
             rich,
             entrance: effect_of(n, "entr", ctx),
             exit: effect_of(n, "exit", ctx),
-            timing: timing_of(n),
+            timing: if is_sound { sound_timing(n) } else { timing_of(n) },
             text,
             style,
             asset,
@@ -602,7 +694,7 @@ fn table_cells(n: Node, left: f32, top: f32, hidden: bool, ctx: &mut Ctx) -> Vec
                     kind: Kind::Rect,
                     x, y, w: if span_w > 0.0 { span_w } else { w }, h: if span_h > 0.0 { span_h } else { heights.get(ri).copied().unwrap_or(40.0) },
                     fill, stroke: if all_alike { sides[0] } else { None }, shadow: None, glow: None, soft_edge: 0.0, reflection: None, hidden, margins, radius: 0.0,
-                    alt: String::new(), text_rotation: 0, role: TextRole::Normal, marker: None, equation: None, captions: None, rich, entrance: None, exit: None, timing: None,
+                    alt: String::new(), text_rotation: 0, role: TextRole::Normal, marker: None, equation: None, captions: None, scroll: false, rich, entrance: None, exit: None, timing: None,
                     text, style, asset: None, states: vec![], initial_state: String::new(), placeholder: None, gradient: None, rotation: 0.0, line_spacing: 0.0, group: Some(base_id.clone()), table: Some((ri as u16, ci as u16)), table_span: (span != (1, 1)).then_some(span), table_borders: (!all_alike).then_some(sides), emphasis: None, motion: None, click_steps: Default::default(), decorative: false, crop: None, dial: None, icon: None, icon_src: None, check: None, hit_area: None, mask: None, dash: LineDash::Solid, media: Default::default(), hide_on_layers: vec![], button_set: None, poster: None,
                 });
             }
@@ -890,7 +982,15 @@ fn parse_states(n: Node, fallback: &TextParts, ctx: &mut Ctx) -> Vec<ObjectState
     let mut inherit = fallback.clone();
     for st in list.children().filter(|c| c.has_tag_name("state")) {
         let Some(shape) = child(st, "shapeLst").and_then(|l| l.children().find(|c| c.is_element())) else { continue };
-        let base = base_style(shape, ctx);
+        let mut base = base_style(shape, ctx);
+        // A state lists only what it changes: a button's Hover or Disabled state that names no font size or weight keeps
+        // the first state's (or the object's), rather than falling back to a size of its own.
+        let first = out.first().map(|s: &ObjectState| &s.style).unwrap_or(&fallback.1);
+        let font = child(shape, "bG").and_then(|bg| child(bg, "defaultFont"));
+        let sized = font.and_then(|f| f.attribute("sz")).is_some()
+            || child(shape, "resize").and_then(|r| r.attribute("fontSz")).and_then(|z| z.parse::<f32>().ok()).is_some_and(|z| z > 0.0);
+        if !sized { base.size = first.size; }
+        if font.and_then(|f| f.attribute("style")).is_none() { base.bold = first.bold; }
         // A state whose text comes out empty (a button's Hover state) is the object's own text, not a blanked one.
         let (text, style, rich) = match child(shape, "text").and_then(|t| t.text()).map(|t| parse_text_rich(t, &base, ctx.font_scale, &ctx.palette)) {
             Some(parsed) if !parsed.0.trim().is_empty() || inherit.0.trim().is_empty() => parsed,
@@ -1033,8 +1133,9 @@ fn parse_triggers(owner_node: Node, owner: Owner, ctx: &mut Ctx) {
                 let shape = child(d, "shape");
                 let watched: Vec<String> = shape.and_then(|s| child(s, "stateLst")).map(|l| l.children().filter(|g| g.has_tag_name("g")).filter_map(|g| g.text()).map(|g| g.trim().to_string()).collect()).unwrap_or_default();
                 let state = shape.and_then(|s| s.attribute("stateName")).unwrap_or("");
-                // "any of these are Selected" is exact; "all of" and "are not" are approximated.
-                let exact = shape.is_some_and(|s| s.attribute("stateInclude") == Some("any") && s.attribute("statesNot") == Some("are"));
+                // "any of these are Selected" is exact, and so is "all of" one object; "all of" several and "are not" are
+                // approximated.
+                let exact = shape.is_some_and(|s| (s.attribute("stateInclude") == Some("any") || watched.len() == 1) && s.attribute("statesNot") == Some("are"));
                 if !exact {
                     ctx.notes.push("a state-change trigger on \"all\" objects, or on states they are not in, fires when any of them enters or leaves a state".into());
                 }
@@ -1056,7 +1157,7 @@ fn parse_triggers(owner_node: Node, owner: Owner, ctx: &mut Ctx) {
             "OnClick" if matches!(owner, Owner::Slide) && d.attribute("NavigationIntent") == Some("Next") => Event::NextButton,
             "OnClick" => Event::Click,
             "OnEnd" if matches!(owner, Owner::Slide) => Event::SlideEnd,
-            "OnEnd" if matches!(owner, Owner::Object(_)) && matches!(owner_node.tag_name().name(), "video" | "audio") => Event::MediaEnded,
+            "OnEnd" if matches!(owner, Owner::Object(_)) && matches!(owner_node.tag_name().name(), "video" | "audio" | "sound") => Event::MediaEnded,
             // Moving a slider or turning a dial is its variable changing.
             "OnSliderMoves" | "OnDialTurns" => match bound_variable(owner_node) {
                 Some(var) => Event::VariableChanged(var),
@@ -1068,9 +1169,12 @@ fn parse_triggers(owner_node: Node, owner: Owner, ctx: &mut Ctx) {
             "OnTimelineEvent" => {
                 let ms = oa("time").and_then(iso_ms).unwrap_or(0);
                 // On a video or audio object the time is a cue point in the media; elsewhere it is on the slide's or layer's timeline.
-                if matches!(owner, Owner::Object(_)) && matches!(owner_node.tag_name().name(), "video" | "audio") { Event::MediaReaches(ms) } else { Event::TimelineReaches(ms) }
+                if matches!(owner, Owner::Object(_)) && matches!(owner_node.tag_name().name(), "video" | "audio" | "sound") { Event::MediaReaches(ms) } else { Event::TimelineReaches(ms) }
             }
             "OnHover" | "OnMouseHover" => Event::Hover,
+            // On an object it is a button of the slide's own made to act as the player's Next ("Navigation" triggers with
+            // `NavigationIntent="Next"`): the person clicks that button.
+            "OnNextButtonClick" if matches!(owner, Owner::Object(_)) => Event::Click,
             "OnNextButtonClick" => Event::NextButton,
             "OnDoubleClick" => Event::DoubleClick,
             "OnVariableValueChange" => Event::VariableChanged(oa("varChangeG").unwrap_or("").into()),
@@ -1484,8 +1588,11 @@ fn hidden_on_layers(n: Node) -> Vec<String> {
     child(n, "extTmLst").map(|l| l.children().filter(|e| e.has_tag_name("extTm") && e.attribute("val") == Some("true")).filter_map(|e| e.attribute("id").map(String::from)).collect()).unwrap_or_default()
 }
 
-/// A video's `play="auto"`, `showCtrls`, `loop`, `mute` and `vol` (0-100). Audio objects carry no such attributes here.
+/// A video's `play="auto"`, `showCtrls`, `loop`, `mute` and `vol` (0-100), or a sound's `<sndProps>`.
 fn media_of(n: Node) -> MediaPlay {
+    if n.tag_name().name() == "sound" {
+        return sound_play(n);
+    }
     if !matches!(n.tag_name().name(), "video" | "audio") {
         return MediaPlay::default();
     }
@@ -1497,6 +1604,29 @@ fn media_of(n: Node) -> MediaPlay {
         muted: on("mute"),
         volume: n.attribute("vol").and_then(|v| v.parse::<f32>().ok()).map_or(1.0, |v| (v / 100.0).clamp(0.0, 1.0)),
     }
+}
+
+/// How a sound on the timeline plays. The source app plays it by itself when its turn comes and shows no controls on
+/// the slide (the player's bar has them). `<sndProps volume>` is 50 on all but one sound in the samples, so 50 is taken
+/// as the volume as recorded; a web page cannot play louder than that, so 50 and up are full volume and less is quieter.
+fn sound_play(n: Node) -> MediaPlay {
+    let p = child(n, "sndProps");
+    let on = |a: &str| p.and_then(|p| p.attribute(a)) == Some("true");
+    MediaPlay {
+        autoplay: true,
+        controls: false,
+        looped: on("loop"),
+        muted: on("mute"),
+        volume: p.and_then(|p| p.attribute("volume")).and_then(|v| v.parse::<f32>().ok()).map_or(1.0, |v| (v / 50.0).clamp(0.0, 1.0)),
+    }
+}
+
+/// When a sound plays on its slide or layer's timeline: its `<sndTmCtx>` (other objects have a `<tmCtx>`).
+fn sound_timing(n: Node) -> Option<Timing> {
+    let c = child(n, "tmCtxLst").and_then(|l| l.children().find(|c| c.has_tag_name("sndTmCtx")))?;
+    let start = num(c, "start", 0.0).max(0.0) as u32;
+    let until_end = c.attribute("untilEnd") == Some("true");
+    Some(Timing { start_ms: start, dur_ms: (!until_end).then(|| num(c, "dur", 0.0).max(0.0) as u32) })
 }
 
 fn dash_of(n: Node) -> LineDash {
@@ -1576,6 +1706,9 @@ fn base_style(shape: Node, ctx: &mut Ctx) -> TextStyle {
         Some("r") => Align::Right,
         _ => Align::Left,
     };
+    // A button whose text placement was never set (`vertAlign="not"`, with `defHorzAlign="l"` standing in) is centred, as
+    // the source app draws it: every such button in the samples whose formatted text (below) says, says centre.
+    if shape.tag_name().name() == "btn" && shape.attribute("vertAlign") == Some("not") { st.align = Align::Center; }
     // `<fmtText>` is the text as formatted, with what the shape gives it by default: a button's text is centred there
     // while `defHorzAlign` says left. A paragraph's own `Justification` in `<text>` still wins.
     if let Some(j) = fmt_justification(shape) { st.align = j; }
@@ -1776,6 +1909,35 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scrolling_panel_comes_in_as_its_objects_and_a_lone_text_box_scrolls() {
+        // As Storyline keeps it: the members are in the slide's flat list, a group stands for its parts, and the panel
+        // lists them by reference after them in the stacking order. The group's empty host box shows nothing.
+        let p = slide_with(r#"<textBox g="q" name="Quote" parentG="G"><loc l="120" t="120" r="500" b="900"/><text>&lt;Document&gt;&lt;Content&gt;&lt;Block&gt;&lt;Span Text="A long quote"/&gt;&lt;/Block&gt;&lt;/Content&gt;&lt;/Document&gt;</text></textBox>
+            <textBox g="h" name="Host" parentG="G"><loc l="120" t="100" r="500" b="118"/></textBox>
+            <group g="G" name="Group"><loc l="120" t="100" r="500" b="900"/><childLst><g>h</g><g>q</g></childLst></group>
+            <rect g="x" name="Outside"><loc l="0" t="0" r="10" b="10"/></rect>
+            <dragDropPnl g="P" name="Scroll" hScroll="false"><childLst><g>G</g></childLst><loc l="100" t="90" r="520" b="400"/></dragDropPnl>"#, "");
+        assert!(p.notes.iter().all(|n| !n.contains("dragDropPnl") && !n.contains("scrolling panel")), "{:?}", p.notes);
+        let objs = objects(&p);
+        assert!(objs.iter().all(|o| o.id != "P"), "an invisible panel leaves no box behind");
+        let quote = objs.iter().find(|o| o.id == "q").unwrap();
+        assert!(quote.scroll, "the quote scrolls");
+        assert_eq!((quote.x, quote.y, quote.w, quote.h), (120.0, 120.0, 380.0, 280.0), "inside the panel's frame");
+        assert!(!objs.iter().find(|o| o.id == "x").unwrap().scroll);
+
+        // A panel holding more than one thing to see: its objects come in as they are, with a note; its box (it has a
+        // fill) sits behind them.
+        let p = slide_with(r#"<textBox g="a" name="One"><loc l="120" t="120" r="500" b="300"/><text>&lt;Document&gt;&lt;Content&gt;&lt;Block&gt;&lt;Span Text="One"/&gt;&lt;/Block&gt;&lt;/Content&gt;&lt;/Document&gt;</text></textBox>
+            <textBox g="b" name="Two"><loc l="120" t="320" r="500" b="900"/><text>&lt;Document&gt;&lt;Content&gt;&lt;Block&gt;&lt;Span Text="Two"/&gt;&lt;/Block&gt;&lt;/Content&gt;&lt;/Document&gt;</text></textBox>
+            <dragDropPnl g="P" name="Scroll"><childLst><g>a</g><g>b</g></childLst><loc l="100" t="90" r="520" b="400"/><bG><solidFill><clr><srgbClr val="EEEEEE"/></clr></solidFill></bG></dragDropPnl>"#, "");
+        assert!(p.notes.iter().any(|n| n.contains("scrolling panel \"Scroll\" holds 2 objects")), "{:?}", p.notes);
+        let objs = objects(&p);
+        assert!(objs.iter().all(|o| !o.scroll));
+        let ids: Vec<&str> = objs.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids.iter().position(|i| *i == "P"), Some(0), "the panel's box is behind what it held: {ids:?}");
+    }
 
     #[test]
     fn italic_and_underline_runs_are_kept() {
@@ -2222,7 +2384,10 @@ mod tests {
             <checkShapeState name="Selected"><shapeLst>{}</shapeLst></checkShapeState></stateLst></checkBox>"#, inner("", fill), inner("", ""));
         let submit = format!(r#"<rect g="go" name="Submit">{LOC}{}</rect>"#, trigger("OnStateChange", "changeShapeState", "next",
             r#"<shape setStateG="go" setStateName="Normal" stateInclude="any" statesNot="are" stateName="Selected"><stateLst><g>c1</g><g>c2</g></stateLst></shape>"#));
-        let p = controls_project(&format!("{}{}{submit}", boxed("c1"), boxed("c2")));
+        // "all of" one object is that object being Selected, exactly.
+        let one = format!(r#"<rect g="go2" name="Submit 2">{LOC}{}</rect>"#, trigger("OnStateChange", "changeShapeState", "next",
+            r#"<shape setStateG="go2" setStateName="Normal" stateInclude="all" statesNot="are" stateName="Selected"><stateLst><g>c1</g></stateLst></shape>"#));
+        let p = controls_project(&format!("{}{}{submit}{one}", boxed("c1"), boxed("c2")));
         let o = &objects(&p)[0];
         let ck = o.check.as_ref().expect("a check box");
         assert_eq!(ck.box_fill, Rgba(0xF0, 0xF0, 0xF0, 255));
@@ -2231,8 +2396,8 @@ mod tests {
         assert!(o.states.is_empty() && o.fill.is_none(), "the box colors are not the object's fill");
         // "any of c1, c2 are Selected" watches each of them.
         let events: Vec<_> = p.slides[0].triggers.iter().map(|t| format!("{:?}", t.event)).collect();
-        assert_eq!(events, ["StateChanged(\"c1\", \"Selected\")", "StateChanged(\"c2\", \"Selected\")"], "{events:?}");
-        assert!(p.notes.iter().all(|n| !n.contains("not supported")), "{:?}", p.notes);
+        assert_eq!(events, ["StateChanged(\"c1\", \"Selected\")", "StateChanged(\"c2\", \"Selected\")", "StateChanged(\"c1\", \"Selected\")"], "{events:?}");
+        assert!(p.notes.iter().all(|n| !n.contains("not supported") && !n.contains("approximated") && !n.contains("enters or leaves")), "{:?}", p.notes);
     }
 
     #[test]
@@ -2473,5 +2638,83 @@ mod tests {
         assert_eq!(o[0].crop.map(|c| c.map(|v| (v * 100.0).round())), Some([0.0, 0.0, 0.0, 50.0]), "the lower half is hidden");
         assert_eq!(o[0].alt, "Lily, Happy");
         assert!(p.notes.iter().all(|n| !n.contains("character")), "{:?}", p.notes);
+    }
+
+    /// Narration as the source app saves it: a `<sound>` on the timeline pointing at an `<audio>` in the story, with
+    /// its captions a `<media type="Vtt">`.
+    #[test]
+    fn sounds_on_the_timeline_are_placed_with_their_file_timing_volume_and_captions() {
+        use std::io::Write;
+        // Two sound files of the same size: only the checksum tells them apart.
+        let (one, two) = (b"ID3 first clip.".to_vec(), b"ID3 other clip.".to_vec());
+        let vtt = b"WEBVTT\n\n00:00.000 --> 00:02.000\nHello.\n".to_vec();
+        let sum = |b: &[u8]| hex(&Md5::digest(b));
+        let audio = |g: &str, name: &str, b: &[u8]| format!(r#"<audio g="{g}" type="Mp3" displayName="{name}" bytes="{}"><md5Checksum><stream>{}</stream></md5Checksum></audio>"#, b.len(), sum(b));
+        let story = format!(r#"<story><propLst><prop><sz w="960" h="540"/></prop></propLst><mediaLst>{}{}<media g="C" type="Vtt" displayName=""><md5Checksum><stream>{}</stream></md5Checksum></media></mediaLst></story>"#,
+            audio("A1", "Intro.mp3", &one), audio("A2", "Outro.mp3", &two), sum(&vtt));
+        let sound = |g: &str, asset: &str, start: u32, props: &str, extra: &str| format!(
+            r#"<sound g="{g}" name="5g8JX3xObVI.mp3" assetG="{asset}"><tmCtxLst version="1"><sndTmCtx start="{start}" dur="4783" untilEnd="false" {extra}/></tmCtxLst>{}<loc l="-38" t="971" r="-8" b="1000"/><sndProps {props}/></sound>"#,
+            if g == "s1" { r#"<trigLst><trig g="T"><data enabled="true" event="OnEnd" action="exitProject"/></trig></trigLst>"# } else { "" });
+        let shapes = [
+            sound("s1", "A2", 729, r#"volume="50" mute="false" loop="false" ccG="C""#, r#"audioStart="0""#),
+            sound("s2", "A1", 0, r#"volume="25" mute="true" loop="true" ccG="00000000-0000-0000-0000-000000000000""#, r#"audioStart="1500""#),
+        ].concat();
+        let slide = format!(r#"<sld g="S" name="S"><shapeLst>{shapes}</shapeLst><sldLayerLst/></sld>"#);
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default();
+            for (name, body) in [("story/story.xml", story.as_bytes()), ("story/slides/slide.xml", slide.as_bytes()), ("story/media/a.mp3", &one[..]), ("story/media/b.mp3", &two[..]), ("story/media/c.vtt", &vtt[..])] {
+                z.start_file(name, o).unwrap();
+                z.write_all(body).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        buf.set_position(0);
+        let p = import(buf, "t").unwrap();
+        let o = objects(&p);
+        assert_eq!(o.len(), 2);
+        assert!(o.iter().all(|o| matches!(o.kind, Kind::Audio)));
+        assert_eq!(o[0].name, "Outro.mp3", "named after the file the author added, not the working copy");
+        assert_eq!(p.assets[o[0].asset.as_deref().unwrap()].bytes, two, "matched by checksum, not by size");
+        assert_eq!(p.assets[o[0].asset.as_deref().unwrap()].mime, "audio/mpeg");
+        assert_eq!(o[0].timing, Some(Timing { start_ms: 729, dur_ms: Some(4783) }));
+        assert_eq!(o[0].media, MediaPlay { autoplay: true, controls: false, looped: false, muted: false, volume: 1.0 });
+        assert_eq!((o[0].x, o[0].w), (-38.0, 30.0), "kept beside the slide, out of sight");
+        let cc = &p.assets[o[0].captions.as_deref().expect("captions")];
+        assert_eq!((cc.name.as_str(), cc.mime.as_str()), ("captions.vtt", "text/vtt"));
+        assert_eq!(o[1].captions, None, "no captions");
+        assert_eq!(o[1].media, MediaPlay { autoplay: true, controls: false, looped: true, muted: true, volume: 0.5 });
+        let t = &p.slides[0].triggers;
+        assert!(t.iter().any(|t| matches!(t.event, Event::MediaEnded) && matches!(&t.owner, Owner::Object(g) if g == "s1")), "{t:?}");
+        assert!(p.notes.iter().any(|n| n.contains("\"Intro.mp3\" starts partway")), "{:?}", p.notes);
+        assert!(p.notes.iter().all(|n| !n.contains("not supported") && !n.contains("could not be matched")), "{:?}", p.notes);
+    }
+
+    /// A button made to act as the player's Next: its trigger is "when the user clicks Next" with the button as owner.
+    #[test]
+    fn a_button_acting_as_next_is_clicked_and_the_players_next_is_still_the_players() {
+        let nav = r#"<trigLst><trig g="T1"><data enabled="true" event="OnNextButtonClick" action="jumpToSlide" actSubType="next" NavigationIntent="Next"/></trig></trigLst>"#;
+        let p = slide_with(&format!(r#"<btn g="b" name="Next">{LOC}{nav}</btn>"#), "");
+        let t = &p.slides[0].triggers;
+        assert!(matches!((&t[0].owner, &t[0].event, &t[0].action), (Owner::Object(g), Event::Click, Action::NextSlide) if g == "b"), "{t:?}");
+        let story = r#"<story><propLst><prop><sz w="960" h="540"/></prop></propLst></story>"#;
+        let slide = format!(r#"<sld g="S" name="S">{}<shapeLst/><sldLayerLst/></sld>"#, nav.replace("T1", "T2"));
+        let p = import(package(&[("story/story.xml", story), ("story/slides/slide.xml", &slide)]), "t").unwrap();
+        assert!(matches!(p.slides[0].triggers[0].event, Event::NextButton), "on the slide it is the player's Next button");
+    }
+
+    /// A button's Hover and Disabled states list only what they change, and a button whose text placement was never
+    /// set is centred.
+    #[test]
+    fn button_states_keep_the_text_size_and_unset_buttons_are_centred() {
+        let state = |name: &str, font: &str| format!(r#"<state name="{name}"><shapeLst><btn name="Button" defHorzAlign="l" vertAlign="not"><bG>{font}</bG><textMargin l="-1" t="-1" r="-1" b="-1"/><text>&lt;Document&gt;&lt;Content&gt;&lt;Block&gt;&lt;Span Text="Go"/&gt;&lt;/Block&gt;&lt;/Content&gt;&lt;/Document&gt;</text></btn></shapeLst></state>"#);
+        let btn = format!(r#"<btn g="b" name="Go" defHorzAlign="l" vertAlign="not" initState="Normal">{LOC}<textMargin l="-1" t="-1" r="-1" b="-1"/><stateLst>{}{}{}</stateLst></btn>"#,
+            state("Normal", r#"<defaultFont sz="14" style="Bold"/>"#), state("Hover", r#"<defaultFont style="Bold"/>"#), state("Disabled", ""));
+        let p = slide_with(&btn, "");
+        let o = objects(&p)[0];
+        let looks: Vec<(f32, bool, Align)> = o.states.iter().map(|s| (s.style.size, s.style.bold, s.style.align)).collect();
+        assert_eq!(looks, vec![(14.0 * font_scale_for(960.0, 540.0), true, Align::Center); 3]);
+        assert_eq!(o.margins, [0.0; 4], "-1 is no margin set");
     }
 }

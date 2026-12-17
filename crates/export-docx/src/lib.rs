@@ -75,6 +75,12 @@ use std::fmt::Write as _;
 /// A picture to place in the document.
 struct Picture { rid: String, w_emu: i64, h_emu: i64, name: String, descr: String, id: usize }
 
+/// A slide's scrolling text boxes that hold more than they show, by name, with their words.
+fn scroll_text(slide: &Slide) -> Vec<(String, Vec<String>)> {
+    if !matches!(slide.kind, SlideKind::Normal) { return vec![]; }
+    scrolling_text(slide.layers.first().map(|l| l.objects.as_slice()).unwrap_or(&[])).into_iter().map(|(o, t)| (o.name.clone(), t)).collect()
+}
+
 /// What each picture or shape on the slide is described as, for the alt text list.
 fn alt_items(slide: &Slide) -> Vec<String> {
     let objects = slide.layers.first().map(|l| l.objects.as_slice()).unwrap_or(&[]);
@@ -165,6 +171,7 @@ pub fn export(project: &Project, slides: &[usize], options: &HandoutOptions, pic
             let items = alt_items(slide);
             if !items.is_empty() { h += 300 + items.iter().map(|t| rows(t.chars().count() + 2, cpl.saturating_sub(3)) * 300).sum::<i64>(); }
         }
+        for (_, paras) in scroll_text(slide) { h += 300 + paras.iter().map(|t| rows(t.chars().count(), cpl) * 300).sum::<i64>(); }
         h
     };
     for (k, &i) in slides.iter().enumerate() {
@@ -191,6 +198,11 @@ pub fn export(project: &Project, slides: &[usize], options: &HandoutOptions, pic
                 let _ = write!(rels, "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/{file}\"/>");
                 media.push((format!("word/media/{file}"), bytes.clone()));
                 body.push_str(&picture_para(&Picture { rid, w_emu: cx, h_emu: cy, name: format!("Slide {}", i + 1), descr: format!("Slide {}: {}", i + 1, slide.name), id: n }, false));
+                // Paper cannot scroll: scrolling text longer than its box is printed in full under the picture.
+                for (name, paras) in scroll_text(slide) {
+                    body.push_str(&Para::new().text(&format!("{name} (scrolls)"), true, false).xml());
+                    for t in paras { body.push_str(&Para::new().text(&t, false, false).xml()); }
+                }
             }
             (SlideKind::Normal, None) => {
                 for o in text_objects(slide) { for para in object_paragraphs(o) { body.push_str(&para.xml()); } }
